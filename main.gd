@@ -861,6 +861,9 @@ var chill_lap = 0      # wie viele Runden seit dem Ausblenden schon eine Kameraf
 var chill_cam = 0.0    # Fortschritt der laufenden Kamerafahrt in Sekunden (0 = keine)
 var chill_neo = 0.0
 var chill_off = Vector3(-2.7, 0.0, 0.95)   # geglätteter Kamera-Versatz (Schiffsachsen), gleitet weich nach
+var chill_chr = 0.0
+var chrome_mat: StandardMaterial3D
+var chrome_mis = []   # Schiffsteile mit Metall-Überzug
 var chill_ld = Vector3.ZERO   # geglättete Blickrichtung in Schiffsachsen
 var chill_lu = Vector3.UP
 var chill_enc = 0.0    # Tunnel/Röhre: Kamerafahrt enger ans Schiff, damit sie nicht durch Decke oder Wand fährt
@@ -898,8 +901,14 @@ func _chill_step(dt: float) -> void:
 	else:
 		chill_cam = 0.0
 		chill_neo = move_toward(chill_neo, 0.0, dt * 0.8)   # zurückgeholt: in gut einer Sekunde wieder normal
+	# Metall-Phase: nach ~45 s wird das Schiff dunkelrot-metallic ohne Aufschriften, die Strecke zu Spiegelstahl (12 s)
+	var ct = 1.0 if chill and state == "done" else 0.0
+	ct *= smoothstep(45.0 if _ev("CHILLFAST") == "" else 6.0, 57.0 if _ev("CHILLFAST") == "" else 14.0, chill_t)
+	chill_chr = move_toward(chill_chr, ct, dt * (0.12 if ct > chill_chr else 0.8))
+	_chrome_apply(chill_chr)
 	if post != null:
 		_sp(post, "neo", chill_neo)
+		_sp(post, "nkeep", 0.6 * chill_chr)
 		if chill_neo > 0.0:
 			# Farbwechsel: jede Farbe bleibt ~7 s, dann gleitet das ganze Bild 6 s lang in die nächste
 			var tt = chill_t + 0.0
@@ -991,6 +1000,35 @@ func _credits_step(dt: float) -> void:
 		cred_lb.offset_right = -40.0
 	var big2: bool = e[1]
 	cred_lb.modulate = Color(1, 1, 1, a * (0.85 if big2 else 0.7))
+
+
+func _chrome_apply(k: float) -> void:
+	if mats.has("road"):
+		_sp(mats.road, "chr", k)
+	if road_wet != null:
+		_sp(road_wet, "wk", lerpf(float(fx.env.wet), 1.0, k))   # Bildschirm-Spiegelung voll aufdrehen
+	if k <= 0.001:
+		if not chrome_mis.is_empty():
+			for mi in chrome_mis:
+				if is_instance_valid(mi):
+					(mi as MeshInstance3D).material_overlay = null
+			chrome_mis.clear()
+		return
+	if chrome_mat == null:
+		chrome_mat = StandardMaterial3D.new()
+		chrome_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		chrome_mat.metallic = 1.0
+		chrome_mat.roughness = 0.28
+		chrome_mat.metallic_specular = 0.6
+	if chrome_mis.is_empty() and not ships.is_empty() and is_instance_valid(ships[0].node):
+		# nur der Rumpf: Düsenstrahlen, Leuchtteile (eigene Shader) und Boost bleiben, wie sie sind
+		for mi in (ships[0].node as Node).find_children("*", "MeshInstance3D", true, false):
+			var m3 = mi as MeshInstance3D
+			if m3.material_override != null or str(m3.name).contains("Boost") or str(m3.get_parent().name).contains("Boost"):
+				continue
+			m3.material_overlay = chrome_mat
+			chrome_mis.append(m3)
+	chrome_mat.albedo_color = Color(0.55, 0.035, 0.06, smoothstep(0.0, 1.0, k))   # dunkles Metallic-Rot
 
 
 func _rot_lim(a: Vector3, b: Vector3, dt: float, maxdeg: float, tau: float) -> Vector3:
@@ -1524,7 +1562,8 @@ uniform vec4 hr3=vec4(0.);   // Wärmebild: Bildbereich der eigenen Rakete (Düs
 uniform float neo=0.;
 uniform vec3 nca=vec3(.42,.12,1.);   // Neon: Grundfarbe des ganzen Bildes (wechselt alle ~30 s ganz langsam)
 uniform vec3 ncb=vec3(1.,.16,.72);   // Neon: zarte Zweitfarbe
-uniform float nrb=0.;                // Neon: Regenbogen-Phase (mehrere Farben fließen ineinander)   // Chill-Modus: Welt wird schwarz, nur Neon bleibt (Leuchtendes + Kanten), Farben wandern träge
+uniform float nrb=0.;
+uniform float nkeep=0.;              // Neon: wie viel der (metallischen) Welt durch die Neonfarbe hindurch sichtbar bleibt                // Neon: Regenbogen-Phase (mehrere Farben fließen ineinander)   // Chill-Modus: Welt wird schwarz, nur Neon bleibt (Leuchtendes + Kanten), Farben wandern träge
 float h21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 // Filmkorn-Zufall ohne sin(): bleibt auch bei großen Pixelzahlen gleichmäßig (sin großer Werte wird auf Handy-GPUs ungenau → Muster)
 float hm(vec4 r,vec2 p){if(r.z<=r.x)return 0.;vec2 c=(r.xy+r.zw)*.5;vec2 h=max((r.zw-r.xy)*.5,vec2(1e-4));return 1.-smoothstep(.75,1.,length((p-c)/h));}
@@ -1667,8 +1706,9 @@ void fragment(){
 		// Leuchtendes (Düsen, Abgasstrahl, Neonbänder) wird zum kräftigen Neonschweif in der Palettenfarbe,
 		// innen etwas zurückgenommen, damit große Flächen nicht als Klecks stehen
 		float gw=smoothstep(.4,.95,mx);
-		vec3 ncol=pal*gw*(.55+.6*gw*gw)+pal*ed*1.25;
+		vec3 ncol=pal*gw*(.3+.4*gw*gw)+pal*ed*1.25;   // große helle Flächen nur als weicher Schein, Kanten leuchten
 		ncol+=c0*gw*.18;   // ein Hauch der Originalfarbe bleibt
+		ncol+=(c0/(1.+c0))*mix(vec3(1.),pal*1.5,.45)*nkeep*.6;   // Metall-Phase: Schiff und Spiegelstrecke schimmern in der Neonfarbe durch
 		col=mix(col,ncol,neo);
 	}
 	// EMP: etwas dunkler, Abtastzeilen, ein heller Störbalken rollt durchs Bild, Rauschen in Schüben
@@ -3072,6 +3112,7 @@ uniform float rgl=1.;
 uniform sampler2D tcr:source_color,filter_linear_mipmap,repeat_enable;
 uniform sampler2D tn:hint_normal,filter_linear_mipmap,repeat_enable;
 uniform float tk=1.;uniform float ts=2.4;uniform float jg=0.;uniform float nr=0.;uniform float ds=0.;
+uniform float chr=0.;   // Neon Cruise: Fahrbahn wird zu hochglanzpoliertem Spiegelstahl
 uniform vec3 ncl=vec3(0.,.78,1.);uniform vec3 ncr=vec3(1.,.06,.42);uniform float nk=1.;   // Neonschein der Leitplanken   // Glanz der Fahrbahn (FX Lab): mehr = glatter, schärfere Spiegelungen
 varying float wz;varying float qh;
 float qw(float d,float s){return s*(1.6*exp(-pow(abs(d/2.6),2.))-.5*exp(-pow(abs((d+6.)/2.6),2.))+.22*exp(-pow(abs((d+12.)/2.4),2.)));}
@@ -3104,6 +3145,12 @@ void fragment(){
 	float rf=mix(1.,clamp(tc.a/.35,.4,2.2),.75*tk);
 	ALBEDO=base;METALLIC=.8;ROUGHNESS=clamp((.38+.1*br)/(.6+.4*rgl)*rf+seam*.3+edge*.2,.04,1.);SPECULAR=.45;
 	if(jg>.5){METALLIC=0.;ROUGHNESS=clamp(tc.a*.8,.2,1.);SPECULAR=.5;}
+	if(chr>0.){
+		// polierter Stahl: keine Platten, Fugen, Striche mehr – glatt, hell, spiegelnd; nur hauchfeine Plattenkanten bleiben
+		ALBEDO=mix(ALBEDO,vec3(.62,.63,.66)*(1.-seam*.25),chr);
+		METALLIC=mix(METALLIC,1.,chr);ROUGHNESS=mix(ROUGHNESS,.07,chr);SPECULAR=mix(SPECULAR,.8,chr);
+		NORMAL=normalize(mix(NORMAL,N,chr));
+	}
 	float cr=max(qh,0.)/max(max(qs,qs2),.01);   // glühender Kamm, aufgerissene Fugen
 	EMISSION=(qc*pow(cr,1.5)*6.+qc*vec3(1.,.6,.62)*seam*cr*14.)*step(.01,qs+qs2)*qg;
 	// Spiegelung der Neonbänder auf der glatten Fahrbahn – im Shader gerechnet statt mit teuren Flächenlichtern
