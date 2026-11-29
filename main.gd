@@ -57,7 +57,7 @@ var bld_mm: MultiMesh
 var cam: Camera3D
 var ships: Array = []  # Zustand je Gleiter (Dictionary), [0] = du
 var state = "menu"
-var cfg = {"pads": 0, "ship": 0, "speed": 1.0, "gfx": 2, "glow": 0.5, "neon": 0.8, "vol": 0.9, "ai": 1.05, "look": 0, "res": 0.85, "fps": 1, "fpsv": 0, "cap": 0, "perf": 0, "pname": "", "tips": 1, "tseen": "", "live": 0, "comic": 1, "hud": 2, "ctrl": 1, "music": 0.6, "voice": 1.0, "vib": 1, "kcam": 0, "mcam": 1, "view": 0, "vmode": 0, "trk": 1, "tmega": 0, "fblur": 1, "osong": "", "osongn": "", "duck": 0.5}
+var cfg = {"pads": 0, "ship": 0, "speed": 1.0, "gfx": 2, "glow": 0.5, "neon": 0.8, "vol": 0.9, "ai": 1.05, "look": 0, "res": 0.85, "fps": 1, "fpsv": 0, "cap": 0, "perf": 0, "pname": "", "tips": 1, "tseen": "", "live": 0, "comic": 1, "hud": 2, "ctrl": 1, "music": 0.6, "voice": 1.0, "vib": 1, "kcam": 0, "mcam": 1, "view": 0, "vmode": 0, "trk": 1, "tmega": 0, "fblur": 1, "osong": "", "osongn": "", "duck": 0.5, "sfx": 1.0}
 var neon_mats = []  # [Material, Grundhelligkeit]
 var snd = {}
 var loops = {}
@@ -503,6 +503,12 @@ func _ready() -> void:
 # ---------------------------------------------------------------- Klänge aus dem alten Spiel (Dateien in sfx/)
 # Zwei Kanäle: „Game“ (Motor, Effekte) und „Voice“ (Ansagen). Spricht die Stimme, wird „Game“ kurz abgesenkt (Ducking).
 func _buses() -> void:
+	# Sammelkanal „Fx“ für ALLE Effekte (Triebwerke, Waffen, Explosionen, Cockpit, Start, Publikum) – Regler „Effects“.
+	# Muss vor den anderen Kanälen entstehen, denn in Godot kann ein Kanal nur in einen davor liegenden senden
+	if AudioServer.get_bus_index("Fx") == -1:
+		AudioServer.add_bus()
+		AudioServer.set_bus_name(AudioServer.bus_count - 1, "Fx")
+		AudioServer.set_bus_send(AudioServer.bus_count - 1, "Master")
 	if AudioServer.get_bus_index("Stadium") == -1:
 		AudioServer.add_bus()
 		var si = AudioServer.bus_count - 1
@@ -532,6 +538,14 @@ func _buses() -> void:
 			var i = AudioServer.bus_count - 1
 			AudioServer.set_bus_name(i, nm)
 			AudioServer.set_bus_send(i, "Master")
+	for nm in ["Game", "Cabin", "Stadium"]:
+		AudioServer.set_bus_send(AudioServer.get_bus_index(nm), "Fx")
+	# Triebwerk & Dauergeräusche des Schiffs: eigener Unterkanal von „Game“ – im Menü und nach dem Rennen ganz leise,
+	# damit dort vor allem die Musik zu hören ist (John)
+	if AudioServer.get_bus_index("Eng") == -1:
+		AudioServer.add_bus()
+		AudioServer.set_bus_name(AudioServer.bus_count - 1, "Eng")
+		AudioServer.set_bus_send(AudioServer.bus_count - 1, "Game")
 	# Bordcomputer: Waffen-Ansagen klingen synthetisch und schmalbandig, leicht metallisch – läuft danach durch den Stimmen-Kanal
 	if AudioServer.get_bus_index("Board") == -1:
 		AudioServer.add_bus()
@@ -634,7 +648,7 @@ func _start_bus() -> int:
 		AudioServer.add_bus()
 		bi = AudioServer.bus_count - 1
 		AudioServer.set_bus_name(bi, "Start")
-		AudioServer.set_bus_send(bi, "Master")
+		AudioServer.set_bus_send(bi, "Fx")
 		AudioServer.add_bus_effect(bi, AudioEffectPitchShift.new())   # 0 Tonhöhe (Tempo bleibt)
 		AudioServer.add_bus_effect(bi, AudioEffectEQ6.new())          # 1 Bass/Höhen
 		var ds = AudioEffectDistortion.new()                            # 2 Biss
@@ -752,6 +766,8 @@ func _start_play(short: bool) -> void:
 var duck_until = 0.0
 var duck_db = 0.0
 var cm_duck = 0.0
+var eng_db = 0.0
+var sfx_probe_t = 0
 
 
 func _duck(delta: float) -> void:
@@ -762,6 +778,12 @@ func _duck(delta: float) -> void:
 	var gi = AudioServer.get_bus_index("Game")
 	if gi >= 0:
 		AudioServer.set_bus_volume_db(gi, duck_db)
+	# Menü / nach dem Rennen: Triebwerke sanft auf ca. 10 % – die Musik steht im Vordergrund
+	var et = -20.0 if state in ["menu", "done"] else 0.0
+	eng_db += (et - eng_db) * (1.0 - exp(-delta / (1.2 if et < eng_db else 0.35)))
+	var ei = AudioServer.get_bus_index("Eng")
+	if ei >= 0:
+		AudioServer.set_bus_volume_db(ei, eng_db)
 	var mi = AudioServer.get_bus_index("Music")
 	if mi >= 0:
 		# Musik: unverändert (kein Filter, kein Begrenzer), Lautstärke nur über den Music-Regler.
@@ -979,7 +1001,7 @@ func _sounds() -> void:
 		var p = AudioStreamPlayer.new()
 		p.stream = _loop_wrap(k)
 		p.volume_db = -80.0
-		p.bus = "Game"
+		p.bus = "Eng"
 		add_child(p)
 		p.play()
 		loops[k] = p
@@ -987,7 +1009,7 @@ func _sounds() -> void:
 	var wp2 = AudioStreamPlayer.new()
 	wp2.stream = _looped(snd["water"])
 	wp2.volume_db = -80.0
-	wp2.bus = "Game"
+	wp2.bus = "Eng"
 	add_child(wp2)
 	wp2.play()
 	loops["water"] = wp2
@@ -1052,7 +1074,7 @@ void fragment(){
 		p.unit_size = 2.5
 		p.max_distance = 45.0
 		p.volume_db = -4.0
-		p.bus = "Game"
+		p.bus = "Eng"
 		nd.add_child(p)
 		p.play()
 		nd.set_meta("eng", p)
@@ -9251,7 +9273,7 @@ func _menu() -> void:
 	top.add_child(spc)
 	sp.add_child(top)
 	ui.sl = {}
-	for it in [["speed", 0.5, 4.0], ["ai", 0.7, 1.4], ["res", 0.5, 1.0], ["glow", 0.0, 1.5], ["neon", 0.2, 1.5], ["vol", 0.0, 1.0], ["music", 0.0, 1.0], ["voice", 0.0, 2.0], ["duck", 0.0, 1.0]]:
+	for it in [["speed", 0.5, 4.0], ["ai", 0.7, 1.4], ["res", 0.5, 1.0], ["glow", 0.0, 1.5], ["neon", 0.2, 1.5], ["vol", 0.0, 1.0], ["music", 0.0, 1.0], ["sfx", 0.0, 1.5], ["voice", 0.0, 2.0], ["duck", 0.0, 1.0]]:
 		var k: String = it[0]
 		var lb = _lbl("", 30)
 		sp.add_child(lb)
@@ -9278,7 +9300,11 @@ func _menu() -> void:
 			if k == "voice" or k == "duck":
 				_voice_probe()
 			if k == "music":
-				_music_probe())
+				_music_probe()
+			if k == "sfx" and Time.get_ticks_msec() - sfx_probe_t > 350:
+				sfx_probe_t = Time.get_ticks_msec()
+				_snd("pick")   # Effekt-Probe: sofort hören, wie laut die Effekte sind
+			)
 		sp.add_child(hs)
 		ui.sl[k] = lb
 	sp.add_child(_lbl("Graphics", 32))
@@ -9675,6 +9701,7 @@ func _refresh_ui() -> void:
 	ui.sl.neon.text = "Neon lights  %d %%" % int(round(float(cfg.neon) * 100.0))
 	ui.sl.vol.text = "Volume  %d %%" % int(round(float(cfg.vol) * 100.0))
 	ui.sl.music.text = "Music  %d %%" % int(round(float(cfg.music) * 100.0))
+	ui.sl.sfx.text = "Effects  %d %%" % int(round(float(cfg.get("sfx", 1.0)) * 100.0))
 	ui.sl.voice.text = "Voices  %d %%" % int(round(float(cfg.voice) * 100.0))
 	ui.sl.duck.text = "Music ducking on voices  −%d dB" % int(round(float(cfg.get("duck", 0.5)) * 18.0))
 	for q in range(3):
@@ -13445,7 +13472,7 @@ func _live_answer(c: StreamPeerTCP, path: String, body := PackedByteArray()) -> 
 
 # Spiel-Einstellungen, die auch die PC-Seite zeigt (Schlüssel, Name, von, bis, Standard)
 const LIVE_CFG = [["speed", "Speed", 0.5, 4.0, 1.0], ["ai", "Opponents", 0.7, 1.4, 1.05], ["res", "Resolution", 0.5, 1.0, 0.85],
-	["glow", "Glow", 0.0, 1.5, 0.5], ["neon", "Neon", 0.2, 1.5, 0.8], ["vol", "Volume", 0.0, 1.0, 0.9], ["music", "Music", 0.0, 1.0, 0.6], ["voice", "Voice", 0.0, 2.0, 1.0]]
+	["glow", "Glow", 0.0, 1.5, 0.5], ["neon", "Neon", 0.2, 1.5, 0.8], ["vol", "Volume", 0.0, 1.0, 0.9], ["music", "Music", 0.0, 1.0, 0.6], ["sfx", "Effects", 0.0, 1.5, 1.0], ["voice", "Voice", 0.0, 2.0, 1.0]]
 
 
 # Sicherung: alle Regler, Einstellungen und Bestzeiten als ein JSON – die PC-Seite hebt es im Browser auf
@@ -24185,6 +24212,9 @@ func _assist(s: Dictionary, dt: float) -> void:
 
 # Lautstärke der Kanäle: Stimmen deutlich lauter (Begrenzer verhindert Übersteuern), Musik nach Regler
 func _bus_levels() -> void:
+	var fi = AudioServer.get_bus_index("Fx")
+	if fi >= 0:
+		AudioServer.set_bus_volume_db(fi, linear_to_db(maxf(0.001, float(cfg.get("sfx", 1.0)))))
 	var vi = AudioServer.get_bus_index("Voice")
 	if vi >= 0:
 		AudioServer.set_bus_volume_db(vi, 6.0 + linear_to_db(maxf(0.001, float(cfg.get("voice", 1.0)))))
