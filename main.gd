@@ -57,7 +57,7 @@ var bld_mm: MultiMesh
 var cam: Camera3D
 var ships: Array = []  # Zustand je Gleiter (Dictionary), [0] = du
 var state = "menu"
-var cfg = {"pads": 0, "ship": 0, "speed": 1.0, "gfx": 2, "glow": 0.5, "neon": 0.8, "vol": 0.9, "ai": 1.05, "look": 0, "res": 0.85, "fps": 1, "fpsv": 0, "cap": 0, "perf": 0, "pname": "", "tips": 1, "tseen": "", "live": 0, "comic": 1, "hud": 2, "ctrl": 1, "music": 0.6, "voice": 1.0, "vib": 1, "kcam": 0, "mcam": 1, "view": 0, "vmode": 0, "trk": 1, "tmega": 0, "fblur": 1, "osong": "", "osongn": "", "duck": 0.5, "sfx": 1.0}
+var cfg = {"pads": 0, "ship": 0, "speed": 1.0, "gfx": 2, "glow": 0.5, "neon": 0.8, "vol": 0.9, "ai": 1.05, "look": 0, "res": 0.85, "fps": 1, "fpsv": 0, "cap": 0, "perf": 0, "pname": "", "tips": 1, "tseen": "", "live": 0, "comic": 1, "hud": 2, "ctrl": 1, "music": 0.6, "voice": 1.0, "vib": 1, "kcam": 0, "mcam": 1, "view": 0, "vmode": 0, "trk": 1, "tmega": 0, "fblur": 1, "osong": "", "osongn": "", "duck": 0.5, "sfx": 1.0, "dvoice": 0.5}
 var neon_mats = []  # [Material, Grundhelligkeit]
 var snd = {}
 var loops = {}
@@ -538,8 +538,53 @@ func _buses() -> void:
 			var i = AudioServer.bus_count - 1
 			AudioServer.set_bus_name(i, nm)
 			AudioServer.set_bus_send(i, "Master")
-	for nm in ["Game", "Cabin", "Stadium"]:
+	for nm in ["Game", "Cabin"]:
 		AudioServer.set_bus_send(AudioServer.get_bus_index(nm), "Fx")
+	# Stadionsprecher ist eine Stimme: Kanal „Stadium“ hängt am Voices-Regler (Lautstärke in _bus_levels), nicht an Effects
+	AudioServer.set_bus_send(AudioServer.get_bus_index("Stadium"), "Master")
+	# Fahrer-Stimmen (japanisch): eigener Kanal „Drv“ mit eigenem Regler „Driver voices“ – je nach Ort anders gefärbt (John):
+	# Comic-Karte klar und nah (Drv), Siegerfeier mit Stadionhall (DrvHall), im Rennen ohne Comic über Funk (DrvRadio)
+	if AudioServer.get_bus_index("Drv") == -1:
+		AudioServer.add_bus()
+		var di = AudioServer.bus_count - 1
+		AudioServer.set_bus_name(di, "Drv")
+		AudioServer.set_bus_send(di, "Master")
+		var dcp = AudioEffectCompressor.new()
+		dcp.threshold = -14.0
+		dcp.ratio = 4.0
+		dcp.attack_us = 3000.0
+		dcp.release_ms = 150.0
+		AudioServer.add_bus_effect(di, dcp)
+		var dlim = AudioEffectHardLimiter.new()
+		dlim.ceiling_db = -0.5
+		AudioServer.add_bus_effect(di, dlim)
+		AudioServer.add_bus()
+		var dh = AudioServer.bus_count - 1
+		AudioServer.set_bus_name(dh, "DrvHall")
+		AudioServer.set_bus_send(dh, "Drv")
+		var drv = AudioEffectReverb.new()
+		drv.room_size = 0.85
+		drv.damping = 0.35
+		drv.wet = 0.32
+		drv.dry = 0.9
+		drv.predelay_msec = 90.0
+		AudioServer.add_bus_effect(dh, drv)
+		AudioServer.add_bus()
+		var dr = AudioServer.bus_count - 1
+		AudioServer.set_bus_name(dr, "DrvRadio")
+		AudioServer.set_bus_send(dr, "Drv")
+		AudioServer.set_bus_volume_db(dr, -3.0)
+		var dhp = AudioEffectHighPassFilter.new()
+		dhp.cutoff_hz = 550.0
+		AudioServer.add_bus_effect(dr, dhp)
+		var dlp = AudioEffectLowPassFilter.new()
+		dlp.cutoff_hz = 3300.0
+		AudioServer.add_bus_effect(dr, dlp)
+		var dds = AudioEffectDistortion.new()
+		dds.mode = AudioEffectDistortion.MODE_OVERDRIVE
+		dds.drive = 0.38
+		dds.post_gain = 1.0
+		AudioServer.add_bus_effect(dr, dds)
 	# Triebwerk & Dauergeräusche des Schiffs: eigener Unterkanal von „Game“ – im Menü und nach dem Rennen ganz leise,
 	# damit dort vor allem die Musik zu hören ist (John)
 	if AudioServer.get_bus_index("Eng") == -1:
@@ -601,7 +646,7 @@ func _buses() -> void:
 		AudioServer.add_bus_effect(tki, tlim)
 	# (Summen-Begrenzer auf Master wieder entfernt: lauter Antrieb hat damit die Musik mit zusammengedrückt – dumpf und leise)
 	if _ev("MUSONLY") != "":
-		for nm2 in ["Game", "Voice", "Talk", "Stadium", "Cabin", "Board", "Start"]:
+		for nm2 in ["Game", "Voice", "Talk", "Stadium", "Cabin", "Board", "Start", "Drv"]:
 			if AudioServer.get_bus_index(nm2) >= 0:
 				AudioServer.set_bus_mute(AudioServer.get_bus_index(nm2), true)
 	var vi = AudioServer.get_bus_index("Voice")
@@ -1140,8 +1185,11 @@ func _snd(k: String, db := 0.0, pitch := 1.0, at = null) -> void:
 		p.bus = "Board" if k in BOARD_VO else "Voice"
 		# solange die Stimme spricht (ohne den Hall am Ende), alles andere absenken
 		duck_until = maxf(duck_until, Time.get_ticks_msec() / 1000.0 + maxf(0.4, snd[k].get_length() - 0.25) / maxf(0.1, AudioServer.playback_speed_scale))
-	elif k.begins_with("cv_") or k.begins_with("an_"):
-		# Comic-Stimmen und Stadionsprecher: eigener sauberer Kanal (nicht abgesenkt, ohne Helmfunk-Klang)
+	elif k.begins_with("cv_"):
+		# Fahrer-Stimmen: Regler „Driver voices“; Klang je nach Ort (Comic klar, Feier mit Hall, Rennen über Funk)
+		p.bus = "DrvHall" if party_on else ("Drv" if not cm.is_empty() or state not in ["race", "count"] else "DrvRadio")
+	elif k.begins_with("an_"):
+		# Stadionsprecher: eigener sauberer Kanal (nicht abgesenkt, ohne Helmfunk-Klang)
 		p.bus = "Talk"
 	else:
 		p.bus = "Game"
@@ -9273,7 +9321,7 @@ func _menu() -> void:
 	top.add_child(spc)
 	sp.add_child(top)
 	ui.sl = {}
-	for it in [["speed", 0.5, 4.0], ["ai", 0.7, 1.4], ["res", 0.5, 1.0], ["glow", 0.0, 1.5], ["neon", 0.2, 1.5], ["vol", 0.0, 1.0], ["music", 0.0, 1.0], ["sfx", 0.0, 1.5], ["voice", 0.0, 2.0], ["duck", 0.0, 1.0]]:
+	for it in [["speed", 0.5, 4.0], ["ai", 0.7, 1.4], ["res", 0.5, 1.0], ["glow", 0.0, 1.5], ["neon", 0.2, 1.5], ["vol", 0.0, 1.0], ["music", 0.0, 1.0], ["sfx", 0.0, 1.5], ["voice", 0.0, 2.0], ["dvoice", 0.0, 2.0], ["duck", 0.0, 1.0]]:
 		var k: String = it[0]
 		var lb = _lbl("", 30)
 		sp.add_child(lb)
@@ -9299,6 +9347,9 @@ func _menu() -> void:
 			# sofort hören, wie es klingt: Stimme bei Voices, Stimme + abgesenkte Musik beim Ducking
 			if k == "voice" or k == "duck":
 				_voice_probe()
+			if k == "dvoice" and Time.get_ticks_msec() - sfx_probe_t > 900:
+				sfx_probe_t = Time.get_ticks_msec()
+				_snd("cv_vega_start", 2.0)   # Probe: so laut klingen die Fahrer
 			if k == "music":
 				_music_probe()
 			if k == "sfx" and Time.get_ticks_msec() - sfx_probe_t > 350:
@@ -9703,6 +9754,7 @@ func _refresh_ui() -> void:
 	ui.sl.music.text = "Music  %d %%" % int(round(float(cfg.music) * 100.0))
 	ui.sl.sfx.text = "Effects  %d %%" % int(round(float(cfg.get("sfx", 1.0)) * 100.0))
 	ui.sl.voice.text = "Voices  %d %%" % int(round(float(cfg.voice) * 100.0))
+	ui.sl.dvoice.text = "Driver voices  %d %%" % int(round(float(cfg.get("dvoice", 0.5)) * 100.0))
 	ui.sl.duck.text = "Music ducking on voices  −%d dB" % int(round(float(cfg.get("duck", 0.5)) * 18.0))
 	for q in range(3):
 		ui.gfx[q].button_pressed = int(cfg.gfx) == q
@@ -13472,7 +13524,7 @@ func _live_answer(c: StreamPeerTCP, path: String, body := PackedByteArray()) -> 
 
 # Spiel-Einstellungen, die auch die PC-Seite zeigt (Schlüssel, Name, von, bis, Standard)
 const LIVE_CFG = [["speed", "Speed", 0.5, 4.0, 1.0], ["ai", "Opponents", 0.7, 1.4, 1.05], ["res", "Resolution", 0.5, 1.0, 0.85],
-	["glow", "Glow", 0.0, 1.5, 0.5], ["neon", "Neon", 0.2, 1.5, 0.8], ["vol", "Volume", 0.0, 1.0, 0.9], ["music", "Music", 0.0, 1.0, 0.6], ["sfx", "Effects", 0.0, 1.5, 1.0], ["voice", "Voice", 0.0, 2.0, 1.0]]
+	["glow", "Glow", 0.0, 1.5, 0.5], ["neon", "Neon", 0.2, 1.5, 0.8], ["vol", "Volume", 0.0, 1.0, 0.9], ["music", "Music", 0.0, 1.0, 0.6], ["sfx", "Effects", 0.0, 1.5, 1.0], ["voice", "Voice", 0.0, 2.0, 1.0], ["dvoice", "Driver voices", 0.0, 2.0, 0.5]]
 
 
 # Sicherung: alle Regler, Einstellungen und Bestzeiten als ein JSON – die PC-Seite hebt es im Browser auf
@@ -24212,6 +24264,12 @@ func _assist(s: Dictionary, dt: float) -> void:
 
 # Lautstärke der Kanäle: Stimmen deutlich lauter (Begrenzer verhindert Übersteuern), Musik nach Regler
 func _bus_levels() -> void:
+	var dvi = AudioServer.get_bus_index("Drv")
+	if dvi >= 0:
+		AudioServer.set_bus_volume_db(dvi, 6.0 + linear_to_db(maxf(0.001, float(cfg.get("dvoice", 0.5)))))
+	var sti = AudioServer.get_bus_index("Stadium")
+	if sti >= 0:
+		AudioServer.set_bus_volume_db(sti, linear_to_db(maxf(0.001, float(cfg.get("voice", 1.0)))))
 	var fi = AudioServer.get_bus_index("Fx")
 	if fi >= 0:
 		AudioServer.set_bus_volume_db(fi, linear_to_db(maxf(0.001, float(cfg.get("sfx", 1.0)))))
