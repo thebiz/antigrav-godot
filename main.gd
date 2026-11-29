@@ -844,6 +844,79 @@ func _duck(delta: float) -> void:
 		AudioServer.set_bus_volume_db(fi, linear_to_db(maxf(0.001, float(cfg.get("sfx", 1.0)))) + quiet_db)
 
 
+# ---------------------------------------------------------------- Chill-Modus (Ergebnisse ausgeblendet, nur Musik)
+# Nach der ersten Runde: ruhige Kamerafahrt – zurück und höher, im Bogen vor das Schiff, runter auf Schiffshöhe,
+# seitlich vorbei und wieder hinter das Schiff; jede Runde von Neuem. Nach einer Weile versinkt die Welt in Schwarz und Neon.
+const CHILL_CAM_T = 38.0
+const CHILL_KEYS = [Vector3(-2.7, 0.0, 0.95), Vector3(-6.5, 0.4, 3.0), Vector3(-2.5, 3.2, 3.8), Vector3(3.5, 2.6, 3.0),
+	Vector3(6.0, 0.6, 1.6), Vector3(4.2, -1.0, 0.4), Vector3(0.6, -2.6, 0.32), Vector3(-2.6, -1.6, 0.55), Vector3(-2.7, 0.0, 0.95)]
+var chill_t = 0.0      # Sekunden seit dem Ausblenden
+var chill_z0 = 0.0     # Position beim Ausblenden (für „nach der ersten Runde“)
+var chill_lap = 0      # wie viele Runden seit dem Ausblenden schon eine Kamerafahrt bekamen
+var chill_cam = 0.0    # Fortschritt der laufenden Kamerafahrt in Sekunden (0 = keine)
+var chill_neo = 0.0
+var chill_enc = 0.0    # Tunnel/Röhre: Kamerafahrt enger ans Schiff, damit sie nicht durch Decke oder Wand fährt
+
+
+func _chill_step(dt: float) -> void:
+	if chill and state == "done" and not ships.is_empty():
+		chill_t += dt
+		var z = float(ships[0].z)
+		var laps = int(floor((z - chill_z0) / T.LAP))
+		if _ev("CHILLFAST") != "":
+			laps = int(chill_t > 2.0)
+		if laps > chill_lap and chill_cam <= 0.0:
+			chill_lap = laps
+			chill_cam = 0.001
+		if chill_cam > 0.0:
+			chill_cam += dt
+			if chill_cam >= CHILL_CAM_T:
+				chill_cam = 0.0
+		var zl = T.lz(z)
+		var za = T.lz(z + 30.0)   # vorausschauen: rechtzeitig vor Tunnel und Röhre zurück hinters Schiff
+		var enc = 1.0 if T.in_tun(zl, 6.0) or T.in_pipe(zl, 6.0) or T.in_tun(za, 0.0) or T.in_pipe(za, 0.0) else 0.0
+		chill_enc = move_toward(chill_enc, enc, dt * (1.2 if enc > chill_enc else 0.5))
+		var nt = clampf((chill_t - (3.0 if _ev("CHILLFAST") != "" else 25.0)) / 14.0, 0.0, 1.0)   # ab 25 s ganz langsam (14 s) ins Neon
+		chill_neo = move_toward(chill_neo, nt * nt * (3.0 - 2.0 * nt), dt * 0.2)
+	else:
+		chill_cam = 0.0
+		chill_neo = move_toward(chill_neo, 0.0, dt * 0.8)   # zurückgeholt: in gut einer Sekunde wieder normal
+	if post != null:
+		_sp(post, "neo", chill_neo)
+
+
+func _chill_begin() -> void:
+	chill = true
+	chill_t = 0.0
+	chill_lap = 0
+	chill_cam = 0.0
+	chill_z0 = float(ships[0].z) if not ships.is_empty() else 0.0
+	hud.layer.visible = false
+
+
+func _chill_cam(S0: Vector3, f: Dictionary, ro: Vector3, ta: Vector3, uc: Vector3) -> Array:
+	var u = clampf(chill_cam / CHILL_CAM_T, 0.0, 1.0)
+	var e = u * u * (3.0 - 2.0 * u)
+	var n = CHILL_KEYS.size() - 1
+	var x = minf(n - 1e-4, e * n)
+	var i = int(floor(x))
+	var t = x - i
+	var amp = 1.0 - chill_enc   # in Tunnel und Röhre bleibt sie hinter dem Schiff
+	var P = []
+	for j in [maxi(0, i - 1), i, i + 1, mini(n, i + 2)]:
+		var k: Vector3 = (CHILL_KEYS[0] as Vector3).lerp(CHILL_KEYS[j], amp)
+		P.append(S0 + f.fw * k.x + f.rr * k.y + f.uu * k.z)
+	var p0: Vector3 = P[0]
+	var p1: Vector3 = P[1]
+	var p2: Vector3 = P[2]
+	var p3: Vector3 = P[3]
+	var cp: Vector3 = 0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t * t + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t * t * t)
+	# weich aus der normalen Verfolger-Kamera heraus und wieder hinein
+	var w = smoothstep(0.0, 0.08, u) * (1.0 - smoothstep(0.92, 1.0, u))
+	var lw = smoothstep(0.05, 0.2, u) * (1.0 - smoothstep(0.8, 0.95, u))   # Blick wandert aufs Schiff
+	return [ro.lerp(cp, w), ta.lerp(S0 + f.fw * 0.4 + f.uu * 0.1, lw), uc.lerp(f.uu, lw).normalized()]
+
+
 func _quiet() -> bool:
 	if state == "menu":
 		return cine.is_empty()   # Intro hat seine eigenen Effekte
@@ -1317,6 +1390,7 @@ uniform float bst=0.;  // Boost: zusätzliche Bewegungsunschärfe
 uniform vec2 wbv=vec2(0.);   // Schnitt-Kamera: Wischer beim Reinreißen/Rausreißen (Richtung·Länge auf dem Bildschirm)
 uniform vec4 hr0=vec4(0.);uniform vec4 hr1=vec4(0.);uniform vec4 hr2=vec4(0.);   // Wärmebild: Bildbereiche der gegnerischen Schiffe
 uniform vec4 hr3=vec4(0.);   // Wärmebild: Bildbereich der eigenen Rakete (Düsen glühen weiß)
+uniform float neo=0.;   // Chill-Modus: Welt wird schwarz, nur Neon bleibt (Leuchtendes + Kanten), Farben wandern träge
 float h21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 // Filmkorn-Zufall ohne sin(): bleibt auch bei großen Pixelzahlen gleichmäßig (sin großer Werte wird auf Handy-GPUs ungenau → Muster)
 float hm(vec4 r,vec2 p){if(r.z<=r.x)return 0.;vec2 c=(r.xy+r.zw)*.5;vec2 h=max((r.zw-r.xy)*.5,vec2(1e-4));return 1.-smoothstep(.75,1.,length((p-c)/h));}
@@ -1438,6 +1512,26 @@ void fragment(){
 		gcol+=vec3(0.,.12,.07)*(step(gq.x,.03)+step(gq.y,.03));
 		col=gcol;
 	}
+	if(neo>0.){
+		// Kanten (Umrisse von Strecke, Gebäuden, Schiff) als Leuchtlinien, dazu alles, was ohnehin hell glüht
+		vec2 d=px*1.5;
+		vec3 b1=texture(scr,uv+vec2(d.x,0.)).rgb;vec3 b2=texture(scr,uv-vec2(d.x,0.)).rgb;
+		vec3 b3=texture(scr,uv+vec2(0.,d.y)).rgb;vec3 b4=texture(scr,uv-vec2(0.,d.y)).rgb;
+		vec3 eg=abs(b1-b2)+abs(b3-b4);
+		float ed=smoothstep(.14,.6,dot(eg,vec3(.33)));   // etwas höhere Schwelle: nasse Fahrbahn soll nicht krisseln
+		float mx=max(c0.r,max(c0.g,c0.b));
+		float sat=mx-min(c0.r,min(c0.g,c0.b));
+		// nur kräftige Farben leuchten voll; helles Weiß (Plakate, Lichtflächen) bleibt gedämpft
+		vec3 pal=.55+.45*cos(6.2832*(TIME*.025+SCREEN_UV.x*.35+SCREEN_UV.y*.2+vec3(0.,.33,.67)));
+		// kräftige Farben leuchten voll; helles Weiß (Plakate, Lichtflächen) wird zu leisem, farbigem Schimmer statt Grau
+		vec3 glow=smoothstep(.45,.95,mx)*mix(pal*mx*.35,c0*1.2,smoothstep(.12,.45,sat));
+		// Farbton dreht sich ganz langsam (kein Blinken), quer übers Bild leicht versetzt
+		float ha=TIME*.12+SCREEN_UV.y*.9;
+		float cs=cos(ha),sn=sin(ha);vec3 k=vec3(.57735);
+		vec3 rg=glow*cs+cross(k,glow)*sn+k*dot(k,glow)*(1.-cs);
+		vec3 ncol=mix(glow,max(rg,vec3(0.)),.65)+pal*ed*(1.1+.6*smoothstep(.3,.8,mx));
+		col=mix(col,ncol,neo);
+	}
 	// EMP: etwas dunkler, Abtastzeilen, ein heller Störbalken rollt durchs Bild, Rauschen in Schüben
 	if(bo>0.){
 		col*=1.-.3*bo;
@@ -1457,6 +1551,7 @@ void fragment(){
 
 
 func _post_update(dt: float) -> void:
+	_chill_step(rdt_g if rdt_g > 0.0 else dt)
 	if post == null:
 		return
 	var vp = get_viewport().get_visible_rect().size
@@ -8826,9 +8921,7 @@ void fragment(){
 	# Chill: Menü ausblenden – das Schiff rollt still durch die Strecke, nur Musik; ein Tipp holt alles zurück (John)
 	var b5 = _solid(_btn("HIDE · JUST MUSIC"))
 	b5.add_theme_font_size_override("font_size", 24)
-	b5.pressed.connect(func():
-		chill = true
-		hud.layer.visible = false)
+	b5.pressed.connect(func(): _chill_begin())
 	bx.add_child(b5)
 	hud.chillbtn = b5
 	_fit(bx)
@@ -21615,6 +21708,11 @@ func _camera_main(dt: float) -> void:
 				cam.look_at(ta, uc)
 				get_viewport().get_texture().get_image().save_png(_ev("DCSHOT_P"))
 				get_tree().quit()
+	if state == "done" and chill_cam > 0.0:
+		var cv = _chill_cam(S0, f, ro, ta, uc)
+		ro = cv[0]
+		ta = cv[1]
+		uc = cv[2]
 	shake = maxf(0.0, shake - dt * 1.8)
 	_flash_fade(dt * 2.2)
 	if shake > 0.0:
