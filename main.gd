@@ -494,7 +494,7 @@ func _ready() -> void:
 	_build_city()
 	_spawn_ships()
 	cam = Camera3D.new()
-	cam.doppler_tracking = Camera3D.DOPPLER_TRACKING_IDLE_STEP
+	cam.doppler_tracking = Camera3D.DOPPLER_TRACKING_DISABLED   # Doppler nur noch selbst gerechnet und begrenzt
 	cam.fov = 52.0
 	cam.near = 0.08
 	cam.far = 400.0
@@ -832,6 +832,7 @@ var sfx_probe_t = 0
 
 
 func _duck(delta: float) -> void:
+	_rk_doppler(delta)
 	var now = Time.get_ticks_msec() / 1000.0
 	var target = -14.0 if now < duck_until else 0.0
 	var tau = 0.06 if target < duck_db else 0.45   # schnell runter, sanft wieder hoch
@@ -858,6 +859,28 @@ func _duck(delta: float) -> void:
 		# Bei Ansagen geht sie um den Ducking-Regler herunter (0 … 18 dB) – John stellt das selbst ein
 		var dk = clampf(duck_db / -14.0, 0.0, 1.0) * float(cfg.get("duck", 0.5)) * -18.0
 		AudioServer.set_bus_volume_db(mi, linear_to_db(maxf(0.001, float(cfg.get("music", 0.6)))) + 2.0 + dk)
+
+
+# Raketen-Triebwerk: Doppler selbst gerechnet – Annäherungsgeschwindigkeit zur Kamera, Tonhöhe auf 0,7 … 1,4 begrenzt,
+# Kameraschnitte (Sprung > 150 m/s) zählen nicht
+func _rk_doppler(dt: float) -> void:
+	var c3 = get_viewport().get_camera_3d()
+	if c3 == null or dt <= 0.0:
+		return
+	var cp = c3.global_position
+	for n in get_tree().get_nodes_in_group("rkl"):
+		var rs = n as AudioStreamPlayer3D
+		if not is_instance_valid(rs) or not rs.is_inside_tree():
+			continue
+		var d = rs.global_position.distance_to(cp)
+		var f = 1.0
+		if rs.has_meta("d0"):
+			var v = (d - float(rs.get_meta("d0"))) / dt
+			if absf(v) < 150.0:
+				f = clampf(343.0 / (343.0 + v * 1.6), 0.7, 1.4)
+		rs.set_meta("d0", d)
+		var tp = float(rs.get_meta("p0", 1.0)) * f
+		rs.pitch_scale = lerpf(rs.pitch_scale, tp, 1.0 - exp(-dt / 0.06))
 
 
 # ---------------------------------------------------------------- Chill-Modus (Ergebnisse ausgeblendet, nur Musik)
@@ -1765,7 +1788,12 @@ func _looped(st: AudioStream) -> AudioStream:
 		var w = (st as AudioStreamWAV).duplicate()
 		w.loop_mode = AudioStreamWAV.LOOP_FORWARD
 		w.loop_begin = 0
-		w.loop_end = int(w.get_length() * w.mix_rate)
+		# Schleifenende aus der echten Datenmenge berechnen: aus Länge × Abtastrate kann es einen Frame zu weit
+		# rechnen – dann liest der Ton-Mixer beim Zurückspringen hinter die Daten und die App stürzt ab
+		# (Absturz im Rennen, Build 356, eigener WAV-Song am Songende)
+		var bps = 2 if w.format == AudioStreamWAV.FORMAT_16_BITS else (1 if w.format == AudioStreamWAV.FORMAT_8_BITS else 0)
+		var fr_n = (w.data.size() / ((2 if w.stereo else 1) * bps)) if bps > 0 else int(w.get_length() * w.mix_rate) - 4
+		w.loop_end = maxi(1, fr_n - 2)
 		return w
 	if st is AudioStreamOggVorbis:
 		var o = (st as AudioStreamOggVorbis).duplicate()
@@ -6894,7 +6922,7 @@ func _tribunes() -> void:
 	stadium_p.bus = "Stadium"
 	stadium_p.unit_size = 22.0
 	stadium_p.max_distance = 400.0
-	stadium_p.doppler_tracking = AudioStreamPlayer3D.DOPPLER_TRACKING_IDLE_STEP
+	stadium_p.doppler_tracking = AudioStreamPlayer3D.DOPPLER_TRACKING_DISABLED   # (Kamerasprünge → Tonhöhe außer Kontrolle)
 	deco.add_child(stadium_p)
 	stadium_p.global_position = f0.c + f0.uu * 3.5 + f0.rr * (T.TW + 2.0)
 
@@ -12861,7 +12889,11 @@ func _add_shot(from: Dictionary, at_player := false, homing := false, dir := 1.0
 		rs.max_distance = 90.0
 		rs.volume_db = -3.0 + _sg("rk_loop")
 		rs.pitch_scale = _sp_("rk_loop")
-		rs.doppler_tracking = AudioStreamPlayer3D.DOPPLER_TRACKING_PHYSICS_STEP
+		# kein eingebauter Doppler mehr: bei Kameraschnitten (Kill-Cam, Raketen-Kamera) springt die Kamera, der
+		# Doppler rechnet daraus eine riesige Tonhöhe – die Schleife las dann hinter ihre Daten (Absturz im Rennen).
+		# Stattdessen eigener, begrenzter Doppler in _rk_doppler()
+		rs.set_meta("p0", _sp_("rk_loop"))
+		rs.add_to_group("rkl")
 		rs.autoplay = true
 		mi.add_child(rs)
 	var lt = OmniLight3D.new()
