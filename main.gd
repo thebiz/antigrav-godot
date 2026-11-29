@@ -862,7 +862,10 @@ var chill_cam = 0.0    # Fortschritt der laufenden Kamerafahrt in Sekunden (0 = 
 var chill_neo = 0.0
 var chill_off = Vector3(-2.7, 0.0, 0.95)   # geglätteter Kamera-Versatz (Schiffsachsen), gleitet weich nach
 var chill_chr = 0.0
-var chrome_mat: StandardMaterial3D
+var chrome_mat: ShaderMaterial
+var chrome_orig = {}
+var chill_ca = Color(0.1, 0.85, 1.0)   # die zwei Neonfarben, die sich im Chrom spiegeln (wandern mit der Palette)
+var chill_cb = Color(1.0, 0.2, 0.75)
 var chrome_mis = []   # Schiffsteile mit Metall-Überzug
 var chill_ld = Vector3.ZERO   # geglättete Blickrichtung in Schiffsachsen
 var chill_lu = Vector3.UP
@@ -910,8 +913,8 @@ func _chill_step(dt: float) -> void:
 	if post != null:
 		# Metall-Phase: das Schwarz-Neon tritt zurück, damit rotes Schiff und Spiegelstahl gut zu sehen sind –
 		# die Welt bleibt aber in die Neonfarbe getaucht (sonst waren beide im Schwarz unsichtbar, John)
-		_sp(post, "neo", chill_neo * (1.0 - 0.6 * chill_chr))
-		_sp(post, "nkeep", chill_chr)
+		_sp(post, "neo", chill_neo * (1.0 - 0.82 * chill_chr))   # Chromwelt: Schwarz-Neon tritt fast ganz zurück
+		_sp(post, "nkeep", 0.4 * chill_chr)
 		if chill_neo > 0.0:
 			# Farbwechsel: jede Farbe bleibt ~7 s, dann gleitet das ganze Bild 6 s lang in die nächste
 			var tt = chill_t + 0.0
@@ -922,6 +925,8 @@ func _chill_step(dt: float) -> void:
 			var ca: Color = (NEON_COLS[ci % nc] as Color).lerp(NEON_COLS[(ci + 1) % nc], gx)
 			var cb: Color = (NEON_COLS[(ci + 1) % nc] as Color).lerp(NEON_COLS[(ci + 2) % nc], gx)
 			_sp(post, "nca", Vector3(ca.r, ca.g, ca.b))
+			chill_ca = ca
+			chill_cb = cb
 			# etwa alle 50 s eine Regenbogen-Phase: 6 s hinein, 12 s bleiben, 6 s wieder hinaus
 			var rp = fmod(tt + 10.0, 50.0)
 			_sp(post, "nrb", smoothstep(0.0, 6.0, rp) * (1.0 - smoothstep(18.0, 24.0, rp)))
@@ -1010,7 +1015,19 @@ func _chrome_apply(k: float) -> void:
 		_sp(mats.road, "chr", k)
 	if road_wet != null:
 		_sp(road_wet, "wk", lerpf(float(fx.env.wet), 1.0, k))   # Bildschirm-Spiegelung voll aufdrehen
+	if city_mat != null:
+		_sp(city_mat, "chr", k)
+	for cmat in [mats.get("road"), city_mat, chrome_mat]:
+		if cmat != null:
+			_sp(cmat, "cra", Vector3(chill_ca.r, chill_ca.g, chill_ca.b))
+			_sp(cmat, "crb", Vector3(chill_cb.r, chill_cb.g, chill_cb.b))
 	if k <= 0.001:
+		for mk in chrome_orig.keys():
+			var sm2: StandardMaterial3D = mats[mk]
+			sm2.albedo_color = chrome_orig[mk][0]
+			sm2.metallic = chrome_orig[mk][1]
+			sm2.roughness = chrome_orig[mk][2]
+		chrome_orig.clear()
 		if not chrome_mis.is_empty():
 			for mi in chrome_mis:
 				if is_instance_valid(mi):
@@ -1018,13 +1035,15 @@ func _chrome_apply(k: float) -> void:
 			chrome_mis.clear()
 		return
 	if chrome_mat == null:
-		chrome_mat = StandardMaterial3D.new()
-		chrome_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		chrome_mat.metallic = 1.0
-		chrome_mat.roughness = 0.3
-		chrome_mat.metallic = 0.85
-		chrome_mat.metallic_specular = 0.7
-		chrome_mat.emission_enabled = true   # leichtes Eigenglühen: in der Nacht sonst kaum zu erkennen
+		chrome_mat = _shader_mat("""
+shader_type spatial;
+render_mode blend_mix,depth_draw_never;
+uniform float k=0.;uniform vec3 cra=vec3(.1,.85,1.);uniform vec3 crb=vec3(1.,.2,.75);
+void fragment(){
+	vec3 rv=(INV_VIEW_MATRIX*vec4(reflect(-VIEW,NORMAL),0.)).xyz;
+	vec3 rf=mix(cra*.55,crb*.85,smoothstep(-.3,.7,rv.y))+vec3(.95,.97,1.)*exp(-abs(rv.y-.04)*7.)*.85;
+	ALBEDO=vec3(.86,.88,.92);METALLIC=.95;ROUGHNESS=.12;EMISSION=rf*.65;ALPHA=k;
+}""")
 	if chrome_mis.is_empty() and not ships.is_empty() and is_instance_valid(ships[0].node):
 		# nur der Rumpf: Düsenstrahlen, Leuchtteile (eigene Shader) und Boost bleiben, wie sie sind
 		for mi in (ships[0].node as Node).find_children("*", "MeshInstance3D", true, false):
@@ -1034,8 +1053,17 @@ func _chrome_apply(k: float) -> void:
 				continue
 			m3.material_overlay = chrome_mat
 			chrome_mis.append(m3)
-	chrome_mat.albedo_color = Color(0.72, 0.06, 0.08, smoothstep(0.0, 1.0, k))   # Metallic-Rot, gut erkennbar
-	chrome_mat.emission = Color(0.22, 0.01, 0.02) * smoothstep(0.0, 1.0, k)   # dunkles Metallic-Rot
+	chrome_mat.set_shader_parameter("k", smoothstep(0.0, 1.0, k))
+	# Wände, Leitplanken, Röhre: ebenfalls hell verchromt (Ausgangswerte merken, damit alles zurückkehrt)
+	for mk in ["wall", "wallcap", "metal", "tube"]:
+		if mats.has(mk) and mats[mk] is StandardMaterial3D:
+			var sm: StandardMaterial3D = mats[mk]
+			if not chrome_orig.has(mk):
+				chrome_orig[mk] = [sm.albedo_color, sm.metallic, sm.roughness]
+			var o: Array = chrome_orig[mk]
+			sm.albedo_color = (o[0] as Color).lerp(Color(0.9, 0.92, 0.96), k)
+			sm.metallic = lerpf(o[1], 0.95, k)
+			sm.roughness = lerpf(o[2], 0.12, k)   # dunkles Metallic-Rot
 
 
 func _rot_lim(a: Vector3, b: Vector3, dt: float, maxdeg: float, tau: float) -> Vector3:
@@ -3119,7 +3147,8 @@ uniform float rgl=1.;
 uniform sampler2D tcr:source_color,filter_linear_mipmap,repeat_enable;
 uniform sampler2D tn:hint_normal,filter_linear_mipmap,repeat_enable;
 uniform float tk=1.;uniform float ts=2.4;uniform float jg=0.;uniform float nr=0.;uniform float ds=0.;
-uniform float chr=0.;   // Neon Cruise: Fahrbahn wird zu hochglanzpoliertem Spiegelstahl
+uniform float chr=0.;   // Neon Cruise: Fahrbahn wird zu hochglanzpoliertem Chrom
+uniform vec3 cra=vec3(.1,.85,1.);uniform vec3 crb=vec3(1.,.2,.75);
 uniform vec3 ncl=vec3(0.,.78,1.);uniform vec3 ncr=vec3(1.,.06,.42);uniform float nk=1.;   // Neonschein der Leitplanken   // Glanz der Fahrbahn (FX Lab): mehr = glatter, schärfere Spiegelungen
 varying float wz;varying float qh;
 float qw(float d,float s){return s*(1.6*exp(-pow(abs(d/2.6),2.))-.5*exp(-pow(abs((d+6.)/2.6),2.))+.22*exp(-pow(abs((d+12.)/2.4),2.)));}
@@ -3154,7 +3183,7 @@ void fragment(){
 	if(jg>.5){METALLIC=0.;ROUGHNESS=clamp(tc.a*.8,.2,1.);SPECULAR=.5;}
 	if(chr>0.){
 		// polierter Stahl: keine Platten, Fugen, Striche mehr – glatt, hell, spiegelnd; nur hauchfeine Plattenkanten bleiben
-		ALBEDO=mix(ALBEDO,vec3(.7,.72,.76)*(1.-seam*.2),chr);
+		ALBEDO=mix(ALBEDO,vec3(.86,.88,.92)*(1.-seam*.15),chr);
 		METALLIC=mix(METALLIC,1.,chr);ROUGHNESS=mix(ROUGHNESS,.2,chr);SPECULAR=mix(SPECULAR,.5,chr);   // nicht glatter: sonst wird das Licht unter dem Schiff zum grellen Fleck
 		NORMAL=normalize(mix(NORMAL,N,chr));
 	}
@@ -3167,6 +3196,11 @@ void fragment(){
 	EMISSION+=(x<0.?ncl:ncr)*shn*nk*.22;
 	// Spiegelstahl: die Neonbänder spiegeln sich breit und klar, dazu ein heller Glanzstreifen in der Mitte
 	EMISSION+=chr*((x<0.?ncl:ncr)*(exp(-dl*.7)*.5+exp(-dl*3.)*.8)*(.25+frn*1.5)*nk*.35+vec3(.5,.55,.65)*frn*.25);
+	if(chr>0.){
+		vec3 rv=(INV_VIEW_MATRIX*vec4(reflect(-VIEW,NORMAL),0.)).xyz;
+	vec3 rf=mix(cra*.55,crb*.85,smoothstep(-.3,.7,rv.y))+vec3(.95,.97,1.)*exp(-abs(rv.y-.04)*7.)*.85;
+		EMISSION+=rf*chr*.4;
+	}
 }""", [["vec3(.75,.62,.08)", "vec3(.8,.3,.02)"]]))
 	mats.road.set_shader_parameter("tcr", load("res://tex/road2_cr.png" if not _jungle() else "res://tex/mud_cr.png"))
 	mats.road.set_shader_parameter("tn", load("res://tex/road2_n.png" if not _jungle() else "res://tex/mud_n.png"))
@@ -3367,6 +3401,7 @@ func _build_city() -> void:
 	city_mat = _shader_mat(_nz("""
 shader_type spatial;
 uniform float wl=1.;uniform float wh=0.;uniform float eg=1.;
+uniform float chr=0.;uniform vec3 cra=vec3(.1,.85,1.);uniform vec3 crb=vec3(1.,.2,.75);   // Neon Cruise: Chromwelt
 uniform sampler2D fa:source_color,filter_linear_mipmap;
 vec3 hr(vec3 c,float a){vec3 k=vec3(.57735);float ca=cos(a);return c*ca+cross(k,c)*sin(a)+k*dot(k,c)*(1.-ca);}
 varying vec3 wp;varying vec3 wn;varying vec4 cd;
@@ -3379,6 +3414,13 @@ void fragment(){
 	tx=tx;
 	ALBEDO=mix(vec3(.015,.017,.025),tx*.12,side);METALLIC=.6;ROUGHNESS=.25;
 	EMISSION=hr(tx*tx*1.9,wh*6.2832)*side*wl+cd.rgb*smoothstep(cd.a-.8,cd.a-.3,wp.y)*step(wp.y,cd.a)*side*5.*eg;
+	if(chr>0.){
+		// Chrom: hell, spiegelnd; gespiegelt wird ein Himmel aus zwei Neonfarben mit hellem Horizontstreifen
+		vec3 rv=(INV_VIEW_MATRIX*vec4(reflect(-VIEW,NORMAL),0.)).xyz;
+	vec3 rf=mix(cra*.55,crb*.85,smoothstep(-.3,.7,rv.y))+vec3(.95,.97,1.)*exp(-abs(rv.y-.04)*7.)*.85;
+		ALBEDO=mix(ALBEDO,vec3(.88,.9,.94),chr);METALLIC=mix(METALLIC,.95,chr);ROUGHNESS=mix(ROUGHNESS,.1,chr);
+		EMISSION=mix(EMISSION,rf*(.35+.45*side),chr);
+	}
 }""", [["tx=tx;", "tx=vec3(dot(tx,vec3(.3,.59,.11)))*vec3(1.,.93,.85);"]]))
 	city_mat.set_shader_parameter("fa", load("res://tex/facade.jpg"))
 	box.material = city_mat
@@ -24682,7 +24724,7 @@ var music_p: AudioStreamPlayer
 var music_q: AudioStreamPlayer   # zweiter Spieler für die Überblendung am Songende
 var mxf = {}                     # laufende Überblendung {t, d, key, g1}
 # Rennsongs: [Tempo, erster Schlag, hörbares Ende] – am PC vermessen (librosa)
-const MUSIC_LOOP = {"music_nr1": [136.0, 9.799, 194.77], "music_nr2": [143.55, 28.816, 210.7]}
+const MUSIC_LOOP = {"music_nr1": [136.0, 9.799, 194.77], "music_nr2": [143.55, 28.816, 210.7], "music_menu": [172.27, 0.766, 57.98]}
 var music_k = ""
 var music_f = 0.0
 var music_cur = ""   # gerade laufender Renn-Song
@@ -24787,6 +24829,8 @@ func _music_update(dt: float) -> void:
 		music_k = ""
 		music_f = 0.0
 	var want = "music_menu" if state in ["menu", "lab", "bench"] else "music_race"
+	if want == "music_race" and _own_song() == null and snd.get("music_menu") != null:
+		want = "music_menu"   # die Menümusik ist auch die Rennmusik (John) – läuft einfach ohne Neustart weiter
 	if float(cfg.get("music", 0.6)) < 0.01:
 		want = ""
 	# Rennmusik: mehrere Songs (John), zufällig – jedes neue Rennen und jedes Songende wechselt zu einem anderen
@@ -24874,7 +24918,7 @@ func _music_xf(dt: float, want: String) -> void:
 			music_q.volume_db = -80.0
 			mxf = {}
 		return
-	if music_k != "music_race" or want != "music_race" or music_f < 1.0 or not music_p.playing or music_p.stream == null:
+	if not (music_k in ["music_race", "music_menu"]) or want != music_k or music_f < 1.0 or not music_p.playing or music_p.stream == null:
 		return
 	var L = music_p.stream.get_length()
 	if L < 20.0:
@@ -24885,9 +24929,11 @@ func _music_xf(dt: float, want: String) -> void:
 	var from = 0.0
 	var key = music_cur
 	var nst: AudioStream = music_p.stream
-	if music_cur == "own":
-		var gl: Array = cfg.get("osongl", [])
-		if gl.is_empty():
+	if music_k == "music_menu" or music_cur == "own":
+		# Schleife desselben Songs: die Menümusik ist 58 s lang, aber keine ganze Zahl an Schlägen – der native
+		# Sprung stolperte deshalb um einen Drittelschlag. Jetzt taktgenau überblendet.
+		var gl: Array = cfg.get("osongl", []) if music_k != "music_menu" else MUSIC_LOOP["music_menu"]
+		if gl.is_empty() and music_k != "music_menu":
 			# Song wurde vor diesem Build gesetzt: Tempo aus der Editor-Szene mit gleichem Songnamen holen
 			for s2 in CUT_SEQS:
 				if cut.has(s2) and str(cut[s2].get("mname", "")) == str(cfg.osongn):
@@ -24929,7 +24975,8 @@ func _music_xf(dt: float, want: String) -> void:
 	music_q.stream = nst
 	music_q.volume_db = -80.0
 	music_q.play(from)
-	mxf = {"t": 0.0, "d": d, "key": key, "g0": float(MUSIC_GAIN.get(music_cur, 0.0)), "g1": float(MUSIC_GAIN.get(key, 0.0))}
+	var g0 = float(MUSIC_GAIN.get(music_cur, 0.0)) if music_k == "music_race" else 0.0
+	mxf = {"t": 0.0, "d": d, "key": key, "g0": g0, "g1": float(MUSIC_GAIN.get(key, 0.0)) if music_k == "music_race" else 0.0}
 
 
 # ================================================================ Fehlerprotokoll
