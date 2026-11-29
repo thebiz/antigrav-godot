@@ -914,7 +914,7 @@ func _chill_step(dt: float) -> void:
 		# Metall-Phase: das Schwarz-Neon tritt zurück, damit rotes Schiff und Spiegelstahl gut zu sehen sind –
 		# die Welt bleibt aber in die Neonfarbe getaucht (sonst waren beide im Schwarz unsichtbar, John)
 		_sp(post, "neo", chill_neo * (1.0 - 0.82 * chill_chr))   # Chromwelt: Schwarz-Neon tritt fast ganz zurück
-		_sp(post, "nkeep", 0.4 * chill_chr)
+		_sp(post, "nkeep", 0.15 * chill_chr)
 		if chill_neo > 0.0:
 			# Farbwechsel: jede Farbe bleibt ~7 s, dann gleitet das ganze Bild 6 s lang in die nächste
 			var tt = chill_t + 0.0
@@ -1017,6 +1017,10 @@ func _chrome_apply(k: float) -> void:
 		_sp(road_wet, "wk", lerpf(float(fx.env.wet), 1.0, k))   # Bildschirm-Spiegelung voll aufdrehen
 	if city_mat != null:
 		_sp(city_mat, "chr", k)
+	if sky_m != null:
+		_sp(sky_m, "wsky", k)
+	if wenv != null:
+		wenv.fog_light_color = fog_c.lerp(Color(0.55, 0.56, 0.62), k * 0.6)   # Ferne verschwimmt hell statt dunkel
 	for cmat in [mats.get("road"), city_mat, chrome_mat]:
 		if cmat != null:
 			_sp(cmat, "cra", Vector3(chill_ca.r, chill_ca.g, chill_ca.b))
@@ -1041,8 +1045,10 @@ render_mode blend_mix,depth_draw_never;
 uniform float k=0.;uniform vec3 cra=vec3(.1,.85,1.);uniform vec3 crb=vec3(1.,.2,.75);
 void fragment(){
 	vec3 rv=(INV_VIEW_MATRIX*vec4(reflect(-VIEW,NORMAL),0.)).xyz;
-	vec3 rf=mix(cra*.55,crb*.85,smoothstep(-.3,.7,rv.y))+vec3(.95,.97,1.)*exp(-abs(rv.y-.04)*7.)*.85;
-	ALBEDO=vec3(.86,.88,.92);METALLIC=.95;ROUGHNESS=.12;EMISSION=rf*.65;ALPHA=k;
+	// Quecksilber: gespiegelt wird ein weißer Himmel über grauem Boden, dazu zwei kräftige Neonstreifen am Horizont –
+	// die zeichnen jede Form nach, damit im vielen Weiß nichts verschwimmt
+	vec3 rf=mix(vec3(.05,.055,.07),vec3(.85,.87,.9),smoothstep(-.04,.4,rv.y))+cra*exp(-abs(rv.y-.03)*24.)*2.+crb*exp(-abs(rv.y-.2)*18.)*1.5;
+	ALBEDO=vec3(.12);METALLIC=1.;ROUGHNESS=.04;EMISSION=rf*.6;ALPHA=k;
 }""")
 	if chrome_mis.is_empty() and not ships.is_empty() and is_instance_valid(ships[0].node):
 		# nur der Rumpf: Düsenstrahlen, Leuchtteile (eigene Shader) und Boost bleiben, wie sie sind
@@ -2296,6 +2302,7 @@ func _env() -> void:
 shader_type sky;
 uniform float sb=1.;uniform float st=1.;uniform float sl=1.;uniform float mn=1.;uniform float hu=0.;uniform float hz=1.;uniform float sk=0.;uniform vec3 fgc=vec3(.06,.058,.14);
 uniform float bk=0.;   // Blackout: Himmel und Skyline aus
+uniform float wsky=0.;   // Neon Cruise Chromwelt: Himmel wird weiß
 float h21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 vec3 hr(vec3 c,float a){vec3 k=vec3(.57735);float ca=cos(a);return c*ca+cross(k,c)*sin(a)+k*dot(k,c)*(1.-ca);}
 float vn(vec2 p){vec2 i=floor(p);vec2 f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h21(i),h21(i+vec2(1.,0.)),f.x),mix(h21(i+vec2(0.,1.)),h21(i+vec2(1.)),f.x),f.y);}
@@ -2325,7 +2332,7 @@ void sky(){
 			c=mix(c,fgc*sb,fz);}}
 	c+=hr(vec3(.5,.12,.45)*exp(-abs(h)*22.)*.22,hu*6.2832)*sb*hz;   // Dunst über der Skyline (Regler)
 	if(h<-.04)c=mix(c,vec3(.006,.005,.012),smoothstep(-.04,-.15,h));
-	COLOR=c*(1.-bk);
+	COLOR=mix(c*(1.-bk),vec3(1.,1.,1.02)*(.95+.08*smoothstep(0.,.6,h)),wsky);
 }
 """, [["vec3(.04,.02,.07),vec3(.002,.003,.012)", "vec3(.05),vec3(.004)"], ["vec3(.3,.8,1.):vec3(1.,.7,.45)", "vec3(.9):vec3(.7)"],
 		["(h21(vec2(bx,9.))>.5?vec3(0.,.78,1.):vec3(1.,.06,.42))", "(h21(vec2(bx,9.))>.7?vec3(1.,.36,.03):vec3(.55))"],
@@ -3183,7 +3190,7 @@ void fragment(){
 	if(jg>.5){METALLIC=0.;ROUGHNESS=clamp(tc.a*.8,.2,1.);SPECULAR=.5;}
 	if(chr>0.){
 		// polierter Stahl: keine Platten, Fugen, Striche mehr – glatt, hell, spiegelnd; nur hauchfeine Plattenkanten bleiben
-		ALBEDO=mix(ALBEDO,vec3(.86,.88,.92)*(1.-seam*.15),chr);
+		ALBEDO=mix(ALBEDO,vec3(.12)*(1.-seam*.15),chr);
 		METALLIC=mix(METALLIC,1.,chr);ROUGHNESS=mix(ROUGHNESS,.2,chr);SPECULAR=mix(SPECULAR,.5,chr);   // nicht glatter: sonst wird das Licht unter dem Schiff zum grellen Fleck
 		NORMAL=normalize(mix(NORMAL,N,chr));
 	}
@@ -3195,11 +3202,15 @@ void fragment(){
 	float shn=(exp(-dl*1.6)*.25+exp(-dl*5.)*.75)*(.08+frn*1.8)*(1.-seam*.6)*(1.-edge*.5);
 	EMISSION+=(x<0.?ncl:ncr)*shn*nk*.22;
 	// Spiegelstahl: die Neonbänder spiegeln sich breit und klar, dazu ein heller Glanzstreifen in der Mitte
-	EMISSION+=chr*((x<0.?ncl:ncr)*(exp(-dl*.7)*.5+exp(-dl*3.)*.8)*(.25+frn*1.5)*nk*.35+vec3(.5,.55,.65)*frn*.25);
+	EMISSION+=chr*((x<0.?ncl:ncr)*(exp(-dl*.7)*.5+exp(-dl*3.)*.8)*(.25+frn*1.5)*nk*.35);
 	if(chr>0.){
 		vec3 rv=(INV_VIEW_MATRIX*vec4(reflect(-VIEW,NORMAL),0.)).xyz;
-	vec3 rf=mix(cra*.55,crb*.85,smoothstep(-.3,.7,rv.y))+vec3(.95,.97,1.)*exp(-abs(rv.y-.04)*7.)*.85;
-		EMISSION+=rf*chr*.4;
+	// Quecksilber: gespiegelt wird ein weißer Himmel über grauem Boden, dazu zwei kräftige Neonstreifen am Horizont –
+	// die zeichnen jede Form nach, damit im vielen Weiß nichts verschwimmt
+	vec3 rf=mix(vec3(.05,.055,.07),vec3(.85,.87,.9),smoothstep(-.04,.4,rv.y))+cra*exp(-abs(rv.y-.03)*24.)*2.+crb*exp(-abs(rv.y-.2)*18.)*1.5;
+		EMISSION=mix(EMISSION,rf*.5,chr*.85);
+		// bunte Lichtbänder am Rand: kräftig, damit die Strecke im Chrom klar zu erkennen bleibt
+		EMISSION+=(x<0.?cra:crb)*(smoothstep(.55,.95,abs(x)/2.4)*1.6+exp(-dl*1.5)*.9)*chr;
 	}
 }""", [["vec3(.75,.62,.08)", "vec3(.8,.3,.02)"]]))
 	mats.road.set_shader_parameter("tcr", load("res://tex/road2_cr.png" if not _jungle() else "res://tex/mud_cr.png"))
@@ -3417,9 +3428,11 @@ void fragment(){
 	if(chr>0.){
 		// Chrom: hell, spiegelnd; gespiegelt wird ein Himmel aus zwei Neonfarben mit hellem Horizontstreifen
 		vec3 rv=(INV_VIEW_MATRIX*vec4(reflect(-VIEW,NORMAL),0.)).xyz;
-	vec3 rf=mix(cra*.55,crb*.85,smoothstep(-.3,.7,rv.y))+vec3(.95,.97,1.)*exp(-abs(rv.y-.04)*7.)*.85;
-		ALBEDO=mix(ALBEDO,vec3(.88,.9,.94),chr);METALLIC=mix(METALLIC,.95,chr);ROUGHNESS=mix(ROUGHNESS,.1,chr);
-		EMISSION=mix(EMISSION,rf*(.35+.45*side),chr);
+	// Quecksilber: gespiegelt wird ein weißer Himmel über grauem Boden, dazu zwei kräftige Neonstreifen am Horizont –
+	// die zeichnen jede Form nach, damit im vielen Weiß nichts verschwimmt
+	vec3 rf=mix(vec3(.05,.055,.07),vec3(.85,.87,.9),smoothstep(-.04,.4,rv.y))+cra*exp(-abs(rv.y-.03)*24.)*2.+crb*exp(-abs(rv.y-.2)*18.)*1.5;
+		ALBEDO=mix(ALBEDO,vec3(.12),chr);METALLIC=mix(METALLIC,1.,chr);ROUGHNESS=mix(ROUGHNESS,.04,chr);
+		EMISSION=mix(EMISSION,rf*.55,chr);
 	}
 }""", [["tx=tx;", "tx=vec3(dot(tx,vec3(.3,.59,.11)))*vec3(1.,.93,.85);"]]))
 	city_mat.set_shader_parameter("fa", load("res://tex/facade.jpg"))
@@ -24829,8 +24842,8 @@ func _music_update(dt: float) -> void:
 		music_k = ""
 		music_f = 0.0
 	var want = "music_menu" if state in ["menu", "lab", "bench"] else "music_race"
-	if want == "music_race" and _own_song() == null and snd.get("music_menu") != null:
-		want = "music_menu"   # die Menümusik ist auch die Rennmusik (John) – läuft einfach ohne Neustart weiter
+	if want == "music_menu" and _own_song() != null:
+		want = "music_race"   # nur ein Lied im ganzen Spiel (John): dein Song läuft auch im Menü – ohne Neustart weiter
 	if float(cfg.get("music", 0.6)) < 0.01:
 		want = ""
 	# Rennmusik: mehrere Songs (John), zufällig – jedes neue Rennen und jedes Songende wechselt zu einem anderen
