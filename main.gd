@@ -964,8 +964,20 @@ const CRED_HOLD = 5.0
 const CRED_GAP = 3.0
 
 
+# Logo-Schreibweise: A ohne Querstrich (griechisches Lambda), schlanke Inter – moderner (John)
+const LOGO_TXT = "ΛNTIGRΛV"
+var logo_font: Font
+func _logo_font() -> Font:
+	if logo_font == null:
+		var fv = FontVariation.new()
+		fv.base_font = load("res://art/Inter-Light.otf")
+		fv.spacing_glyph = 6
+		logo_font = fv
+	return logo_font
+
+
 func _credits_list() -> Array:
-	var c = [["ANTIGRAV", true], ["A game by John Oguagwula", false], ["Idea, design & direction\nJohn Oguagwula", false]]
+	var c = [[LOGO_TXT, true], ["A game by John Oguagwula", false], ["Idea, design & direction\nJohn Oguagwula", false]]
 	for sh in SHIPS:
 		c.append([str(sh[1]) + "\n" + str(sh[3]), false])
 	c.append(["Characters, hologram & start girl\nJohn · 3D via Tripo AI · dance by Mixamo (Adobe)", false])
@@ -977,7 +989,7 @@ func _credits_list() -> Array:
 	c.append(["Textures\nambientCG (CC0)", false])
 	c.append(["“Jungle Tree” by gelmi.com.br\nCC BY 4.0", false])
 	c.append(["Made with Godot Engine\nprogrammed together with Claude (Anthropic)", false])
-	c.append(["ANTIGRAV", true])
+	c.append([LOGO_TXT, true])
 	return c
 
 
@@ -1022,6 +1034,10 @@ func _credits_step(dt: float) -> void:
 		cred_lb.text = str(e[0])
 		var big: bool = e[1]
 		cred_lb.add_theme_font_size_override("font_size", 78 if big else 26)
+		if big:
+			cred_lb.add_theme_font_override("font", _logo_font())
+		else:
+			cred_lb.remove_theme_font_override("font")
 		cred_lb.vertical_alignment = VERTICAL_ALIGNMENT_CENTER if big else VERTICAL_ALIGNMENT_BOTTOM
 		cred_lb.offset_bottom = -40.0 if big else -150.0
 		cred_lb.offset_left = 40.0
@@ -4563,8 +4579,8 @@ func _bsigns_make(blds: Array) -> void:
 		var sgn = signf(float(b[4]) - pos.x)
 		var x = pos.x + sgn * (w * 0.5 + lh * 0.55 + 0.35)
 		var zz = pos.z + (rng.randf() - 0.5) * float(b[2]) * 0.5
-		var zt: Vector3 = -f.fw
-		zt = Vector3(zt.x, 0.0, zt.z).normalized()
+		# rechtwinklig von der Hauswand abstehend (wie in Tokio), nicht schräg zur Strecke gedreht (John)
+		var zt: Vector3 = Vector3(0.0, 0.0, -1.0 if f.fw.z > 0.0 else 1.0)
 		var c: Color = BSIGN_COL[rng.randi() % BSIGN_COL.size()]
 		_tube_sign(Vector3(x, bot + hgt - lh * 0.5, zz), Basis(Vector3.UP.cross(zt).normalized(), Vector3.UP, zt), txt, c, lh, bsign_root, rng.randf() < 0.45)
 		last_z = zc
@@ -6840,7 +6856,8 @@ func _tribunes() -> void:
 			# senkrechte Neonröhren-Buchstaben übereinander (wie in Tokio), Blick entgegen der Fahrtrichtung
 			var lh = 1.25 if sp[2].length() <= 8 else 0.95
 			var zt: Vector3 = -f.fw
-			_tube_sign(f.c + f.rr * (sd2 * (T.TW + 6.5)) + f.uu * (3.2 + sp[2].length() * lh * 1.38), Basis(f.uu.cross(zt).normalized(), f.uu, zt), sp[2], c2, lh)
+			zt = Vector3(zt.x, 0.0, zt.z).normalized()   # immer senkrecht, nie mit der Kurve schräg (John)
+			_tube_sign(f.c + f.rr * (sd2 * (T.TW + 6.5)) + Vector3.UP * (3.2 + sp[2].length() * lh * 1.38), Basis(Vector3.UP.cross(zt).normalized(), Vector3.UP, zt), sp[2], c2, lh)
 	# Jubel als Schleife an der Ziellinie, Sprecher-Lautsprecher daneben (beide mit Dopplereffekt)
 	var f0 = T.frame(20.0)
 	crowd_p = AudioStreamPlayer3D.new()
@@ -7774,6 +7791,9 @@ func _dof_focus() -> void:
 	var rp: Vector3 = (party.ren as Node3D).global_position + Vector3.UP * 0.35
 	var fwd: Vector3 = -cam.global_transform.basis.z
 	var fd = maxf(0.5, (rp - cam.global_position).dot(fwd)) * float(party.get("fh", 1.0))
+	if party.has("ffd"):
+		fd = float(party.ffd) * float(party.get("fh", 1.0))   # Fahrt an den Fans: auf die Fans scharfstellen
+		party.erase("ffd")
 	(dof_q.material_override as ShaderMaterial).set_shader_parameter("fd", fd)
 
 
@@ -8205,9 +8225,11 @@ func _party_live(dt: float) -> bool:
 		var e = u * u * (3.0 - 2.0 * u) * 0.6 + u * 0.4
 		var dz = lerpf(-1.7, 1.5, e)
 		var ff = T.frame(zs + dz)
-		cam.global_position = ff.c + ff.rr * 0.35 + ff.uu * (0.5 + 0.05 * sin(u * PI))
-		cam.look_at(cam.global_position + ff.fw * 1.0 + ff.rr * 0.75 - ff.uu * 0.2, Vector3.UP)
-		cam.fov = 52.0
+		# gut 4 m weiter zurück (John): man sieht mehr vom Geschehen, die Fans sind scharf, nur was nah vorbeizieht wird weich
+		cam.global_position = ff.c - ff.rr * 3.7 + ff.uu * (0.95 + 0.05 * sin(u * PI))
+		cam.look_at(ff.c + ff.fw * 1.4 + ff.rr * 2.6 + ff.uu * 0.45, Vector3.UP)
+		cam.fov = 50.0
+		party.ffd = (ff.c + ff.rr * 2.6 + ff.uu * 0.45 - cam.global_position).length()
 	else:
 		var t2 = t - E0
 		# Schnitt-Kamera wie im Auto-Edit (John): kurze Einstellungen nah und tief um dein Schiff, Speed-Ramps für die
@@ -9946,7 +9968,8 @@ func _menu() -> void:
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	cl.add_child(root)
 	ui.root = root
-	var title = _lbl("ANTIGRAV", 96)
+	var title = _lbl(LOGO_TXT, 96)
+	title.add_theme_font_override("font", _logo_font())
 	title.add_theme_color_override("font_color", Color(0.75, 0.95, 1.0))
 	title.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	title.offset_top = 170
@@ -19692,7 +19715,7 @@ func _tunnel(dt: float) -> void:
 		k = 0.0
 	tun_k += (k - tun_k) * (1.0 - exp(-dt / 0.2))
 	# Umgebung nur bei echter Änderung setzen (jedes Setzen schickt die ganze Umgebung neu an den Renderer)
-	var ae = lerpf(0.35 * _newr("amb", 1.0), 0.02, tun_k)
+	var ae = lerpf(0.35 * _newr("amb", 1.0), 0.02, tun_k * (1.0 - 0.85 * chill_gold))   # Golden Hour: Tunnel nicht abdunkeln
 	if absf(wenv.ambient_light_energy - ae) > 0.0005:
 		wenv.ambient_light_energy = ae
 	var fd = lerpf((0.03 if _jungle() else (0.012 if _noir() else 0.016)) * float(fx.env.fog), 0.0, tun_k)
@@ -21690,7 +21713,7 @@ func _cine_start() -> void:
 	card.add_child(line)
 	# Titel: dieselbe Stelle und Größe wie im Menü, Buchstaben einzeln – die Plasmastrahlen schreiben sie
 	var tl = []
-	var word = "ANTIGRAV"
+	var word = LOGO_TXT
 	var fnt: Font = (ui.title[0] as Label).get_theme_font("font")
 	var fs = 96
 	var wtot = 0.0
@@ -21700,6 +21723,7 @@ func _cine_start() -> void:
 	for ch in word:
 		var w = fnt.get_string_size(ch, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
 		var l = _lbl(ch, fs)
+		l.add_theme_font_override("font", _logo_font())
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		l.add_theme_color_override("font_color", Color(0.75, 0.95, 1.0))
 		l.position = Vector2(x0, 170)
