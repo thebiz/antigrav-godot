@@ -819,6 +819,8 @@ var eng_db = -80.0
 var quiet_db = -80.0   # Effekte im Menü / Ausrollen nach dem Rennen ganz stumm (startet stumm: kein Motor-Blip beim App-Start)
 var chill = false      # Menü nach dem Rennen ausgeblendet, nur Musik und das Schiff auf der Strecke
 var snd_ui = false
+var tap_lock_t = 0
+var tap_lock = 0       # -1: warten aufs Loslassen; >0: gesperrt bis zu dieser Zeit (ms)
 var sfx_probe_t = 0
 
 
@@ -10113,6 +10115,16 @@ func _rp_freeze(on: bool) -> void:
 
 
 func _input(ev: InputEvent) -> void:
+	# Nach einem Überspringen (Intro, Chill zurückholen): Finger erst loslassen, dann noch kurz warten –
+	# sonst trifft derselbe Tipp den Knopf, der gerade darunter erscheint (Android schickt Touch UND Maus-Klick)
+	if tap_lock != 0 and (ev is InputEventScreenTouch or ev is InputEventMouseButton or ev is InputEventScreenDrag or ev is InputEventMouseMotion):
+		if (tap_lock > 0 and Time.get_ticks_msec() > tap_lock) or (tap_lock < 0 and Time.get_ticks_msec() - tap_lock_t > 1500):
+			tap_lock = 0
+		else:
+			if tap_lock < 0 and (ev is InputEventScreenTouch or ev is InputEventMouseButton) and not ev.pressed:
+				tap_lock = Time.get_ticks_msec() + 250
+			get_viewport().set_input_as_handled()
+			return
 	if chill:
 		if state != "done":
 			chill = false
@@ -10122,10 +10134,15 @@ func _input(ev: InputEvent) -> void:
 			hud.layer.visible = true
 			resb_t = 0.0
 			resb_armed = false   # der Tipp zum Zurückholen löst keinen Knopf aus
+			if not ev is InputEventKey:
+				tap_lock = -1
+				tap_lock_t = Time.get_ticks_msec()
 			return
 	if not cine.is_empty() and ((ev is InputEventScreenTouch and ev.pressed) or (ev is InputEventMouseButton and ev.pressed)):
 		get_viewport().set_input_as_handled()
 		_cine_end()   # Intro überspringen
+		tap_lock = -1
+		tap_lock_t = Time.get_ticks_msec()
 		return
 	if ev is InputEventKey and ev.pressed and not ev.echo and (ev.keycode == KEY_BACK or ev.keycode == KEY_ESCAPE):
 		get_viewport().set_input_as_handled()
