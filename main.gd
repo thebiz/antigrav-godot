@@ -862,8 +862,9 @@ var chill_cam = 0.0    # Fortschritt der laufenden Kamerafahrt in Sekunden (0 = 
 var chill_neo = 0.0
 var chill_off = Vector3(-2.7, 0.0, 0.95)   # geglätteter Kamera-Versatz (Schiffsachsen), gleitet weich nach
 var chill_chr = 0.0
-var chrome_mat: ShaderMaterial
-var chrome_orig = {}
+var road_mirror: ShaderMaterial
+var road_np_prev: Material
+var chill_fixed = false
 var chill_ca = Color(0.1, 0.85, 1.0)   # die zwei Neonfarben, die sich im Chrom spiegeln (wandern mit der Palette)
 var chill_cb = Color(1.0, 0.2, 0.75)
 var chrome_mis = []   # Schiffsteile mit Metall-Überzug
@@ -913,8 +914,8 @@ func _chill_step(dt: float) -> void:
 	if post != null:
 		# Metall-Phase: das Schwarz-Neon tritt zurück, damit rotes Schiff und Spiegelstahl gut zu sehen sind –
 		# die Welt bleibt aber in die Neonfarbe getaucht (sonst waren beide im Schwarz unsichtbar, John)
-		_sp(post, "neo", chill_neo * (1.0 - 0.82 * chill_chr))   # Chromwelt: Schwarz-Neon tritt fast ganz zurück
-		_sp(post, "nkeep", 0.15 * chill_chr)
+		_sp(post, "neo", chill_neo * (1.0 - chill_chr))   # Spiegel-Phase: Stadt wieder neonbunt wie im Rennen
+		_sp(post, "nkeep", 0.0)
 		if chill_neo > 0.0:
 			# Farbwechsel: jede Farbe bleibt ~7 s, dann gleitet das ganze Bild 6 s lang in die nächste
 			var tt = chill_t + 0.0
@@ -1011,65 +1012,42 @@ func _credits_step(dt: float) -> void:
 
 
 func _chrome_apply(k: float) -> void:
-	if mats.has("road"):
-		_sp(mats.road, "chr", k)
-	if road_wet != null:
-		_sp(road_wet, "wk", lerpf(float(fx.env.wet), 1.0, k))   # Bildschirm-Spiegelung voll aufdrehen
-	if city_mat != null:
-		_sp(city_mat, "chr", k)
-	if sky_m != null:
-		_sp(sky_m, "wsky", k)
-	if wenv != null:
-		wenv.fog_light_color = fog_c.lerp(Color(0.55, 0.56, 0.62), k * 0.6)   # Ferne verschwimmt hell statt dunkel
-	for cmat in [mats.get("road"), city_mat, chrome_mat]:
-		if cmat != null:
-			_sp(cmat, "cra", Vector3(chill_ca.r, chill_ca.g, chill_ca.b))
-			_sp(cmat, "crb", Vector3(chill_cb.r, chill_cb.g, chill_cb.b))
-	if k <= 0.001:
-		for mk in chrome_orig.keys():
-			var sm2: StandardMaterial3D = mats[mk]
-			sm2.albedo_color = chrome_orig[mk][0]
-			sm2.metallic = chrome_orig[mk][1]
-			sm2.roughness = chrome_orig[mk][2]
-		chrome_orig.clear()
-		if not chrome_mis.is_empty():
-			for mi in chrome_mis:
-				if is_instance_valid(mi):
-					(mi as MeshInstance3D).material_overlay = null
-			chrome_mis.clear()
+	# (früher Chrom; jetzt nach Johns Wunsch: Stadt bleibt wie im Rennen, nur die Fahrbahn wird zum Spiegel)
+	if not mats.has("road"):
 		return
-	if chrome_mat == null:
-		chrome_mat = _shader_mat("""
-shader_type spatial;
-render_mode blend_mix,depth_draw_never;
-uniform float k=0.;uniform vec3 cra=vec3(.1,.85,1.);uniform vec3 crb=vec3(1.,.2,.75);
-void fragment(){
-	vec3 rv=(INV_VIEW_MATRIX*vec4(reflect(-VIEW,NORMAL),0.)).xyz;
-	// Quecksilber: gespiegelt wird ein weißer Himmel über grauem Boden, dazu zwei kräftige Neonstreifen am Horizont –
-	// die zeichnen jede Form nach, damit im vielen Weiß nichts verschwimmt
-	vec3 rf=mix(vec3(.05,.055,.07),vec3(.85,.87,.9),smoothstep(-.04,.4,rv.y))+cra*exp(-abs(rv.y-.03)*24.)*2.+crb*exp(-abs(rv.y-.2)*18.)*1.5;
-	ALBEDO=vec3(.12);METALLIC=1.;ROUGHNESS=.04;EMISSION=rf*.6;ALPHA=k;
-}""")
-	if chrome_mis.is_empty() and not ships.is_empty() and is_instance_valid(ships[0].node):
-		# nur der Rumpf: Düsenstrahlen, Leuchtteile (eigene Shader) und Boost bleiben, wie sie sind
-		for mi in (ships[0].node as Node).find_children("*", "MeshInstance3D", true, false):
-			var m3 = mi as MeshInstance3D
-			var mn = str(m3.name) + "/" + str(m3.get_parent().name)
-			if m3.material_override != null or mn.contains("Boost") or mn.contains("Glow") or mn.contains("Glass"):
-				continue
-			m3.material_overlay = chrome_mat
-			chrome_mis.append(m3)
-	chrome_mat.set_shader_parameter("k", smoothstep(0.0, 1.0, k))
-	# Wände, Leitplanken, Röhre: ebenfalls hell verchromt (Ausgangswerte merken, damit alles zurückkehrt)
-	for mk in ["wall", "wallcap", "metal", "tube"]:
-		if mats.has(mk) and mats[mk] is StandardMaterial3D:
-			var sm: StandardMaterial3D = mats[mk]
-			if not chrome_orig.has(mk):
-				chrome_orig[mk] = [sm.albedo_color, sm.metallic, sm.roughness]
-			var o: Array = chrome_orig[mk]
-			sm.albedo_color = (o[0] as Color).lerp(Color(0.9, 0.92, 0.96), k)
-			sm.metallic = lerpf(o[1], 0.95, k)
-			sm.roughness = lerpf(o[2], 0.12, k)   # dunkles Metallic-Rot
+	_sp(mats.road, "chr", k)
+	var rm: ShaderMaterial = mats.road
+	if k > 0.001:
+		if road_mirror == null:
+			road_mirror = _shader_mat(MIRROR_CODE)
+		if rm.next_pass != road_mirror:
+			road_np_prev = rm.next_pass
+			rm.next_pass = road_mirror
+		_sp(road_mirror, "mk", smoothstep(0.0, 1.0, k))
+		if not chill_fixed and not ships.is_empty():
+			_repair(ships[0])   # frisch repariert, sauber und schön in die Spiegelstrecke
+			chill_fixed = true
+	elif road_mirror != null and rm.next_pass == road_mirror:
+		rm.next_pass = road_np_prev
+		road_np_prev = null
+
+
+func _repair(o: Dictionary) -> void:
+	o.en = maxf(float(o.en), 1.0)
+	var nd: Node3D = o.node
+	if not is_instance_valid(nd):
+		return
+	if nd.has_meta("wnd"):
+		for w in nd.get_meta("wnd"):
+			for kk in ["sp", "sm", "fi"]:
+				_qf(w[kk])
+		nd.remove_meta("wnd")
+		_wound_apply(nd)
+		_hull_restore(o, nd)
+	nd.set_meta("hot", 0.0)
+	if nd.has_meta("dmgfx"):
+		for e in nd.get_meta("dmgfx"):
+			(e as GPUParticles3D).emitting = false
 
 
 func _rot_lim(a: Vector3, b: Vector3, dt: float, maxdeg: float, tau: float) -> Vector3:
@@ -1081,6 +1059,7 @@ func _rot_lim(a: Vector3, b: Vector3, dt: float, maxdeg: float, tau: float) -> V
 
 
 func _chill_begin() -> void:
+	chill_fixed = false
 	chill = true
 	chill_t = 0.0
 	chill_lap = 0
@@ -2483,6 +2462,38 @@ func _rset(p: StringName, v) -> void:
 # Nasse Fahrbahn wie im alten HTML-Spiel: Helles über einem Punkt (Neonbänder, Lampen, Fenster, Gleiter) spiegelt
 # sich als weicher Streifen darunter. Zweiter Durchgang über der Fahrbahn, liest das fertige Bild (ohne Durchsichtiges).
 var road_wet: ShaderMaterial
+# Neon Cruise: Fahrbahn als glatter Spiegel – gleiche Technik wie die Wasseroberfläche (Spiegelstrahl ein Stück
+# verfolgen und das Bild von dort nehmen), nur ohne Wellen (John)
+const MIRROR_CODE = """
+shader_type spatial;
+render_mode unshaded,blend_mix,depth_draw_never,shadows_disabled,fog_disabled;
+uniform sampler2D scr:hint_screen_texture,filter_linear_mipmap;
+uniform float mk=0.;
+varying vec3 wp;
+void vertex(){wp=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;VERTEX+=NORMAL*.004;}
+void fragment(){
+	vec3 n=normalize((INV_VIEW_MATRIX*vec4(NORMAL,0.)).xyz);
+	vec3 cam=INV_VIEW_MATRIX[3].xyz;
+	vec3 v=normalize(cam-wp);
+	float fr=.03+.97*pow(1.-max(dot(n,v),0.),5.);
+	vec3 r=reflect(-v,n);
+	vec3 Q=wp+r*16.;
+	vec4 cq=PROJECTION_MATRIX*(VIEW_MATRIX*vec4(Q,1.));
+	vec4 cp=PROJECTION_MATRIX*(VIEW_MATRIX*vec4(wp,1.));
+	vec2 uq=cq.xy/cq.w*.5+.5;
+	vec2 up=cp.xy/cp.w*.5+.5;
+	if(abs(up.y-SCREEN_UV.y)>abs(1.-up.y-SCREEN_UV.y)){uq.y=1.-uq.y;}
+	vec3 sky=mix(vec3(.16,.06,.26),vec3(.02,.02,.07),clamp(r.y*2.2,0.,1.));
+	vec3 refl=sky;float eb=0.;
+	if(cq.w>0.){
+		eb=smoothstep(0.,.06,min(min(uq.x,1.-uq.x),min(uq.y,1.-uq.y)));
+		refl=mix(sky,textureLod(scr,clamp(uq,.001,.999),.6).rgb*1.1+sky*.2,eb);
+	}
+	ALBEDO=refl;
+	ALPHA=mk*clamp(.62+.38*fr,0.,1.);
+}"""
+
+
 const WET_CODE = """
 shader_type spatial;
 render_mode unshaded,blend_add,depth_draw_never,shadows_disabled,fog_disabled;
@@ -3189,9 +3200,9 @@ void fragment(){
 	ALBEDO=base;METALLIC=.8;ROUGHNESS=clamp((.38+.1*br)/(.6+.4*rgl)*rf+seam*.3+edge*.2,.04,1.);SPECULAR=.45;
 	if(jg>.5){METALLIC=0.;ROUGHNESS=clamp(tc.a*.8,.2,1.);SPECULAR=.5;}
 	if(chr>0.){
-		// polierter Stahl: keine Platten, Fugen, Striche mehr – glatt, hell, spiegelnd; nur hauchfeine Plattenkanten bleiben
-		ALBEDO=mix(ALBEDO,vec3(.12)*(1.-seam*.15),chr);
-		METALLIC=mix(METALLIC,1.,chr);ROUGHNESS=mix(ROUGHNESS,.2,chr);SPECULAR=mix(SPECULAR,.5,chr);   // nicht glatter: sonst wird das Licht unter dem Schiff zum grellen Fleck
+		// spiegelglatt wie stilles Wasser: dunkler, fugenloser Grund – das Spiegelbild legt der Spiegel-Durchgang darüber
+		ALBEDO=mix(ALBEDO,vec3(.015,.016,.024),chr);
+		METALLIC=mix(METALLIC,.3,chr);ROUGHNESS=mix(ROUGHNESS,.25,chr);SPECULAR=mix(SPECULAR,.3,chr);
 		NORMAL=normalize(mix(NORMAL,N,chr));
 	}
 	float cr=max(qh,0.)/max(max(qs,qs2),.01);   // glühender Kamm, aufgerissene Fugen
@@ -3203,15 +3214,6 @@ void fragment(){
 	EMISSION+=(x<0.?ncl:ncr)*shn*nk*.22;
 	// Spiegelstahl: die Neonbänder spiegeln sich breit und klar, dazu ein heller Glanzstreifen in der Mitte
 	EMISSION+=chr*((x<0.?ncl:ncr)*(exp(-dl*.7)*.5+exp(-dl*3.)*.8)*(.25+frn*1.5)*nk*.35);
-	if(chr>0.){
-		vec3 rv=(INV_VIEW_MATRIX*vec4(reflect(-VIEW,NORMAL),0.)).xyz;
-	// Quecksilber: gespiegelt wird ein weißer Himmel über grauem Boden, dazu zwei kräftige Neonstreifen am Horizont –
-	// die zeichnen jede Form nach, damit im vielen Weiß nichts verschwimmt
-	vec3 rf=mix(vec3(.05,.055,.07),vec3(.85,.87,.9),smoothstep(-.04,.4,rv.y))+cra*exp(-abs(rv.y-.03)*24.)*2.+crb*exp(-abs(rv.y-.2)*18.)*1.5;
-		EMISSION=mix(EMISSION,rf*.5,chr*.85);
-		// bunte Lichtbänder am Rand: kräftig, damit die Strecke im Chrom klar zu erkennen bleibt
-		EMISSION+=(x<0.?cra:crb)*(smoothstep(.55,.95,abs(x)/2.4)*1.6+exp(-dl*1.5)*.9)*chr;
-	}
 }""", [["vec3(.75,.62,.08)", "vec3(.8,.3,.02)"]]))
 	mats.road.set_shader_parameter("tcr", load("res://tex/road2_cr.png" if not _jungle() else "res://tex/mud_cr.png"))
 	mats.road.set_shader_parameter("tn", load("res://tex/road2_n.png" if not _jungle() else "res://tex/mud_n.png"))
