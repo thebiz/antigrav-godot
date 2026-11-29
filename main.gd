@@ -847,14 +847,16 @@ func _duck(delta: float) -> void:
 # ---------------------------------------------------------------- Chill-Modus (Ergebnisse ausgeblendet, nur Musik)
 # Nach der ersten Runde: ruhige Kamerafahrt – zurück und höher, im Bogen vor das Schiff, runter auf Schiffshöhe,
 # seitlich vorbei und wieder hinter das Schiff; jede Runde von Neuem. Nach einer Weile versinkt die Welt in Schwarz und Neon.
-const CHILL_CAM_T = 38.0
-const CHILL_KEYS = [Vector3(-2.7, 0.0, 0.95), Vector3(-6.5, 0.4, 3.0), Vector3(-2.5, 3.2, 3.8), Vector3(3.5, 2.6, 3.0),
-	Vector3(6.0, 0.6, 1.6), Vector3(4.2, -1.0, 0.4), Vector3(0.6, -2.6, 0.32), Vector3(-2.6, -1.6, 0.55), Vector3(-2.7, 0.0, 0.95)]
+const CHILL_CAM_T = 64.0
+const CHILL_KEYS = [Vector3(-2.7, 0.0, 0.95), Vector3(-6.0, 0.6, 2.6), Vector3(-4.0, 3.6, 3.6), Vector3(1.5, 4.6, 3.4),
+	Vector3(6.5, 2.6, 2.4), Vector3(7.0, -0.6, 1.2), Vector3(4.5, -3.6, 0.6), Vector3(0.0, -4.6, 0.6), Vector3(-4.2, -3.2, 0.9),
+	Vector3(-3.4, -1.0, 1.0), Vector3(-2.7, 0.0, 0.95)]
 var chill_t = 0.0      # Sekunden seit dem Ausblenden
 var chill_z0 = 0.0     # Position beim Ausblenden (für „nach der ersten Runde“)
 var chill_lap = 0      # wie viele Runden seit dem Ausblenden schon eine Kamerafahrt bekamen
 var chill_cam = 0.0    # Fortschritt der laufenden Kamerafahrt in Sekunden (0 = keine)
 var chill_neo = 0.0
+var chill_off = Vector3(-2.7, 0.0, 0.95)   # geglätteter Kamera-Versatz (Schiffsachsen), gleitet weich nach
 var chill_enc = 0.0    # Tunnel/Röhre: Kamerafahrt enger ans Schiff, damit sie nicht durch Decke oder Wand fährt
 
 
@@ -894,27 +896,41 @@ func _chill_begin() -> void:
 	hud.layer.visible = false
 
 
-func _chill_cam(S0: Vector3, f: Dictionary, ro: Vector3, ta: Vector3, uc: Vector3) -> Array:
+func _chill_cam(S0: Vector3, f: Dictionary, ro: Vector3, ta: Vector3, uc: Vector3, dt: float) -> Array:
 	var u = clampf(chill_cam / CHILL_CAM_T, 0.0, 1.0)
-	var e = u * u * (3.0 - 2.0 * u)
-	var n = CHILL_KEYS.size() - 1
-	var x = minf(n - 1e-4, e * n)
-	var i = int(floor(x))
-	var t = x - i
+	# gleichmäßiges Tempo über die ganze Fahrt (nach Weglänge), nur Anfang und Ende sanft
+	var e = u
+	if u < 0.12:
+		e = 0.12 * (u / 0.12) * (u / 0.12) * 0.5
+	elif u > 0.88:
+		var v = (1.0 - u) / 0.12
+		e = 1.0 - 0.12 * v * v * 0.5
+	else:
+		e = 0.06 + (u - 0.12) / 0.76 * 0.88
 	var amp = 1.0 - chill_enc   # in Tunnel und Röhre bleibt sie hinter dem Schiff
-	var P = []
-	for j in [maxi(0, i - 1), i, i + 1, mini(n, i + 2)]:
-		var k: Vector3 = (CHILL_KEYS[0] as Vector3).lerp(CHILL_KEYS[j], amp)
-		P.append(S0 + f.fw * k.x + f.rr * k.y + f.uu * k.z)
-	var p0: Vector3 = P[0]
-	var p1: Vector3 = P[1]
-	var p2: Vector3 = P[2]
-	var p3: Vector3 = P[3]
-	var cp: Vector3 = 0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t * t + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t * t * t)
-	# weich aus der normalen Verfolger-Kamera heraus und wieder hinein
-	var w = smoothstep(0.0, 0.08, u) * (1.0 - smoothstep(0.92, 1.0, u))
-	var lw = smoothstep(0.05, 0.2, u) * (1.0 - smoothstep(0.8, 0.95, u))   # Blick wandert aufs Schiff
-	return [ro.lerp(cp, w), ta.lerp(S0 + f.fw * 0.4 + f.uu * 0.1, lw), uc.lerp(f.uu, lw).normalized()]
+	var n = CHILL_KEYS.size() - 1
+	var cum = [0.0]
+	for j in range(n):
+		cum.append(float(cum[j]) + (CHILL_KEYS[j + 1] as Vector3).distance_to(CHILL_KEYS[j]))
+	var sd = e * float(cum[n])
+	var i = 0
+	while i < n - 1 and float(cum[i + 1]) < sd:
+		i += 1
+	var t = clampf((sd - float(cum[i])) / maxf(0.001, float(cum[i + 1]) - float(cum[i])), 0.0, 1.0)
+	var p0: Vector3 = CHILL_KEYS[maxi(0, i - 1)]
+	var p1: Vector3 = CHILL_KEYS[i]
+	var p2: Vector3 = CHILL_KEYS[i + 1]
+	var p3: Vector3 = CHILL_KEYS[mini(n, i + 2)]
+	var k: Vector3 = 0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t * t + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t * t * t)
+	k = (CHILL_KEYS[0] as Vector3).lerp(k, amp)
+	# zusätzlich weich nachgleiten lassen (in Schiffsachsen, damit sie trotzdem mit dem Schiff mitfährt)
+	if chill_cam < 0.05:
+		chill_off = CHILL_KEYS[0]
+	chill_off += (k - chill_off) * (1.0 - exp(-dt / 1.2))
+	var cp: Vector3 = S0 + f.fw * chill_off.x + f.rr * chill_off.y + f.uu * chill_off.z
+	var w = smoothstep(0.0, 0.1, u) * (1.0 - smoothstep(0.9, 1.0, u))
+	var lw = smoothstep(0.06, 0.24, u) * (1.0 - smoothstep(0.78, 0.96, u))   # Blick wandert sanft aufs Schiff
+	return [ro.lerp(cp, w), ta.lerp(S0 + f.fw * 0.6 + f.uu * 0.1, lw), uc.lerp(f.uu, lw).normalized()]
 
 
 func _quiet() -> bool:
@@ -1513,23 +1529,27 @@ void fragment(){
 		col=gcol;
 	}
 	if(neo>0.){
-		// Kanten (Umrisse von Strecke, Gebäuden, Schiff) als Leuchtlinien, dazu alles, was ohnehin hell glüht
-		vec2 d=px*1.5;
+		// Neon-Welt: alles schwarz, nur Umrisse und Leuchtendes – eingefärbt mit einer weichen Palette
+		// (tiefes Violett, Magenta, Cyan, Blau), die ganz langsam übers Bild fließt (kein Blinken)
+		vec2 d=px*1.6;
 		vec3 b1=texture(scr,uv+vec2(d.x,0.)).rgb;vec3 b2=texture(scr,uv-vec2(d.x,0.)).rgb;
 		vec3 b3=texture(scr,uv+vec2(0.,d.y)).rgb;vec3 b4=texture(scr,uv-vec2(0.,d.y)).rgb;
 		vec3 eg=abs(b1-b2)+abs(b3-b4);
-		float ed=smoothstep(.14,.6,dot(eg,vec3(.33)));   // etwas höhere Schwelle: nasse Fahrbahn soll nicht krisseln
+		float ed=smoothstep(.16,.62,dot(eg,vec3(.33)));
 		float mx=max(c0.r,max(c0.g,c0.b));
-		float sat=mx-min(c0.r,min(c0.g,c0.b));
-		// nur kräftige Farben leuchten voll; helles Weiß (Plakate, Lichtflächen) bleibt gedämpft
-		vec3 pal=.55+.45*cos(6.2832*(TIME*.025+SCREEN_UV.x*.35+SCREEN_UV.y*.2+vec3(0.,.33,.67)));
-		// kräftige Farben leuchten voll; helles Weiß (Plakate, Lichtflächen) wird zu leisem, farbigem Schimmer statt Grau
-		vec3 glow=smoothstep(.45,.95,mx)*mix(pal*mx*.35,c0*1.2,smoothstep(.12,.45,sat));
-		// Farbton dreht sich ganz langsam (kein Blinken), quer übers Bild leicht versetzt
-		float ha=TIME*.12+SCREEN_UV.y*.9;
-		float cs=cos(ha),sn=sin(ha);vec3 k=vec3(.57735);
-		vec3 rg=glow*cs+cross(k,glow)*sn+k*dot(k,glow)*(1.-cs);
-		vec3 ncol=mix(glow,max(rg,vec3(0.)),.65)+pal*ed*(1.1+.6*smoothstep(.3,.8,mx));
+		float L=dot(c0,vec3(.3,.55,.15));
+		// Palette: Platz im Bild + Helligkeit + Zeit; Übergänge weich (Kosinus), Farben aus einer festen Reihe
+		float pt=fract(TIME*.018+SCREEN_UV.x*.22+SCREEN_UV.y*.38+L*.25)*4.;
+		vec3 P0=vec3(.42,.12,1.),P1=vec3(1.,.16,.72),P2=vec3(.12,.85,1.),P3=vec3(.25,.3,1.);
+		float fi=floor(pt);float ft=fract(pt);ft=ft*ft*(3.-2.*ft);
+		vec3 pa=fi<1.?P0:(fi<2.?P1:(fi<3.?P2:P3));
+		vec3 pb=fi<1.?P1:(fi<2.?P2:(fi<3.?P3:P0));
+		vec3 pal=mix(pa,pb,ft);
+		// Leuchtendes (Düsen, Abgasstrahl, Neonbänder) wird zum kräftigen Neonschweif in der Palettenfarbe,
+		// innen etwas zurückgenommen, damit große Flächen nicht als Klecks stehen
+		float gw=smoothstep(.4,.95,mx);
+		vec3 ncol=pal*gw*(.55+.6*gw*gw)+pal*ed*1.25;
+		ncol+=c0*gw*.18;   // ein Hauch der Originalfarbe bleibt
 		col=mix(col,ncol,neo);
 	}
 	// EMP: etwas dunkler, Abtastzeilen, ein heller Störbalken rollt durchs Bild, Rauschen in Schüben
@@ -21709,7 +21729,7 @@ func _camera_main(dt: float) -> void:
 				get_viewport().get_texture().get_image().save_png(_ev("DCSHOT_P"))
 				get_tree().quit()
 	if state == "done" and chill_cam > 0.0:
-		var cv = _chill_cam(S0, f, ro, ta, uc)
+		var cv = _chill_cam(S0, f, ro, ta, uc, dt)
 		ro = cv[0]
 		ta = cv[1]
 		uc = cv[2]
