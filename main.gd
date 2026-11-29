@@ -860,10 +860,16 @@ var chill_lap = 0      # wie viele Runden seit dem Ausblenden schon eine Kameraf
 var chill_cam = 0.0    # Fortschritt der laufenden Kamerafahrt in Sekunden (0 = keine)
 var chill_neo = 0.0
 var chill_off = Vector3(-2.7, 0.0, 0.95)   # geglätteter Kamera-Versatz (Schiffsachsen), gleitet weich nach
+var chill_ld = Vector3.ZERO   # geglättete Blickrichtung in Schiffsachsen
+var chill_lu = Vector3.UP
 var chill_enc = 0.0    # Tunnel/Röhre: Kamerafahrt enger ans Schiff, damit sie nicht durch Decke oder Wand fährt
 
 
 func _chill_step(dt: float) -> void:
+	# Menü nach dem Rennen blendet nach ~7 s von selbst aus, Neon Cruise beginnt (ein Tipp holt es zurück)
+	if not chill and state == "done" and hud.has("chillbtn") and (hud.chillbtn as Control).visible and hud.layer.visible \
+			and (hud.resb as Control).visible and resb_t > 7.0 and fin.is_empty() and not party_on and cm.is_empty() and fingers.is_empty():
+		_chill_begin()
 	if chill and state == "done" and not ships.is_empty():
 		chill_t += dt
 		var z = float(ships[0].z)
@@ -874,13 +880,18 @@ func _chill_step(dt: float) -> void:
 			chill_lap = laps
 			chill_cam = 0.001
 		if chill_cam > 0.0:
-			chill_cam += dt
+			chill_cam += dt * (1.0 - 0.85 * chill_enc)   # in Tunnel/Röhre wartet die Fahrt, statt sich zu drängen
 			if chill_cam >= CHILL_CAM_T:
 				chill_cam = 0.0
 		var zl = T.lz(z)
-		var za = T.lz(z + 30.0)   # vorausschauen: rechtzeitig vor Tunnel und Röhre zurück hinters Schiff
-		var enc = 1.0 if T.in_tun(zl, 6.0) or T.in_pipe(zl, 6.0) or T.in_tun(za, 0.0) or T.in_pipe(za, 0.0) else 0.0
-		chill_enc = move_toward(chill_enc, enc, dt * (1.2 if enc > chill_enc else 0.5))
+		# vorausschauen (ca. 6 s Fahrt): rechtzeitig und gemächlich vor Tunnel und Röhre zurück hinters Schiff
+		var la = maxf(30.0, float(ships[0].get("spd", 30.0)) * 6.0)
+		var enc = 0.0
+		for q in range(5):
+			var zq = T.lz(z + la * q / 4.0)
+			if T.in_tun(zq, 6.0) or T.in_pipe(zq, 6.0):
+				enc = 1.0
+		chill_enc = move_toward(chill_enc, enc, dt * 0.22)
 		var nt = clampf((chill_t - (3.0 if _ev("CHILLFAST") != "" else 25.0)) / 14.0, 0.0, 1.0)   # ab 25 s ganz langsam (14 s) ins Neon
 		chill_neo = move_toward(chill_neo, nt * nt * (3.0 - 2.0 * nt), dt * 0.2)
 	else:
@@ -898,6 +909,9 @@ func _chill_step(dt: float) -> void:
 			var ca: Color = (NEON_COLS[ci % nc] as Color).lerp(NEON_COLS[(ci + 1) % nc], gx)
 			var cb: Color = (NEON_COLS[(ci + 1) % nc] as Color).lerp(NEON_COLS[(ci + 2) % nc], gx)
 			_sp(post, "nca", Vector3(ca.r, ca.g, ca.b))
+			# etwa alle 90 s eine Regenbogen-Phase: 10 s hinein, 20 s bleiben, 10 s wieder hinaus
+			var rp = fmod(tt + 45.0, 90.0)
+			_sp(post, "nrb", smoothstep(0.0, 10.0, rp) * (1.0 - smoothstep(30.0, 40.0, rp)))
 			_sp(post, "ncb", Vector3(cb.r, cb.g, cb.b))
 	_credits_step(dt)
 
@@ -978,6 +992,14 @@ func _credits_step(dt: float) -> void:
 	cred_lb.modulate = Color(1, 1, 1, a * (0.85 if big2 else 0.7))
 
 
+func _rot_lim(a: Vector3, b: Vector3, dt: float, maxdeg: float, tau: float) -> Vector3:
+	var an = a.angle_to(b)
+	if an < 1e-5:
+		return b
+	var st = minf(an * (1.0 - exp(-dt / tau)), deg_to_rad(maxdeg) * dt)
+	return a.slerp(b, st / an).normalized()
+
+
 func _chill_begin() -> void:
 	chill = true
 	chill_t = 0.0
@@ -1017,7 +1039,8 @@ func _chill_cam(S0: Vector3, f: Dictionary, ro: Vector3, ta: Vector3, uc: Vector
 	# zusätzlich weich nachgleiten lassen (in Schiffsachsen, damit sie trotzdem mit dem Schiff mitfährt)
 	if chill_cam < 0.05:
 		chill_off = CHILL_KEYS[0]
-	chill_off += (k - chill_off) * (1.0 - exp(-dt / 1.2))
+	var dk = (k - chill_off) * (1.0 - exp(-dt / 1.2))
+	chill_off += dk.limit_length(0.9 * dt)   # höchstens ~0,9 m/s gegenüber dem Schiff
 	var cp: Vector3 = S0 + f.fw * chill_off.x + f.rr * chill_off.y + f.uu * chill_off.z
 	var w = smoothstep(0.0, 0.1, u) * (1.0 - smoothstep(0.9, 1.0, u))
 	var lw = smoothstep(0.06, 0.24, u) * (1.0 - smoothstep(0.78, 0.96, u))   # Blick wandert sanft aufs Schiff
@@ -1499,7 +1522,8 @@ uniform vec4 hr0=vec4(0.);uniform vec4 hr1=vec4(0.);uniform vec4 hr2=vec4(0.);  
 uniform vec4 hr3=vec4(0.);   // Wärmebild: Bildbereich der eigenen Rakete (Düsen glühen weiß)
 uniform float neo=0.;
 uniform vec3 nca=vec3(.42,.12,1.);   // Neon: Grundfarbe des ganzen Bildes (wechselt alle ~30 s ganz langsam)
-uniform vec3 ncb=vec3(1.,.16,.72);   // Neon: zarte Zweitfarbe   // Chill-Modus: Welt wird schwarz, nur Neon bleibt (Leuchtendes + Kanten), Farben wandern träge
+uniform vec3 ncb=vec3(1.,.16,.72);   // Neon: zarte Zweitfarbe
+uniform float nrb=0.;                // Neon: Regenbogen-Phase (mehrere Farben fließen ineinander)   // Chill-Modus: Welt wird schwarz, nur Neon bleibt (Leuchtendes + Kanten), Farben wandern träge
 float h21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 // Filmkorn-Zufall ohne sin(): bleibt auch bei großen Pixelzahlen gleichmäßig (sin großer Werte wird auf Handy-GPUs ungenau → Muster)
 float hm(vec4 r,vec2 p){if(r.z<=r.x)return 0.;vec2 c=(r.xy+r.zw)*.5;vec2 h=max((r.zw-r.xy)*.5,vec2(1e-4));return 1.-smoothstep(.75,1.,length((p-c)/h));}
@@ -1633,6 +1657,12 @@ void fragment(){
 		float L=dot(c0,vec3(.3,.55,.15));
 		// ein Grundton fürs ganze Bild, nur ein Hauch der Zweitfarbe nach Lage und Helligkeit
 		vec3 pal=mix(nca,ncb,.35*smoothstep(.15,.95,fract(SCREEN_UV.y*.6+L*.4+TIME*.01)));
+		if(nrb>0.){
+			// weicher Regenbogen, der ganz langsam übers Bild wandert (hypnotisch, kein Flackern)
+			vec3 rb=.55+.45*cos(6.2832*(SCREEN_UV.y*.45+SCREEN_UV.x*.18+L*.22-TIME*.012+vec3(0.,.33,.67)));
+			rb=mix(rb,vec3(dot(rb,vec3(.33))),-.15);
+			pal=mix(pal,rb,nrb);
+		}
 		// Leuchtendes (Düsen, Abgasstrahl, Neonbänder) wird zum kräftigen Neonschweif in der Palettenfarbe,
 		// innen etwas zurückgenommen, damit große Flächen nicht als Klecks stehen
 		float gw=smoothstep(.4,.95,mx);
@@ -21858,6 +21888,25 @@ func _camera_main(dt: float) -> void:
 		ro = cv[0]
 		ta = cv[1]
 		uc = cv[2]
+	if state == "done" and chill:
+		# Sicherung gegen jeden schnellen Schwenk: Blickrichtung und Oberkante relativ zum Schiff gleiten nach und
+		# drehen höchstens 7°/s (Kurven der Strecke selbst zählen nicht – das Schiff bleibt im Bild)
+		var dw = (ta - ro)
+		var dl = dw.length()
+		if dl > 0.01:
+			var dn = dw / dl
+			var lv = Vector3(dn.dot(f.fw), dn.dot(f.rr), dn.dot(f.uu))
+			var lu = Vector3(uc.dot(f.fw), uc.dot(f.rr), uc.dot(f.uu))
+			if chill_ld == Vector3.ZERO:
+				chill_ld = lv
+				chill_lu = lu
+			chill_ld = _rot_lim(chill_ld, lv, dt, 7.0, 0.9)
+			chill_lu = _rot_lim(chill_lu, lu, dt, 7.0, 0.9)
+			var d2: Vector3 = f.fw * chill_ld.x + f.rr * chill_ld.y + f.uu * chill_ld.z
+			ta = ro + d2.normalized() * dl
+			uc = (f.fw * chill_lu.x + f.rr * chill_lu.y + f.uu * chill_lu.z).normalized()
+	else:
+		chill_ld = Vector3.ZERO
 	shake = maxf(0.0, shake - dt * 1.8)
 	_flash_fade(dt * 2.2)
 	if shake > 0.0:
@@ -25238,6 +25287,8 @@ func _gate_build() -> void:
 
 # was die LED-Wand gerade zeigt: [Schlüssel, großer Text, Farbe, blinkt]
 func _gate_state() -> Array:
+	if chill and state == "done":
+		return ["chill", "", Color(1, 0.4, 0.7), false]
 	if ships.is_empty() or state == "menu":
 		return ["menu", "ANTIGRAV", Color(1.0, 0.55, 0.15), false]
 	var g: Dictionary = ships[0]
@@ -25260,6 +25311,8 @@ func _gate_update() -> void:
 	if gs[3]:
 		on = fmod(Time.get_ticks_msec() / 1000.0, 0.8) < 0.5
 	var k = str(gs[0]) + ("1" if on else "0")
+	if gs[0] == "chill":
+		k += str(Engine.get_process_frames() / 3)   # Herzen bewegen sich: ~20 Bilder pro Sekunde neu zeichnen
 	if k != gate.k:
 		gate.k = k
 		gate.gs = gs
@@ -25273,6 +25326,9 @@ func _gate_draw(cv: Control) -> void:
 	var on: bool = gate.get("on", true)
 	var fnt = cv.get_theme_default_font()
 	cv.draw_rect(Rect2(0, 0, 576, 176), Color(0, 0, 0))
+	if gs[0] == "chill":
+		_gate_hearts(cv)
+		return
 	var top = "START / FINISH"
 	var tw = fnt.get_string_size(top, HORIZONTAL_ALIGNMENT_LEFT, -1, 30).x
 	var cx = 230.0 if not T.S else 288.0
@@ -25291,6 +25347,33 @@ func _gate_draw(cv: Control) -> void:
 		cv.draw_string(fnt, Vector2(519 - cw * 0.5, 44), "CHARGE", HORIZONTAL_ALIGNMENT_LEFT, -1, 30, gc)
 		var a = PackedVector2Array([Vector2(490, 70), Vector2(530, 110), Vector2(540, 88), Vector2(556, 150), Vector2(494, 134), Vector2(516, 124), Vector2(476, 84)])
 		cv.draw_colored_polygon(a, gc)
+
+
+# Neon Cruise: Herzen steigen wie Luftballons über die Anzeigetafel, wiegen sich leicht und verblassen oben
+func _gate_hearts(cv: Control) -> void:
+	var t = Time.get_ticks_msec() / 1000.0
+	var cols = [Color(1.0, 0.3, 0.65), Color(0.75, 0.35, 1.0), Color(0.3, 0.85, 1.0), Color(1.0, 0.5, 0.8), Color(0.55, 0.45, 1.0)]
+	for i in range(10):
+		var sp = 0.09 + 0.05 * fmod(i * 0.37, 1.0)   # jede Herz-Reihe mit eigenem Tempo
+		var ph = fmod(t * sp + i * 0.618, 1.0)
+		var y = 196.0 - ph * 230.0
+		var x = 40.0 + fmod(i * 97.3, 496.0) + sin(t * 0.9 + i * 1.7) * 14.0
+		var sz = 18.0 + 12.0 * fmod(i * 0.53, 1.0)
+		var a = smoothstep(0.0, 0.12, ph) * (1.0 - smoothstep(0.7, 1.0, ph))
+		var c: Color = cols[i % cols.size()]
+		c.a = a
+		_heart(cv, Vector2(x, y), sz, c)
+
+
+func _heart(cv: Control, p: Vector2, r: float, c: Color) -> void:
+	var pts = PackedVector2Array()
+	for j in range(28):
+		var a = TAU * j / 28.0
+		# Herzkurve, oben zwei Bögen, unten die Spitze
+		var hx = 16.0 * pow(sin(a), 3.0)
+		var hy = -(13.0 * cos(a) - 5.0 * cos(2.0 * a) - 2.0 * cos(3.0 * a) - cos(4.0 * a))
+		pts.append(p + Vector2(hx, hy) * (r / 16.0))
+	cv.draw_colored_polygon(pts, c)
 
 
 # ================================================================ Ladestreifen
