@@ -25366,6 +25366,11 @@ func _music_update(dt: float) -> void:
 		want = "music_race"   # nur ein Lied im ganzen Spiel (John): dein Song läuft auch im Menü – ohne Neustart weiter
 	if float(cfg.get("music", 0.6)) < 0.01:
 		want = ""
+	if state == "menu" and (cine_pending or not cine.is_empty()) and _cut_stream("intro") != null:
+		# App-Start mit Vorspann: der Vorspann bringt seine eigene Musik mit. Vorher lief die Menümusik kurz an und
+		# wurde beim Einsetzen des Vorspanns abgewürgt – das war die kleine Unterbrechung (John)
+		want = ""
+		music_f = 0.0
 	# Rennmusik: mehrere Songs (John), zufällig – jedes neue Rennen und jedes Songende wechselt zu einem anderen
 	if state == "count" and music_st != "count":
 		music_nx = true
