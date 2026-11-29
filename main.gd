@@ -870,6 +870,8 @@ var mir_vp: SubViewport
 var mir_cam: Camera3D
 var road_np_prev: Material
 var chill_fixed = false
+var chill_cdy = 0.0
+var heart_gates = []
 var chill_ca = Color(0.1, 0.85, 1.0)   # die zwei Neonfarben, die sich im Chrom spiegeln (wandern mit der Palette)
 var chill_cb = Color(1.0, 0.2, 0.75)
 var chrome_mis = []   # Schiffsteile mit Metall-Überzug
@@ -915,6 +917,11 @@ func _chill_step(dt: float) -> void:
 	ct *= smoothstep(50.0 if _ev("CHILLFAST") == "" else 6.0, 58.0 if _ev("CHILLFAST") == "" else 14.0, chill_t)
 	chill_chr = move_toward(chill_chr, ct, dt * (0.2 if ct > chill_chr else 0.8))
 	_chrome_apply(chill_chr)
+	# Candy-Finale: nach der Spiegel-Phase taucht alles in Rosa und Creme, Herztore über der Fahrbahn (10 s Übergang)
+	var cdt = 1.0 if chill and state == "done" else 0.0
+	cdt *= smoothstep(88.0 if _ev("CHILLFAST") == "" else 16.0, 98.0 if _ev("CHILLFAST") == "" else 24.0, chill_t)
+	chill_cdy = move_toward(chill_cdy, cdt, dt * (0.15 if cdt > chill_cdy else 0.8))
+	_candy_apply(chill_cdy)
 	if post != null:
 		# Metall-Phase: das Schwarz-Neon tritt zurück, damit rotes Schiff und Spiegelstahl gut zu sehen sind –
 		# die Welt bleibt aber in die Neonfarbe getaucht (sonst waren beide im Schwarz unsichtbar, John)
@@ -1112,6 +1119,82 @@ func _mirror_cam(k: float) -> void:
 	mir_cam.near = mc.near
 	mir_cam.far = 120.0
 	mir_cam.keep_aspect = mc.keep_aspect
+
+
+func _candy_apply(k: float) -> void:
+	if post != null:
+		_sp(post, "cdy", k)
+	if sky_m != null:
+		_sp(sky_m, "cdy", k)
+	if city_mat != null:
+		_sp(city_mat, "cdy", k)
+	if wenv != null and k > 0.0:
+		wenv.fog_light_color = fog_c.lerp(Color(0.95, 0.7, 0.8), k * 0.7)
+	elif wenv != null and k <= 0.0 and wenv.fog_light_color != fog_c and chill_chr <= 0.0:
+		wenv.fog_light_color = fog_c
+	if k <= 0.001:
+		for hg in heart_gates:
+			if is_instance_valid(hg):
+				hg.queue_free()
+		heart_gates.clear()
+		return
+	if heart_gates.is_empty():
+		_heart_gates_build()
+	# Herztore wachsen sanft auf, pulsieren leicht
+	var sc = smoothstep(0.0, 1.0, k)
+	var pu = 1.0 + 0.04 * sin(Time.get_ticks_msec() / 1000.0 * 2.2)
+	for hg in heart_gates:
+		if is_instance_valid(hg):
+			for c in (hg as Node3D).get_children():
+				(c as Node3D).scale = Vector3.ONE * maxf(0.001, sc * pu)
+
+
+func _heart_gates_build() -> void:
+	# ein Herz-Umriss als leuchtendes Band, alle ~35 m über die Fahrbahn gestellt (nicht in Tunnel und Röhre)
+	var am = ArrayMesh.new()
+	var st = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var pts = []
+	for j in range(65):
+		var a = TAU * j / 64.0
+		var hx = 16.0 * pow(sin(a), 3.0)
+		var hy = 13.0 * cos(a) - 5.0 * cos(2.0 * a) - 2.0 * cos(3.0 * a) - cos(4.0 * a)
+		pts.append(Vector3(hx, hy + 8.0, 0.0) * (3.1 / 16.0))   # Spitze unter der Fahrbahn: das Herz überspannt die Strecke wie ein Bogen
+	for j in range(64):
+		var p0: Vector3 = pts[j]
+		var p1: Vector3 = pts[j + 1]
+		var tg = (p1 - p0)
+		var n0 = Vector3(-tg.y, tg.x, 0.0).normalized() * 0.09
+		var n1 = n0
+		for q in [[p0 - n0, p1 - n1, p1 + n1], [p0 - n0, p1 + n1, p0 + n0]]:
+			for v in q:
+				st.set_normal(Vector3.BACK)
+				st.add_vertex(v)
+	st.commit(am)
+	var mat = StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.albedo_color = Color(0.9, 0.3, 0.55)
+	mat.emission_enabled = true
+	mat.emission = Color(1.0, 0.35, 0.65)
+	mat.emission_energy_multiplier = 0.8
+	am.surface_set_material(0, mat)
+	for ln in laps:
+		var hold = Node3D.new()
+		(ln as Node3D).add_child(hold)
+		heart_gates.append(hold)
+		var z = 30.0
+		while z < 715.0:
+			if not (T.in_tun(z, 8.0) or T.in_pipe(z, 8.0)):
+				var fr = T.frame(z)
+				var mi = MeshInstance3D.new()
+				mi.mesh = am
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				hold.add_child(mi)
+				mi.basis = Basis(fr.rr, fr.uu, -fr.fw)
+				mi.position = fr.c - fr.uu * 0.1
+				mi.scale = Vector3.ONE * 0.001
+			z += 35.0
 
 
 func _repair(o: Dictionary) -> void:
@@ -1672,7 +1755,8 @@ uniform float neo=0.;
 uniform vec3 nca=vec3(.42,.12,1.);   // Neon: Grundfarbe des ganzen Bildes (wechselt alle ~30 s ganz langsam)
 uniform vec3 ncb=vec3(1.,.16,.72);   // Neon: zarte Zweitfarbe
 uniform float nrb=0.;
-uniform float nkeep=0.;              // Neon: wie viel der (metallischen) Welt durch die Neonfarbe hindurch sichtbar bleibt                // Neon: Regenbogen-Phase (mehrere Farben fließen ineinander)   // Chill-Modus: Welt wird schwarz, nur Neon bleibt (Leuchtendes + Kanten), Farben wandern träge
+uniform float nkeep=0.;
+uniform float cdy=0.;   // Candy-Finale: alles in Rosa und Creme, glänzend wie Bonbons              // Neon: wie viel der (metallischen) Welt durch die Neonfarbe hindurch sichtbar bleibt                // Neon: Regenbogen-Phase (mehrere Farben fließen ineinander)   // Chill-Modus: Welt wird schwarz, nur Neon bleibt (Leuchtendes + Kanten), Farben wandern träge
 float h21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 // Filmkorn-Zufall ohne sin(): bleibt auch bei großen Pixelzahlen gleichmäßig (sin großer Werte wird auf Handy-GPUs ungenau → Muster)
 float hm(vec4 r,vec2 p){if(r.z<=r.x)return 0.;vec2 c=(r.xy+r.zw)*.5;vec2 h=max((r.zw-r.xy)*.5,vec2(1e-4));return 1.-smoothstep(.75,1.,length((p-c)/h));}
@@ -1819,6 +1903,14 @@ void fragment(){
 		ncol+=c0*gw*.18;   // ein Hauch der Originalfarbe bleibt
 		ncol+=c0*mix(vec3(1.),pal*1.4,.4)*nkeep;   // Metall-Phase: Schiff und Spiegelstrecke schimmern in der Neonfarbe durch
 		col=mix(col,ncol,neo);
+	}
+	if(cdy>0.){
+		// Rosa-Creme-Farbverlauf nach Helligkeit: Schatten zartes Beerenrosa, Mitten Rosa, Lichter Creme
+		float Lc=dot(col,vec3(.3,.55,.15));
+		vec3 pk=vec3(1.,.48,.7),cr=vec3(1.,.95,.84),bd=vec3(.42,.16,.3);
+		vec3 cg=mix(mix(bd,pk,smoothstep(0.,.35,Lc)),cr,smoothstep(.35,.95,Lc));
+		cg=mix(cg,cg*(.85+.3*col/(max(max(col.r,col.g),col.b)+.001)),.25);   // ein Hauch der Farbunterschiede bleibt
+		col=mix(col,cg*(.55+.3*min(Lc,1.)),cdy*.8);   // 20 % Eigenfarbe bleibt: Herzen, Tore und Lichter heben sich ab
 	}
 	// EMP: etwas dunkler, Abtastzeilen, ein heller Störbalken rollt durchs Bild, Rauschen in Schüben
 	if(bo>0.){
@@ -2371,6 +2463,7 @@ shader_type sky;
 uniform float sb=1.;uniform float st=1.;uniform float sl=1.;uniform float mn=1.;uniform float hu=0.;uniform float hz=1.;uniform float sk=0.;uniform vec3 fgc=vec3(.06,.058,.14);
 uniform float bk=0.;   // Blackout: Himmel und Skyline aus
 uniform float wsky=0.;   // Neon Cruise Chromwelt: Himmel wird weiß
+uniform float cdy=0.;    // Candy-Finale: Himmel rosa-creme
 float h21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 vec3 hr(vec3 c,float a){vec3 k=vec3(.57735);float ca=cos(a);return c*ca+cross(k,c)*sin(a)+k*dot(k,c)*(1.-ca);}
 float vn(vec2 p){vec2 i=floor(p);vec2 f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h21(i),h21(i+vec2(1.,0.)),f.x),mix(h21(i+vec2(0.,1.)),h21(i+vec2(1.)),f.x),f.y);}
@@ -2401,6 +2494,7 @@ void sky(){
 	c+=hr(vec3(.5,.12,.45)*exp(-abs(h)*22.)*.22,hu*6.2832)*sb*hz;   // Dunst über der Skyline (Regler)
 	if(h<-.04)c=mix(c,vec3(.006,.005,.012),smoothstep(-.04,-.15,h));
 	COLOR=mix(c*(1.-bk),vec3(1.,1.,1.02)*(.95+.08*smoothstep(0.,.6,h)),wsky);
+	COLOR=mix(COLOR,mix(vec3(1.,.88,.8),vec3(.9,.5,.7),smoothstep(-.05,.6,h))*.6,cdy);
 }
 """, [["vec3(.04,.02,.07),vec3(.002,.003,.012)", "vec3(.05),vec3(.004)"], ["vec3(.3,.8,1.):vec3(1.,.7,.45)", "vec3(.9):vec3(.7)"],
 		["(h21(vec2(bx,9.))>.5?vec3(0.,.78,1.):vec3(1.,.06,.42))", "(h21(vec2(bx,9.))>.7?vec3(1.,.36,.03):vec3(.55))"],
@@ -3511,6 +3605,8 @@ func _build_city() -> void:
 shader_type spatial;
 uniform float wl=1.;uniform float wh=0.;uniform float eg=1.;
 uniform float chr=0.;uniform vec3 cra=vec3(.1,.85,1.);uniform vec3 crb=vec3(1.,.2,.75);   // Neon Cruise: Chromwelt
+uniform float cdy=0.;   // Candy-Finale: Häuser wie Bonbons, Herzen wandern an den Fassaden hoch
+float hrt(vec2 p){p.y=-p.y*1.1+.2;p.x=abs(p.x);float a=atan(p.x,p.y)/3.1416;float r=length(p);float h=abs(a);float d=(13.*h-22.*h*h+10.*h*h*h)/(6.-5.*h);return r-d*.42;}
 uniform sampler2D fa:source_color,filter_linear_mipmap;
 vec3 hr(vec3 c,float a){vec3 k=vec3(.57735);float ca=cos(a);return c*ca+cross(k,c)*sin(a)+k*dot(k,c)*(1.-ca);}
 varying vec3 wp;varying vec3 wn;varying vec4 cd;
@@ -3523,6 +3619,17 @@ void fragment(){
 	tx=tx;
 	ALBEDO=mix(vec3(.015,.017,.025),tx*.12,side);METALLIC=.6;ROUGHNESS=.25;
 	EMISSION=hr(tx*tx*1.9,wh*6.2832)*side*wl+cd.rgb*smoothstep(cd.a-.8,cd.a-.3,wp.y)*step(wp.y,cd.a)*side*5.*eg;
+	if(cdy>0.){
+		float hb=h21(vec2(cd.a*3.1,cd.a*.7));
+		vec3 cb=mix(vec3(1.,.62,.78),vec3(1.,.93,.82),step(.5,hb));   // Rosa oder Creme
+		ALBEDO=mix(ALBEDO,cb*.8,cdy);METALLIC=mix(METALLIC,.05,cdy);ROUGHNESS=mix(ROUGHNESS,.12,cdy);SPECULAR=.7;
+		// Herzen: Raster auf der Fassade, steigen langsam auf und pulsieren
+		vec2 hp=vec2(u,wp.y-TIME*1.2)/6.;vec2 hi=floor(hp);vec2 hf=fract(hp)-.5;
+		float hr=h21(hi+cd.a);
+		float hm=smoothstep(.04,-.02,hrt(hf*2.2))*step(.55,hr)*side;
+		vec3 hc=mix(vec3(1.,.25,.55),vec3(1.,.6,.8),hr)*(1.6+.8*sin(TIME*2.+hr*20.));
+		EMISSION=mix(EMISSION,cb*.12+hc*hm,cdy);
+	}
 	if(chr>0.){
 		// Chrom: hell, spiegelnd; gespiegelt wird ein Himmel aus zwei Neonfarben mit hellem Horizontstreifen
 		vec3 rv=(INV_VIEW_MATRIX*vec4(reflect(-VIEW,NORMAL),0.)).xyz;
