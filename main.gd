@@ -25,7 +25,7 @@ const SHIPS = [
 	["res://ships/assegai/scene.gltf", "Assegai", false, "“WipeOut – Assegai” by Nobby76, CC BY 4.0"],
 	["res://ships/apex.glb", "Apex", false, "“Apex Wipeout Anti-grav Racer” by rafta, CC BY-NC 4.0"],
 	["res://ships/rhsx/scene.gltf", "RHS-X", true, "“RHS-X” by Hassan Bassassi, CC BY 4.0"],
-	["res://ships/r37.glb", "R-37", false, "“R-37” design by John Dammbacher, 3D via Tripo AI"]]
+	["res://ships/r37.glb", "R-37", false, "“R-37” design by John Oguagwula, 3D via Tripo AI"]]
 # Düsen je Schiff (im Schiffsraum: x, Höhe, z, Radius) – nachgemessen an den Modellen
 const JETS = [
 	[[0.0, 0.148, -0.76, 0.05], [-0.09, 0.1, -0.74, 0.03], [0.09, 0.1, -0.74, 0.03]],
@@ -853,7 +853,8 @@ const CHILL_CAM_T = 64.0
 const CHILL_KEYS = [Vector3(-2.7, 0.0, 0.95), Vector3(-6.0, 0.6, 2.6), Vector3(-4.0, 3.6, 3.6), Vector3(1.5, 4.6, 3.4),
 	Vector3(6.5, 2.6, 2.4), Vector3(7.0, -0.6, 1.2), Vector3(4.5, -3.6, 0.6), Vector3(0.0, -4.6, 0.6), Vector3(-4.2, -3.2, 0.9),
 	Vector3(-3.4, -1.0, 1.0), Vector3(-2.7, 0.0, 0.95)]
-const NEON_COLS = [Color(0.42, 0.12, 1.0), Color(1.0, 0.16, 0.72), Color(0.12, 0.85, 1.0), Color(0.25, 0.3, 1.0), Color(0.75, 0.2, 1.0), Color(0.1, 1.0, 0.75)]
+const NEON_COLS = [Color(0.42, 0.12, 1.0), Color(1.0, 0.16, 0.72), Color(0.12, 0.85, 1.0), Color(1.0, 0.45, 0.15), Color(0.25, 0.3, 1.0),
+	Color(0.1, 1.0, 0.75), Color(0.95, 0.2, 0.35), Color(0.75, 0.2, 1.0), Color(0.3, 1.0, 0.3), Color(1.0, 0.3, 0.9)]
 var chill_t = 0.0      # Sekunden seit dem Ausblenden
 var chill_z0 = 0.0     # Position beim Ausblenden (für „nach der ersten Runde“)
 var chill_lap = 0      # wie viele Runden seit dem Ausblenden schon eine Kamerafahrt bekamen
@@ -892,7 +893,7 @@ func _chill_step(dt: float) -> void:
 			if T.in_tun(zq, 6.0) or T.in_pipe(zq, 6.0):
 				enc = 1.0
 		chill_enc = move_toward(chill_enc, enc, dt * 0.22)
-		var nt = clampf((chill_t - (3.0 if _ev("CHILLFAST") != "" else 25.0)) / 14.0, 0.0, 1.0)   # ab 25 s ganz langsam (14 s) ins Neon
+		var nt = clampf((chill_t - (3.0 if _ev("CHILLFAST") != "" else 12.0)) / 10.0, 0.0, 1.0)   # ab 12 s sanft (10 s) ins Neon
 		chill_neo = move_toward(chill_neo, nt * nt * (3.0 - 2.0 * nt), dt * 0.2)
 	else:
 		chill_cam = 0.0
@@ -900,18 +901,18 @@ func _chill_step(dt: float) -> void:
 	if post != null:
 		_sp(post, "neo", chill_neo)
 		if chill_neo > 0.0:
-			# Farbwechsel: jede Farbe bleibt ~20 s, dann gleitet das ganze Bild 10 s lang in die nächste
+			# Farbwechsel: jede Farbe bleibt ~7 s, dann gleitet das ganze Bild 6 s lang in die nächste
 			var tt = chill_t + 0.0
-			var ci = int(floor(tt / 30.0))
-			var ph = fmod(tt, 30.0)
-			var gx = smoothstep(20.0, 30.0, ph)
+			var ci = int(floor(tt / 13.0))
+			var ph = fmod(tt, 13.0)
+			var gx = smoothstep(7.0, 13.0, ph)
 			var nc = NEON_COLS.size()
 			var ca: Color = (NEON_COLS[ci % nc] as Color).lerp(NEON_COLS[(ci + 1) % nc], gx)
 			var cb: Color = (NEON_COLS[(ci + 1) % nc] as Color).lerp(NEON_COLS[(ci + 2) % nc], gx)
 			_sp(post, "nca", Vector3(ca.r, ca.g, ca.b))
-			# etwa alle 90 s eine Regenbogen-Phase: 10 s hinein, 20 s bleiben, 10 s wieder hinaus
-			var rp = fmod(tt + 45.0, 90.0)
-			_sp(post, "nrb", smoothstep(0.0, 10.0, rp) * (1.0 - smoothstep(30.0, 40.0, rp)))
+			# etwa alle 50 s eine Regenbogen-Phase: 6 s hinein, 12 s bleiben, 6 s wieder hinaus
+			var rp = fmod(tt + 10.0, 50.0)
+			_sp(post, "nrb", smoothstep(0.0, 6.0, rp) * (1.0 - smoothstep(18.0, 24.0, rp)))
 			_sp(post, "ncb", Vector3(cb.r, cb.g, cb.b))
 	_credits_step(dt)
 
@@ -927,7 +928,7 @@ const CRED_GAP = 3.0
 
 
 func _credits_list() -> Array:
-	var c = [["ANTIGRAV", true], ["A game by John Dammbacher", false], ["Idea, design & direction\nJohn Dammbacher", false]]
+	var c = [["ANTIGRAV", true], ["A game by John Oguagwula", false], ["Idea, design & direction\nJohn Oguagwula", false]]
 	for sh in SHIPS:
 		c.append([str(sh[1]) + "\n" + str(sh[3]), false])
 	c.append(["Characters, hologram & start girl\nJohn · 3D via Tripo AI · dance by Mixamo (Adobe)", false])
