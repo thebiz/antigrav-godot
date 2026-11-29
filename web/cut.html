@@ -365,7 +365,8 @@ $('bh2').onclick=()=>{const u=U();if(!u.bpm)return;snap0();u.bpm=Math.round(u.bp
 $('bhere').onclick=()=>{const u=U();if(!u.bpm){status('Erst BPM eintragen oder erkennen','err');return;}snap0();const p=60/u.bpm;let o=(ph+(+S().moff||0))%p;if(o<0)o+=p;u.boff=Math.round(o*1000)/1000;fill();save();};
 $('bload').onclick=()=>$('fin').click();$('fin').onchange=()=>{loadMusicFile($('fin').files[0]);$('fin').value='';};
 function raceInfo(){$('mrn').innerHTML='';if(RACE){$('mrn').append('Im Rennen läuft: '+RACE+' ');const x=document.createElement('button');x.textContent='zurücksetzen';x.style.padding='2px 8px';x.onclick=()=>setRace(true);$('mrn').append(x);}}
-async function setRace(off){const r=await fetch('/cut/race?s='+cur+(off?'&off=1':'')).then(r=>r.text()).catch(()=>'keine Verbindung');
+function audEnd(){const A=AU[cur];if(!A||!A.buf)return 0;const b=A.buf,c=b.getChannelData(0),sr=b.sampleRate,w=Math.round(sr*0.05);let mx=0;for(let i=0;i<c.length;i+=97)mx=Math.max(mx,Math.abs(c[i]));const th=mx*0.06;for(let e=c.length;e>w;e-=w){let m=0;for(let i=e-w;i<e;i+=7)m=Math.max(m,Math.abs(c[i]));if(m>th)return Math.round(e/sr*1000)/1000;}return 0;}
+async function setRace(off){const r=await fetch('/cut/race?s='+cur+(off?'&off=1':'&end='+audEnd())).then(r=>r.text()).catch(()=>'keine Verbindung');
  if(r=='ok'){RACE=off?'':((MI[cur]||{}).name||(AU[cur]||{}).name||'Song');status(off?'Rennmusik wieder normal ✓':'Läuft jetzt im Rennen ✓','ok');}else status(r,'err');raceInfo();}
 $('mrace').onclick=()=>setRace(false);
 $('mdel').onclick=()=>{if(!confirm('Musik dieser Szene vom Handy entfernen?'))return;fetch('/cut/mdel?s='+cur).then(()=>{delete AU[cur];MI[cur]={has:false};fill();status('Musik entfernt','ok');});};

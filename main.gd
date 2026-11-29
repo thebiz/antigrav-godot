@@ -57,7 +57,7 @@ var bld_mm: MultiMesh
 var cam: Camera3D
 var ships: Array = []  # Zustand je Gleiter (Dictionary), [0] = du
 var state = "menu"
-var cfg = {"pads": 0, "ship": 0, "speed": 1.0, "gfx": 2, "glow": 0.5, "neon": 0.8, "vol": 0.9, "ai": 1.05, "look": 0, "res": 0.85, "fps": 1, "fpsv": 0, "cap": 0, "perf": 0, "pname": "", "tips": 1, "tseen": "", "live": 0, "comic": 1, "hud": 2, "ctrl": 1, "music": 0.6, "voice": 1.0, "vib": 1, "kcam": 0, "mcam": 1, "view": 0, "vmode": 0, "trk": 1, "tmega": 0, "fblur": 1, "osong": "", "osongn": "", "duck": 0.5, "sfx": 1.0, "dvoice": 0.5}
+var cfg = {"pads": 0, "ship": 0, "speed": 1.0, "gfx": 2, "glow": 0.5, "neon": 0.8, "vol": 0.9, "ai": 1.05, "look": 0, "res": 0.85, "fps": 1, "fpsv": 0, "cap": 0, "perf": 0, "pname": "", "tips": 1, "tseen": "", "live": 0, "comic": 1, "hud": 2, "ctrl": 1, "music": 0.6, "voice": 1.0, "vib": 1, "kcam": 0, "mcam": 1, "view": 0, "vmode": 0, "trk": 1, "tmega": 0, "fblur": 1, "osong": "", "osongn": "", "duck": 0.5, "sfx": 1.0, "dvoice": 0.5, "osongl": []}
 var neon_mats = []  # [Material, Grundhelligkeit]
 var snd = {}
 var loops = {}
@@ -853,6 +853,7 @@ const CHILL_CAM_T = 64.0
 const CHILL_KEYS = [Vector3(-2.7, 0.0, 0.95), Vector3(-6.0, 0.6, 2.6), Vector3(-4.0, 3.6, 3.6), Vector3(1.5, 4.6, 3.4),
 	Vector3(6.5, 2.6, 2.4), Vector3(7.0, -0.6, 1.2), Vector3(4.5, -3.6, 0.6), Vector3(0.0, -4.6, 0.6), Vector3(-4.2, -3.2, 0.9),
 	Vector3(-3.4, -1.0, 1.0), Vector3(-2.7, 0.0, 0.95)]
+const NEON_COLS = [Color(0.42, 0.12, 1.0), Color(1.0, 0.16, 0.72), Color(0.12, 0.85, 1.0), Color(0.25, 0.3, 1.0), Color(0.75, 0.2, 1.0), Color(0.1, 1.0, 0.75)]
 var chill_t = 0.0      # Sekunden seit dem Ausblenden
 var chill_z0 = 0.0     # Position beim Ausblenden (für „nach der ersten Runde“)
 var chill_lap = 0      # wie viele Runden seit dem Ausblenden schon eine Kamerafahrt bekamen
@@ -887,6 +888,94 @@ func _chill_step(dt: float) -> void:
 		chill_neo = move_toward(chill_neo, 0.0, dt * 0.8)   # zurückgeholt: in gut einer Sekunde wieder normal
 	if post != null:
 		_sp(post, "neo", chill_neo)
+		if chill_neo > 0.0:
+			# Farbwechsel: jede Farbe bleibt ~20 s, dann gleitet das ganze Bild 10 s lang in die nächste
+			var tt = chill_t + 0.0
+			var ci = int(floor(tt / 30.0))
+			var ph = fmod(tt, 30.0)
+			var gx = smoothstep(20.0, 30.0, ph)
+			var nc = NEON_COLS.size()
+			var ca: Color = (NEON_COLS[ci % nc] as Color).lerp(NEON_COLS[(ci + 1) % nc], gx)
+			var cb: Color = (NEON_COLS[(ci + 1) % nc] as Color).lerp(NEON_COLS[(ci + 2) % nc], gx)
+			_sp(post, "nca", Vector3(ca.r, ca.g, ca.b))
+			_sp(post, "ncb", Vector3(cb.r, cb.g, cb.b))
+	_credits_step(dt)
+
+
+# Abspann im Neon Cruise: Titel und Credits blenden einzeln ganz langsam ein und aus, klein und dezent
+var cred_l: CanvasLayer
+var cred_lb: Label
+var cred_t = 0.0
+var cred_a = 0.0
+const CRED_IN = 3.5
+const CRED_HOLD = 5.0
+const CRED_GAP = 3.0
+
+
+func _credits_list() -> Array:
+	var c = [["ANTIGRAV", true], ["A game by John Dammbacher", false], ["Idea, design & direction\nJohn Dammbacher", false]]
+	for sh in SHIPS:
+		c.append([str(sh[1]) + "\n" + str(sh[3]), false])
+	c.append(["Characters, hologram & start girl\nJohn · 3D via Tripo AI · dance by Mixamo (Adobe)", false])
+	if str(cfg.get("osongn", "")) != "" and music_cur == "own":
+		c.append(["Music\n" + str(cfg.osongn), false])
+	else:
+		c.append(["Music\nJohn · made with Suno", false])
+	c.append(["Voices & sound effects\nElevenLabs", false])
+	c.append(["Textures\nambientCG (CC0)", false])
+	c.append(["“Jungle Tree” by gelmi.com.br\nCC BY 4.0", false])
+	c.append(["Made with Godot Engine\nprogrammed together with Claude (Anthropic)", false])
+	c.append(["ANTIGRAV", true])
+	return c
+
+
+func _credits_step(dt: float) -> void:
+	var on = chill and state == "done" and chill_t > (6.0 if _ev("CHILLFAST") != "" else 48.0)
+	if not on:
+		if cred_l != null:
+			cred_a = move_toward(cred_a, 0.0, dt * 2.0)
+			cred_lb.modulate.a = cred_a * 0.8
+			if cred_a <= 0.0:
+				cred_l.queue_free()
+				cred_l = null
+		cred_t = 0.0
+		return
+	if cred_l == null:
+		cred_l = CanvasLayer.new()
+		cred_l.layer = 6
+		add_child(cred_l)
+		cred_lb = _lbl("", 26)
+		cred_lb.set_anchors_preset(Control.PRESET_FULL_RECT)
+		cred_lb.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		cred_lb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		cred_lb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cred_lb.modulate = Color(1, 1, 1, 0)
+		cred_l.add_child(cred_lb)
+		cred_t = 0.0
+		cred_a = 0.0
+	cred_t += dt
+	var lst = _credits_list()
+	var per = CRED_IN * 2.0 + CRED_HOLD + CRED_GAP
+	var cyc = per * lst.size() + 70.0   # nach dem letzten Eintrag eine gute Minute nur Musik, dann von vorn
+	var tc = fmod(cred_t, cyc)
+	var i = int(floor(tc / per))
+	if i >= lst.size():
+		cred_lb.modulate.a = 0.0
+		return
+	var tl = tc - per * i
+	var a = smoothstep(0.0, CRED_IN, tl) * (1.0 - smoothstep(CRED_IN + CRED_HOLD, CRED_IN * 2.0 + CRED_HOLD, tl))
+	cred_a = a
+	var e: Array = lst[i]
+	if cred_lb.text != str(e[0]):
+		cred_lb.text = str(e[0])
+		var big: bool = e[1]
+		cred_lb.add_theme_font_size_override("font_size", 78 if big else 26)
+		cred_lb.vertical_alignment = VERTICAL_ALIGNMENT_CENTER if big else VERTICAL_ALIGNMENT_BOTTOM
+		cred_lb.offset_bottom = -40.0 if big else -150.0
+		cred_lb.offset_left = 40.0
+		cred_lb.offset_right = -40.0
+	var big2: bool = e[1]
+	cred_lb.modulate = Color(1, 1, 1, a * (0.85 if big2 else 0.7))
 
 
 func _chill_begin() -> void:
@@ -1408,7 +1497,9 @@ uniform float bst=0.;  // Boost: zusätzliche Bewegungsunschärfe
 uniform vec2 wbv=vec2(0.);   // Schnitt-Kamera: Wischer beim Reinreißen/Rausreißen (Richtung·Länge auf dem Bildschirm)
 uniform vec4 hr0=vec4(0.);uniform vec4 hr1=vec4(0.);uniform vec4 hr2=vec4(0.);   // Wärmebild: Bildbereiche der gegnerischen Schiffe
 uniform vec4 hr3=vec4(0.);   // Wärmebild: Bildbereich der eigenen Rakete (Düsen glühen weiß)
-uniform float neo=0.;   // Chill-Modus: Welt wird schwarz, nur Neon bleibt (Leuchtendes + Kanten), Farben wandern träge
+uniform float neo=0.;
+uniform vec3 nca=vec3(.42,.12,1.);   // Neon: Grundfarbe des ganzen Bildes (wechselt alle ~30 s ganz langsam)
+uniform vec3 ncb=vec3(1.,.16,.72);   // Neon: zarte Zweitfarbe   // Chill-Modus: Welt wird schwarz, nur Neon bleibt (Leuchtendes + Kanten), Farben wandern träge
 float h21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 // Filmkorn-Zufall ohne sin(): bleibt auch bei großen Pixelzahlen gleichmäßig (sin großer Werte wird auf Handy-GPUs ungenau → Muster)
 float hm(vec4 r,vec2 p){if(r.z<=r.x)return 0.;vec2 c=(r.xy+r.zw)*.5;vec2 h=max((r.zw-r.xy)*.5,vec2(1e-4));return 1.-smoothstep(.75,1.,length((p-c)/h));}
@@ -1540,13 +1631,8 @@ void fragment(){
 		float ed=smoothstep(.16,.62,dot(eg,vec3(.33)));
 		float mx=max(c0.r,max(c0.g,c0.b));
 		float L=dot(c0,vec3(.3,.55,.15));
-		// Palette: Platz im Bild + Helligkeit + Zeit; Übergänge weich (Kosinus), Farben aus einer festen Reihe
-		float pt=fract(TIME*.018+SCREEN_UV.x*.22+SCREEN_UV.y*.38+L*.25)*4.;
-		vec3 P0=vec3(.42,.12,1.),P1=vec3(1.,.16,.72),P2=vec3(.12,.85,1.),P3=vec3(.25,.3,1.);
-		float fi=floor(pt);float ft=fract(pt);ft=ft*ft*(3.-2.*ft);
-		vec3 pa=fi<1.?P0:(fi<2.?P1:(fi<3.?P2:P3));
-		vec3 pb=fi<1.?P1:(fi<2.?P2:(fi<3.?P3:P0));
-		vec3 pal=mix(pa,pb,ft);
+		// ein Grundton fürs ganze Bild, nur ein Hauch der Zweitfarbe nach Lage und Helligkeit
+		vec3 pal=mix(nca,ncb,.35*smoothstep(.15,.95,fract(SCREEN_UV.y*.6+L*.4+TIME*.01)));
 		// Leuchtendes (Düsen, Abgasstrahl, Neonbänder) wird zum kräftigen Neonschweif in der Palettenfarbe,
 		// innen etwas zurückgenommen, damit große Flächen nicht als Klecks stehen
 		float gw=smoothstep(.4,.95,mx);
@@ -8941,7 +9027,7 @@ void fragment(){
 	b3.pressed.connect(func(): _to_menu())
 	bx.add_child(b3)
 	# Chill: Menü ausblenden – das Schiff rollt still durch die Strecke, nur Musik; ein Tipp holt alles zurück (John)
-	var b5 = _solid(_btn("HIDE · JUST MUSIC"))
+	var b5 = _solid(_btn("NEON CRUISE"))
 	b5.add_theme_font_size_override("font_size", 24)
 	b5.pressed.connect(func(): _chill_begin())
 	bx.add_child(b5)
@@ -15765,6 +15851,24 @@ func _warm_step(delta: float) -> void:
 		_drop_mines(g)
 		_add_shot(g, false, false)
 		warm = false
+		# Erster K.o. hing ~0,3 s (gemessen): Trümmer-Modelle und die Fahrerfigur der Rettungskapsel wurden erst dann
+		# von der Platte geladen. Jetzt hier vorladen und einmal sichtbar hinstellen (räumt das Vorwärmen wieder ab)
+		for fi in range(FRAG_F.size()):
+			if not frag_cache.has(fi):
+				var fp = "res://ships/frag/%s.glb" % FRAG_F[fi]
+				frag_cache[fi] = load(fp) if ResourceLoader.exists(fp) else null
+			if frag_cache[fi] != null:
+				var fn: Node3D = (frag_cache[fi] as PackedScene).instantiate()
+				add_child(fn)
+				fn.global_position = wf.c + wf.uu * 0.4 + wf.rr * (float(fi) - 2.0) * 0.5
+		_eject(o, zf + 1.0, o.lat, true)
+		for v4 in ["a", "b"]:
+			for f4 in ["c", "o"]:
+				if not demon_tex.has(v4 + f4):
+					demon_tex[v4 + f4] = load("res://fx/demon_%s%s.png" % [v4, f4])
+		for k4 in ["boom0", "boom1", "boom2", "smoke5", "wisp8"]:
+			var q4 = _fb_quad(k4, wf.c + wf.uu * 0.6, 0.5)
+			q4.visible = true
 		return
 	# ein paar Bilder lang aktualisieren, damit alles wirklich gezeichnet wird
 	_fx_update(delta)
@@ -20618,13 +20722,14 @@ func _cut_upload(s: String, nm: String, body: PackedByteArray) -> String:
 
 
 # Musik einer Szene als eigene Rennmusik übernehmen (wie „Own song“ in den Einstellungen) – oder wieder entfernen
-func _cut_race_song(s: String, off: bool) -> String:
+func _cut_race_song(s: String, off: bool, endt := 0.0) -> String:
 	for e in ["mp3", "ogg", "wav"]:
 		if FileAccess.file_exists("user://own_song." + e):
 			DirAccess.remove_absolute("user://own_song." + e)
 	if off:
 		cfg.osong = ""
 		cfg.osongn = ""
+		cfg.osongl = []
 	else:
 		var pth = _cut_mus_file(s) if s in CUT_SEQS else ""
 		if pth == "":
@@ -20633,6 +20738,9 @@ func _cut_race_song(s: String, off: bool) -> String:
 		DirAccess.copy_absolute(pth, "user://own_song." + ext)
 		cfg.osong = ext
 		cfg.osongn = str(cut[s].get("mname", "Song"))
+		# für den weichen, taktgenauen Übergang am Songende: Tempo und Schlaglage aus dem Editor, hörbares Ende
+		var u: Dictionary = cut[s].get("ui", {})
+		cfg.osongl = [float(u.get("bpm", 0.0)), float(u.get("boff", 0.0)), endt]
 	_save_cfg()
 	own_song = null
 	own_song_k = ""
@@ -20864,7 +20972,7 @@ func _cut_answer(c: StreamPeerTCP, path: String, body: PackedByteArray) -> void:
 		c.put_data(h.to_utf8_buffer())
 		c.put_data(b)
 	elif path.begins_with("/cut/race"):
-		_live_send(c, "text/plain", _cut_race_song(s, qs.has("off")))
+		_live_send(c, "text/plain", _cut_race_song(s, qs.has("off"), float(qs.get("end", "0"))))
 	elif path.begins_with("/cut/mdel") and s in CUT_SEQS:
 		_cut_mus_del(s)
 		_live_send(c, "text/plain", "ok")
@@ -24465,6 +24573,10 @@ func _bus_levels() -> void:
 
 
 var music_p: AudioStreamPlayer
+var music_q: AudioStreamPlayer   # zweiter Spieler für die Überblendung am Songende
+var mxf = {}                     # laufende Überblendung {t, d, key, g1}
+# Rennsongs: [Tempo, erster Schlag, hörbares Ende] – am PC vermessen (librosa)
+const MUSIC_LOOP = {"music_nr1": [136.0, 9.799, 194.77], "music_nr2": [143.55, 28.816, 210.7]}
 var music_k = ""
 var music_f = 0.0
 var music_cur = ""   # gerade laufender Renn-Song
@@ -24613,14 +24725,105 @@ func _music_update(dt: float) -> void:
 	else:
 		music_f = minf(1.0, music_f + dt / 1.2)
 	music_p.volume_db = linear_to_db(maxf(0.0005, music_f * (1.0 - seq_duck))) + (float(MUSIC_GAIN.get(music_cur, 0.0)) if music_k == "music_race" else 0.0)   # eigene Szenen-Musik übertönt
+	_music_xf(dt, want)
 	if seq_duck >= 0.99:
 		music_p.volume_db = -80.0   # ganz aus, nicht nur leise
+		if music_q != null and is_instance_valid(music_q):
+			music_q.volume_db = -80.0
 	# Zeitlupe: Musik wird wie alles andere hörbar langsamer und tiefer (John mag den Effekt)
 	music_p.pitch_scale = 1.0
 	# Sicherung: läuft gerade keine Zeitlupe, spielt der Ton in Normaltempo. Sonst konnte das Tempo nach einer
 	# Raketen-Zeitlupe hängen bleiben – die Musik lief dann dauerhaft langsamer, tiefer und dumpf (John)
 	if Engine.time_scale >= 0.999 and AudioServer.playback_speed_scale != 1.0:
 		AudioServer.playback_speed_scale = 1.0
+
+
+# Weicher Übergang am Songende (John): statt hartem Schnitt bzw. hörbarer Schleifenstelle überblendet ein zweiter
+# Spieler gleichmäßig laut (Kosinus/Sinus). Eigener Song in Schleife: Sprungstelle und Wiedereinstieg liegen auf dem
+# Schlagraster aus dem Editor, die Überblendung dauert ganze Takte – so stolpert der Rhythmus nicht.
+func _music_xf(dt: float, want: String) -> void:
+	if music_q == null or not is_instance_valid(music_q):
+		music_q = AudioStreamPlayer.new()
+		music_q.process_mode = Node.PROCESS_MODE_ALWAYS
+		music_q.bus = "Music"
+		music_q.volume_db = -80.0
+		add_child(music_q)
+		mxf = {}
+	if not mxf.is_empty():
+		if want != music_k and not (want == "music_race" and music_k == "music_race"):
+			music_q.stop()   # Szenenwechsel mitten in der Überblendung: neuer Song übernimmt wie gewohnt
+			mxf = {}
+			return
+		mxf.t = float(mxf.t) + dt
+		var x = clampf(float(mxf.t) / float(mxf.d), 0.0, 1.0)
+		var base = music_p.volume_db
+		music_p.volume_db = base + linear_to_db(maxf(0.0005, cos(x * PI * 0.5)))
+		music_q.volume_db = base - float(mxf.g0) + float(mxf.g1) + linear_to_db(maxf(0.0005, sin(x * PI * 0.5)))
+		if x >= 1.0:
+			music_p.stop()
+			var tmp = music_p
+			music_p = music_q
+			music_q = tmp
+			music_cur = str(mxf.key)
+			music_q.volume_db = -80.0
+			mxf = {}
+		return
+	if music_k != "music_race" or want != "music_race" or music_f < 1.0 or not music_p.playing or music_p.stream == null:
+		return
+	var L = music_p.stream.get_length()
+	if L < 20.0:
+		return
+	var pos = music_p.get_playback_position()
+	var at = -1.0
+	var d = 4.0
+	var from = 0.0
+	var key = music_cur
+	var nst: AudioStream = music_p.stream
+	if music_cur == "own":
+		var gl: Array = cfg.get("osongl", [])
+		if gl.is_empty():
+			# Song wurde vor diesem Build gesetzt: Tempo aus der Editor-Szene mit gleichem Songnamen holen
+			for s2 in CUT_SEQS:
+				if cut.has(s2) and str(cut[s2].get("mname", "")) == str(cfg.osongn):
+					var u2: Dictionary = cut[s2].get("ui", {})
+					gl = [float(u2.get("bpm", 0.0)), float(u2.get("boff", 0.0)), 0.0]
+					break
+		var bpm = float(gl[0]) if gl.size() > 0 else 0.0
+		var b0 = float(gl[1]) if gl.size() > 1 else 0.0
+		var E = float(gl[2]) if gl.size() > 2 and float(gl[2]) > 1.0 else L - 0.2
+		E = minf(E, L - 0.05)
+		if bpm > 40.0:
+			var P = 60.0 / bpm
+			b0 = fposmod(b0, P)
+			var J = b0 + P * floor((E - 0.15 - b0) / P)
+			d = P * 4.0 * maxf(1.0, ceil(3.2 / (P * 4.0)))   # ganze Takte, mindestens gut 3 s
+			from = b0
+			at = J - d
+		else:
+			d = 4.0
+			at = E - d
+		if at < from + d + 2.0:
+			return
+	elif MUSIC_LOOP.has(music_cur):
+		# nächster Rennsong: anderes Tempo, also kein Raster – lange, sanfte Überblendung in sein ausklingendes Ende
+		var pool = []
+		for k in MUSIC_RACE:
+			if snd.get(k) != null and k != music_cur:
+				pool.append(k)
+		if pool.is_empty():
+			return
+		key = pool[randi() % pool.size()]
+		nst = snd[key]
+		d = 5.0
+		at = float(MUSIC_LOOP[music_cur][2]) - d
+	else:
+		return
+	if pos < at or pos > at + 1.0:
+		return
+	music_q.stream = nst
+	music_q.volume_db = -80.0
+	music_q.play(from)
+	mxf = {"t": 0.0, "d": d, "key": key, "g0": float(MUSIC_GAIN.get(music_cur, 0.0)), "g1": float(MUSIC_GAIN.get(key, 0.0))}
 
 
 # ================================================================ Fehlerprotokoll
