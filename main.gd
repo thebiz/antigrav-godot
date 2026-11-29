@@ -857,12 +857,17 @@ const NEON_COLS = [Color(0.42, 0.12, 1.0), Color(1.0, 0.16, 0.72), Color(0.12, 0
 	Color(0.1, 1.0, 0.75), Color(0.95, 0.2, 0.35), Color(0.75, 0.2, 1.0), Color(0.3, 1.0, 0.3), Color(1.0, 0.3, 0.9)]
 var chill_t = 0.0      # Sekunden seit dem Ausblenden
 var chill_z0 = 0.0     # Position beim Ausblenden (für „nach der ersten Runde“)
-var chill_lap = 0      # wie viele Runden seit dem Ausblenden schon eine Kamerafahrt bekamen
+var chill_lap = 0
+var chill_next = 8.0   # wann die nächste Kamerafahrt beginnt (Sekunden seit dem Ausblenden)
 var chill_cam = 0.0    # Fortschritt der laufenden Kamerafahrt in Sekunden (0 = keine)
 var chill_neo = 0.0
 var chill_off = Vector3(-2.7, 0.0, 0.95)   # geglätteter Kamera-Versatz (Schiffsachsen), gleitet weich nach
 var chill_chr = 0.0
 var road_mirror: ShaderMaterial
+var wall_mirror: ShaderMaterial
+var mir_prev = {}
+var mir_vp: SubViewport
+var mir_cam: Camera3D
 var road_np_prev: Material
 var chill_fixed = false
 var chill_ca = Color(0.1, 0.85, 1.0)   # die zwei Neonfarben, die sich im Chrom spiegeln (wandern mit der Palette)
@@ -881,19 +886,18 @@ func _chill_step(dt: float) -> void:
 	if chill and state == "done" and not ships.is_empty():
 		chill_t += dt
 		var z = float(ships[0].z)
-		var laps = int(floor((z - chill_z0) / T.LAP))
-		if _ev("CHILLFAST") != "":
-			laps = int(chill_t > 2.0)
-		if laps > chill_lap and chill_cam <= 0.0:
-			chill_lap = laps
+		# Kamerafahrt: die erste nach ~8 s, danach immer wieder mit ~12 s Pause dazwischen
+		# (früher erst nach einer ganzen Runde – und die Tunnel-Vorausschau hat sie fast immer ganz gedämpft)
+		if chill_cam <= 0.0 and chill_t >= chill_next:
 			chill_cam = 0.001
 		if chill_cam > 0.0:
-			chill_cam += dt * (1.0 - 0.85 * chill_enc)   # in Tunnel/Röhre wartet die Fahrt, statt sich zu drängen
+			chill_cam += dt * (1.0 - 0.5 * chill_enc)   # in Tunnel/Röhre etwas langsamer
 			if chill_cam >= CHILL_CAM_T:
 				chill_cam = 0.0
+				chill_next = chill_t + 12.0
 		var zl = T.lz(z)
 		# vorausschauen (ca. 6 s Fahrt): rechtzeitig und gemächlich vor Tunnel und Röhre zurück hinters Schiff
-		var la = maxf(30.0, float(ships[0].get("spd", 30.0)) * 6.0)
+		var la = clampf(float(ships[0].get("spd", 30.0)) * 2.5, 20.0, 80.0)
 		var enc = 0.0
 		for q in range(5):
 			var zq = T.lz(z + la * q / 4.0)
@@ -1024,12 +1028,90 @@ func _chrome_apply(k: float) -> void:
 			road_np_prev = rm.next_pass
 			rm.next_pass = road_mirror
 		_sp(road_mirror, "mk", smoothstep(0.0, 1.0, k))
+		# Wände, Leitplanken, Tunnel und Röhre spiegeln auch (ohne Schiffsbild – das passt nur zur Fahrbahnebene)
+		if wall_mirror == null:
+			wall_mirror = _shader_mat(MIRROR_CODE)
+		_sp(wall_mirror, "mk", smoothstep(0.0, 1.0, k) * 0.75)
+		for mk2 in ["wall", "wallcap", "tube", "pipe"]:
+			if mats.has(mk2) and mats[mk2] is Material and (mats[mk2] as Material).next_pass != wall_mirror:
+				mir_prev[mk2] = (mats[mk2] as Material).next_pass
+				(mats[mk2] as Material).next_pass = wall_mirror
+		_mirror_cam(k)
 		if not chill_fixed and not ships.is_empty():
 			_repair(ships[0])   # frisch repariert, sauber und schön in die Spiegelstrecke
 			chill_fixed = true
-	elif road_mirror != null and rm.next_pass == road_mirror:
-		rm.next_pass = road_np_prev
-		road_np_prev = null
+	else:
+		if road_mirror != null and rm.next_pass == road_mirror:
+			rm.next_pass = road_np_prev
+			road_np_prev = null
+		for mk2 in mir_prev.keys():
+			(mats[mk2] as Material).next_pass = mir_prev[mk2]
+		mir_prev.clear()
+		_mirror_cam(0.0)
+
+
+# Echte Spiegelbilder der Schiffe: eine zweite Kamera, an der Fahrbahnebene unter dem Schiff gespiegelt, zeichnet
+# nur die Schiffe (eigene Sichtebene) in ein halb so großes Bild – kostet wenig, weil sonst nichts darin vorkommt
+const MIR_LAYER = 1 << 19
+func _mirror_cam(k: float) -> void:
+	if k <= 0.001:
+		if mir_vp != null:
+			mir_vp.queue_free()
+			mir_vp = null
+			mir_cam = null
+			if road_mirror != null:
+				_sp(road_mirror, "shp_on", 0.0)
+		return
+	var mc = get_viewport().get_camera_3d()
+	if mc == null or ships.is_empty():
+		return
+	if mir_vp == null:
+		mir_vp = SubViewport.new()
+		mir_vp.transparent_bg = true
+		mir_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		mir_vp.msaa_3d = Viewport.MSAA_DISABLED
+		mir_vp.world_3d = get_viewport().world_3d
+		add_child(mir_vp)
+		mir_cam = Camera3D.new()
+		mir_cam.cull_mask = MIR_LAYER
+		var e2: Environment = (wenv.duplicate() as Environment) if wenv != null else Environment.new()
+		e2.background_mode = Environment.BG_CLEAR_COLOR
+		e2.background_color = Color(0, 0, 0, 0)
+		e2.fog_enabled = false
+		e2.glow_enabled = false
+		e2.ssao_enabled = false
+		e2.ssr_enabled = false
+		e2.volumetric_fog_enabled = false
+		mir_cam.environment = e2
+		mir_vp.add_child(mir_cam)
+		mir_cam.current = true
+		_sp(road_mirror, "shp_t", mir_vp.get_texture())
+		_sp(road_mirror, "shp_on", 1.0)
+	# alle Schiffe auf die Spiegel-Sichtebene legen (zusätzlich – sie bleiben für die Hauptkamera sichtbar)
+	for o in ships:
+		if is_instance_valid(o.node) and not (o.node as Node).has_meta("mirl"):
+			(o.node as Node).set_meta("mirl", true)
+			for gi in (o.node as Node).find_children("*", "GeometryInstance3D", true, false):
+				(gi as GeometryInstance3D).layers |= MIR_LAYER
+	var vs = get_viewport().get_visible_rect().size
+	var want = Vector2i(maxi(64, int(vs.x * 0.5)), maxi(64, int(vs.y * 0.5)))
+	if mir_vp.size != want:
+		mir_vp.size = want
+	# Spiegelebene: Fahrbahn unter dem eigenen Schiff
+	var g = ships[0]
+	var f = T.sframe(float(g.z), float(g.lat))
+	var n: Vector3 = (f.uu as Vector3).normalized()
+	var p0: Vector3 = f.c
+	var t: Transform3D = mc.global_transform
+	var o3 = t.origin - 2.0 * (t.origin - p0).dot(n) * n
+	var bx = t.basis.x - 2.0 * t.basis.x.dot(n) * n
+	var by = t.basis.y - 2.0 * t.basis.y.dot(n) * n
+	var bz = t.basis.z - 2.0 * t.basis.z.dot(n) * n
+	mir_cam.global_transform = Transform3D(Basis(-bx, by, bz), o3)   # rechtshändig: Bild ist dadurch seitenverkehrt
+	mir_cam.fov = mc.fov
+	mir_cam.near = mc.near
+	mir_cam.far = 120.0
+	mir_cam.keep_aspect = mc.keep_aspect
 
 
 func _repair(o: Dictionary) -> void:
@@ -1060,6 +1142,7 @@ func _rot_lim(a: Vector3, b: Vector3, dt: float, maxdeg: float, tau: float) -> V
 
 func _chill_begin() -> void:
 	chill_fixed = false
+	chill_next = 2.0 if _ev("CHILLFAST") != "" else 8.0
 	chill = true
 	chill_t = 0.0
 	chill_lap = 0
@@ -1079,7 +1162,7 @@ func _chill_cam(S0: Vector3, f: Dictionary, ro: Vector3, ta: Vector3, uc: Vector
 		e = 1.0 - 0.12 * v * v * 0.5
 	else:
 		e = 0.06 + (u - 0.12) / 0.76 * 0.88
-	var amp = 1.0 - chill_enc   # in Tunnel und Röhre bleibt sie hinter dem Schiff
+	var amp = 1.0 - 0.7 * chill_enc   # in Tunnel und Röhre enger ums Schiff, aber weiter in Bewegung
 	var n = CHILL_KEYS.size() - 1
 	var cum = [0.0]
 	for j in range(n):
@@ -1094,7 +1177,13 @@ func _chill_cam(S0: Vector3, f: Dictionary, ro: Vector3, ta: Vector3, uc: Vector
 	var p2: Vector3 = CHILL_KEYS[i + 1]
 	var p3: Vector3 = CHILL_KEYS[mini(n, i + 2)]
 	var k: Vector3 = 0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t * t + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t * t * t)
-	k = (CHILL_KEYS[0] as Vector3).lerp(k, amp)
+	# enger ums Schiff (Tunnel/Röhre), aber nie näher als ~2,7 m – sonst füllt das Schiff das Bild
+	k = k * amp
+	k.y = clampf(k.y, -lerpf(5.0, 1.1, chill_enc), lerpf(5.0, 1.1, chill_enc))   # nicht in die Tunnelwand
+	k.z = minf(k.z, lerpf(4.0, 1.4, chill_enc))   # unter der Tunneldecke bleiben
+	var r2 = k.y * k.y + k.z * k.z
+	if k.length() < 2.7:
+		k.x = (1.0 if k.x > 0.0 else -1.0) * sqrt(maxf(0.0, 2.7 * 2.7 - r2))   # Abstand nach vorn/hinten statt zur Seite
 	# zusätzlich weich nachgleiten lassen (in Schiffsachsen, damit sie trotzdem mit dem Schiff mitfährt)
 	if chill_cam < 0.05:
 		chill_off = CHILL_KEYS[0]
@@ -2469,6 +2558,8 @@ shader_type spatial;
 render_mode unshaded,blend_mix,depth_draw_never,shadows_disabled,fog_disabled;
 uniform sampler2D scr:hint_screen_texture,filter_linear_mipmap;
 uniform float mk=0.;
+uniform sampler2D shp_t:filter_linear;   // Spiegelbild der Schiffe (zweite Kamera unter der Fahrbahn)
+uniform float shp_on=0.;
 varying vec3 wp;
 void vertex(){wp=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;VERTEX+=NORMAL*.004;}
 void fragment(){
@@ -2488,6 +2579,11 @@ void fragment(){
 	if(cq.w>0.){
 		eb=smoothstep(0.,.06,min(min(uq.x,1.-uq.x),min(uq.y,1.-uq.y)));
 		refl=mix(sky,textureLod(scr,clamp(uq,.001,.999),.6).rgb*1.1+sky*.2,eb);
+	}
+	if(shp_on>.5){
+		// die gespiegelte Kamera sieht seitenverkehrt: links/rechts zurückdrehen
+		vec4 sh=texture(shp_t,vec2(1.-SCREEN_UV.x,SCREEN_UV.y));
+		refl=mix(refl,sh.rgb,clamp(sh.a,0.,1.)*.92);
 	}
 	ALBEDO=refl;
 	ALPHA=mk*clamp(.62+.38*fr,0.,1.);
@@ -22014,8 +22110,8 @@ func _camera_main(dt: float) -> void:
 			if chill_ld == Vector3.ZERO:
 				chill_ld = lv
 				chill_lu = lu
-			chill_ld = _rot_lim(chill_ld, lv, dt, 7.0, 0.9)
-			chill_lu = _rot_lim(chill_lu, lu, dt, 7.0, 0.9)
+			chill_ld = _rot_lim(chill_ld, lv, dt, 16.0, 0.5)   # 7°/s war zu träge: das Schiff rutschte aus dem Bild
+			chill_lu = _rot_lim(chill_lu, lu, dt, 12.0, 0.6)
 			var d2: Vector3 = f.fw * chill_ld.x + f.rr * chill_ld.y + f.uu * chill_ld.z
 			ta = ro + d2.normalized() * dl
 			uc = (f.fw * chill_lu.x + f.rr * chill_lu.y + f.uu * chill_lu.z).normalized()
