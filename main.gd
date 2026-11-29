@@ -903,12 +903,15 @@ func _chill_step(dt: float) -> void:
 		chill_neo = move_toward(chill_neo, 0.0, dt * 0.8)   # zurückgeholt: in gut einer Sekunde wieder normal
 	# Metall-Phase: nach ~45 s wird das Schiff dunkelrot-metallic ohne Aufschriften, die Strecke zu Spiegelstahl (12 s)
 	var ct = 1.0 if chill and state == "done" else 0.0
-	ct *= smoothstep(45.0 if _ev("CHILLFAST") == "" else 6.0, 57.0 if _ev("CHILLFAST") == "" else 14.0, chill_t)
-	chill_chr = move_toward(chill_chr, ct, dt * (0.12 if ct > chill_chr else 0.8))
+	# beginnt ~2 s nach dem ANTIGRAV-Schriftzug (Credits ab 48 s, Titel nach 3,5 s voll da), Übergang 8 s
+	ct *= smoothstep(50.0 if _ev("CHILLFAST") == "" else 6.0, 58.0 if _ev("CHILLFAST") == "" else 14.0, chill_t)
+	chill_chr = move_toward(chill_chr, ct, dt * (0.2 if ct > chill_chr else 0.8))
 	_chrome_apply(chill_chr)
 	if post != null:
-		_sp(post, "neo", chill_neo)
-		_sp(post, "nkeep", 0.6 * chill_chr)
+		# Metall-Phase: das Schwarz-Neon tritt zurück, damit rotes Schiff und Spiegelstahl gut zu sehen sind –
+		# die Welt bleibt aber in die Neonfarbe getaucht (sonst waren beide im Schwarz unsichtbar, John)
+		_sp(post, "neo", chill_neo * (1.0 - 0.6 * chill_chr))
+		_sp(post, "nkeep", chill_chr)
 		if chill_neo > 0.0:
 			# Farbwechsel: jede Farbe bleibt ~7 s, dann gleitet das ganze Bild 6 s lang in die nächste
 			var tt = chill_t + 0.0
@@ -1018,17 +1021,21 @@ func _chrome_apply(k: float) -> void:
 		chrome_mat = StandardMaterial3D.new()
 		chrome_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		chrome_mat.metallic = 1.0
-		chrome_mat.roughness = 0.28
-		chrome_mat.metallic_specular = 0.6
+		chrome_mat.roughness = 0.3
+		chrome_mat.metallic = 0.85
+		chrome_mat.metallic_specular = 0.7
+		chrome_mat.emission_enabled = true   # leichtes Eigenglühen: in der Nacht sonst kaum zu erkennen
 	if chrome_mis.is_empty() and not ships.is_empty() and is_instance_valid(ships[0].node):
 		# nur der Rumpf: Düsenstrahlen, Leuchtteile (eigene Shader) und Boost bleiben, wie sie sind
 		for mi in (ships[0].node as Node).find_children("*", "MeshInstance3D", true, false):
 			var m3 = mi as MeshInstance3D
-			if m3.material_override != null or str(m3.name).contains("Boost") or str(m3.get_parent().name).contains("Boost"):
+			var mn = str(m3.name) + "/" + str(m3.get_parent().name)
+			if m3.material_override != null or mn.contains("Boost") or mn.contains("Glow") or mn.contains("Glass"):
 				continue
 			m3.material_overlay = chrome_mat
 			chrome_mis.append(m3)
-	chrome_mat.albedo_color = Color(0.55, 0.035, 0.06, smoothstep(0.0, 1.0, k))   # dunkles Metallic-Rot
+	chrome_mat.albedo_color = Color(0.72, 0.06, 0.08, smoothstep(0.0, 1.0, k))   # Metallic-Rot, gut erkennbar
+	chrome_mat.emission = Color(0.22, 0.01, 0.02) * smoothstep(0.0, 1.0, k)   # dunkles Metallic-Rot
 
 
 func _rot_lim(a: Vector3, b: Vector3, dt: float, maxdeg: float, tau: float) -> Vector3:
@@ -1708,7 +1715,7 @@ void fragment(){
 		float gw=smoothstep(.4,.95,mx);
 		vec3 ncol=pal*gw*(.3+.4*gw*gw)+pal*ed*1.25;   // große helle Flächen nur als weicher Schein, Kanten leuchten
 		ncol+=c0*gw*.18;   // ein Hauch der Originalfarbe bleibt
-		ncol+=(c0/(1.+c0))*mix(vec3(1.),pal*1.5,.45)*nkeep*.6;   // Metall-Phase: Schiff und Spiegelstrecke schimmern in der Neonfarbe durch
+		ncol+=c0*mix(vec3(1.),pal*1.4,.4)*nkeep;   // Metall-Phase: Schiff und Spiegelstrecke schimmern in der Neonfarbe durch
 		col=mix(col,ncol,neo);
 	}
 	// EMP: etwas dunkler, Abtastzeilen, ein heller Störbalken rollt durchs Bild, Rauschen in Schüben
@@ -3147,8 +3154,8 @@ void fragment(){
 	if(jg>.5){METALLIC=0.;ROUGHNESS=clamp(tc.a*.8,.2,1.);SPECULAR=.5;}
 	if(chr>0.){
 		// polierter Stahl: keine Platten, Fugen, Striche mehr – glatt, hell, spiegelnd; nur hauchfeine Plattenkanten bleiben
-		ALBEDO=mix(ALBEDO,vec3(.62,.63,.66)*(1.-seam*.25),chr);
-		METALLIC=mix(METALLIC,1.,chr);ROUGHNESS=mix(ROUGHNESS,.07,chr);SPECULAR=mix(SPECULAR,.8,chr);
+		ALBEDO=mix(ALBEDO,vec3(.7,.72,.76)*(1.-seam*.2),chr);
+		METALLIC=mix(METALLIC,1.,chr);ROUGHNESS=mix(ROUGHNESS,.2,chr);SPECULAR=mix(SPECULAR,.5,chr);   // nicht glatter: sonst wird das Licht unter dem Schiff zum grellen Fleck
 		NORMAL=normalize(mix(NORMAL,N,chr));
 	}
 	float cr=max(qh,0.)/max(max(qs,qs2),.01);   // glühender Kamm, aufgerissene Fugen
@@ -3158,6 +3165,8 @@ void fragment(){
 	float frn=pow(1.-clamp(dot(NORMAL,VIEW),0.,1.),2.);
 	float shn=(exp(-dl*1.6)*.25+exp(-dl*5.)*.75)*(.08+frn*1.8)*(1.-seam*.6)*(1.-edge*.5);
 	EMISSION+=(x<0.?ncl:ncr)*shn*nk*.22;
+	// Spiegelstahl: die Neonbänder spiegeln sich breit und klar, dazu ein heller Glanzstreifen in der Mitte
+	EMISSION+=chr*((x<0.?ncl:ncr)*(exp(-dl*.7)*.5+exp(-dl*3.)*.8)*(.25+frn*1.5)*nk*.35+vec3(.5,.55,.65)*frn*.25);
 }""", [["vec3(.75,.62,.08)", "vec3(.8,.3,.02)"]]))
 	mats.road.set_shader_parameter("tcr", load("res://tex/road2_cr.png" if not _jungle() else "res://tex/mud_cr.png"))
 	mats.road.set_shader_parameter("tn", load("res://tex/road2_n.png" if not _jungle() else "res://tex/mud_n.png"))
