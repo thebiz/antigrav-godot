@@ -20545,7 +20545,7 @@ func _ej_pose(f: Dictionary, t: float, own: bool) -> void:
 	var ph = float(f.ph) + t
 	for sd in [1.0, -1.0]:
 		var L = "Left" if sd > 0.0 else "Right"
-		var a = 0.35 + 0.42 * sin(ph * 6.5 + (0.0 if sd > 0.0 else 2.4))
+		var a = 0.42   # Beine ruhig angewinkelt – kein Strampeln mehr (John)
 		_ej_aim(f, L + "UpLeg", L + "Leg", Vector3(0.36 * sd, -0.25, 1.0))
 		_ej_aim(f, L + "Leg", L + "Foot", Vector3(0.05 * sd, -cos(a), sin(a)))
 		_ej_aim(f, L + "Foot", L + "ToeBase", Vector3(0.0, -0.35, 1.0))
@@ -20556,11 +20556,8 @@ func _ej_pose(f: Dictionary, t: float, own: bool) -> void:
 			var w = sin(ph * 7.5 + (0.0 if sd > 0.0 else 1.7))
 			_ej_aim(f, L + "Arm", L + "ForeArm", Vector3(0.8 * sd, 0.15 + 0.55 * w, 0.25))
 			_ej_aim(f, L + "ForeArm", L + "Hand", Vector3(0.5 * sd, 0.6 + 0.4 * w, 0.4))
-	if own:
-		for k in ["Head", "Neck"]:
-			var hb = int(f.bn.get(k, -1))
-			if hb >= 0:
-				sk.set_bone_pose_scale(hb, Vector3.ONE * 0.001)
+	# Kopf bleibt (früher auf null geschrumpft: das zog Hals und Brust mit ein – sah ausgehöhlt aus);
+	# die Ego-Kamera sitzt stattdessen vor dem Gesicht
 
 
 func _ej_head(e: Dictionary) -> Vector3:
@@ -20905,7 +20902,7 @@ func _ej_cam_step() -> bool:
 	var U: Vector3 = n.global_transform.basis.y.normalized()
 	var F: Vector3 = n.global_transform.basis.z.normalized()
 	var look: Vector3 = (-U * 1.0 + F * 0.3).normalized()
-	cam.global_position = hp + U * 0.035 + F * 0.03
+	cam.global_position = hp + U * 0.1 + F * 0.17   # vor dem Gesicht, der eigene Kopf bleibt hinter der Kamera
 	cam.look_at(cam.global_position + look * 10.0, F)
 	cam.fov = 84.0
 	return true
