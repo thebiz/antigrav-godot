@@ -871,6 +871,9 @@ var mir_cam: Camera3D
 var road_np_prev: Material
 var chill_fixed = false
 var chill_cdy = 0.0
+var chill_gold = 0.0
+var gold_orig = []
+var dust: GPUParticles3D
 var heart_gates = []
 var chill_ca = Color(0.1, 0.85, 1.0)   # die zwei Neonfarben, die sich im Chrom spiegeln (wandern mit der Palette)
 var chill_cb = Color(1.0, 0.2, 0.75)
@@ -919,9 +922,14 @@ func _chill_step(dt: float) -> void:
 	_chrome_apply(chill_chr)
 	# Candy-Finale: nach der Spiegel-Phase taucht alles in Rosa und Creme, Herztore über der Fahrbahn (10 s Übergang)
 	var cdt = 1.0 if chill and state == "done" else 0.0
-	cdt *= smoothstep(0.5, 8.5, chill_t)   # Klavierlack-Welt gleich ab dem Start von Neon Cruise
+	cdt = 0.0   # Rosa/Klavierlack wieder raus (John): Neon Cruise ist jetzt Golden Hour
 	chill_cdy = move_toward(chill_cdy, cdt, dt * (0.15 if cdt > chill_cdy else 0.8))
 	_candy_apply(chill_cdy)
+	_clean_world(chill_chr > 0.4)   # aufgeräumt: kein Behang, keine Schwebescheiben, keine Pylonen/Fässer
+	var gt = 1.0 if chill and state == "done" else 0.0
+	gt *= smoothstep(0.5, 9.0, chill_t)
+	chill_gold = move_toward(chill_gold, gt, dt * (0.12 if gt > chill_gold else 0.8))
+	_gold_apply(chill_gold, dt)
 	if post != null:
 		# Metall-Phase: das Schwarz-Neon tritt zurück, damit rotes Schiff und Spiegelstahl gut zu sehen sind –
 		# die Welt bleibt aber in die Neonfarbe getaucht (sonst waren beide im Schwarz unsichtbar, John)
@@ -1124,6 +1132,101 @@ func _mirror_cam(k: float) -> void:
 	mir_cam.keep_aspect = mc.keep_aspect
 
 
+# Golden Hour: tiefe, ganz langsam steigende Abendsonne – warmes Sonnenlicht mit langen Schatten, warmer Dunst,
+# weniger Fenster- und Neonlicht, Staub schwebt im Licht, Lichtschein beim Blick in die Sonne
+func _gold_apply(k: float, dt: float) -> void:
+	if sky_m == null or moon == null:
+		return
+	if k > 0.0 and gold_orig.is_empty():
+		gold_orig = [moon.light_color, moon.light_energy, moon.rotation, moon.visible, wenv.ambient_light_color if wenv else Color.BLACK]
+	if gold_orig.is_empty():
+		return
+	var el = deg_to_rad(lerpf(3.0, 9.0, clampf(chill_t / 240.0, 0.0, 1.0)))   # die Sonne steigt ganz langsam ein Stück
+	var az = deg_to_rad(35.0)
+	var sdv = Vector3(sin(az) * cos(el), sin(el), cos(az) * cos(el))
+	_sp(sky_m, "gold", k)
+	_sp(sky_m, "sdir", sdv)
+	_sp(sky_m, "st", float(fx.env.stars) * (1.0 - k))
+	_sp(sky_m, "mn", float(fx.env.moon) * (1.0 - k))
+	moon.visible = true if k > 0.0 else gold_orig[3]
+	moon.light_color = (gold_orig[0] as Color).lerp(Color(1.0, 0.66, 0.36), k)
+	moon.light_energy = lerpf(gold_orig[1], 1.7, k)
+	var sun_rot = Basis.looking_at(-sdv, Vector3.UP).get_euler()
+	moon.rotation = Vector3(lerp_angle(gold_orig[2].x, sun_rot.x, k), lerp_angle(gold_orig[2].y, sun_rot.y, k), lerp_angle(gold_orig[2].z, sun_rot.z, k))
+	if wenv != null:
+		wenv.ambient_light_color = (gold_orig[4] as Color).lerp(Color(0.55, 0.4, 0.38), k)
+		wenv.fog_light_color = _hs(fog_c, float(fx.env.hue_f)).lerp(Color(0.95, 0.6, 0.38), k * 0.8)
+	_sp(sky_m, "fgc", Vector3(0.06, 0.058, 0.14).lerp(Vector3(0.55, 0.35, 0.32), k))
+	if city_mat != null:
+		_sp(city_mat, "wl", float(fx.env.win) * (1.0 - 0.65 * k))
+	if mats.has("road"):
+		_sp(mats.road, "nk", float(fx.env.nlight) * (1.0 - 0.55 * k) if not _jungle() else 0.0)
+	# Sonne auf dem Bildschirm für den Lichtschein
+	var cam = get_viewport().get_camera_3d()
+	if post != null:
+		_sp(post, "gold", k)
+		if cam != null:
+			var sw = cam.global_position + sdv * 500.0
+			var vis = 0.0 if cam.is_position_behind(sw) else 1.0
+			var sp2 = cam.unproject_position(sw) / get_viewport().get_visible_rect().size
+			vis *= 1.0 - smoothstep(0.6, 1.2, maxf(absf(sp2.x - 0.5), absf(sp2.y - 0.5)) * 2.0)
+			_sp(post, "sunp", Vector3(sp2.x, sp2.y, vis))
+	# Staub im Licht: winzige warme Flocken rund um die Kamera
+	if k > 0.01 and cam != null:
+		if dust == null:
+			dust = GPUParticles3D.new()
+			dust.amount = 90
+			dust.lifetime = 7.0
+			dust.preprocess = 7.0
+			dust.local_coords = false
+			var pm = ParticleProcessMaterial.new()
+			pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+			pm.emission_box_extents = Vector3(5.0, 3.0, 7.0)
+			pm.gravity = Vector3(0.0, 0.03, 0.0)
+			pm.direction = Vector3(0.3, 0.2, 0.0)
+			pm.spread = 180.0
+			pm.initial_velocity_min = 0.02
+			pm.initial_velocity_max = 0.12
+			pm.scale_min = 0.5
+			pm.scale_max = 1.3
+			var ca = Gradient.new()
+			ca.set_color(0, Color(1, 1, 1, 0))
+			ca.add_point(0.2, Color(1, 1, 1, 1))
+			ca.add_point(0.8, Color(1, 1, 1, 1))
+			ca.set_color(ca.get_point_count() - 1, Color(1, 1, 1, 0))
+			var gt2 = GradientTexture1D.new()
+			gt2.gradient = ca
+			pm.color_ramp = gt2
+			dust.process_material = pm
+			var q = QuadMesh.new()
+			q.size = Vector2(0.025, 0.025)
+			var dm = StandardMaterial3D.new()
+			dm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			dm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			dm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+			dm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+			dm.vertex_color_use_as_albedo = true
+			dm.albedo_color = Color(1.0, 0.75, 0.45, 0.8)
+			q.material = dm
+			dust.draw_pass_1 = q
+			dust.visibility_aabb = AABB(Vector3(-12, -8, -12), Vector3(24, 16, 24))
+			add_child(dust)
+		dust.global_position = cam.global_position + (-cam.global_transform.basis.z) * 4.0
+		dust.emitting = true
+	elif dust != null:
+		dust.queue_free()
+		dust = null
+	if k <= 0.0:
+		moon.light_color = gold_orig[0]
+		moon.light_energy = gold_orig[1]
+		moon.rotation = gold_orig[2]
+		moon.visible = gold_orig[3]
+		if wenv != null:
+			wenv.ambient_light_color = gold_orig[4]
+		gold_orig = []
+		_env_apply()
+
+
 func _candy_apply(k: float) -> void:
 	if post != null:
 		_sp(post, "cdy", k)
@@ -1174,7 +1277,6 @@ var lacq_orig = {}
 
 # Klavierlack fürs Schiff (Überzug über dem Rumpf) und für Wände, Leitplanken und Tunnel (cremefarben, glänzend)
 func _lacquer(k: float) -> void:
-	_clean_world(k > 0.4)
 	if k <= 0.001:
 		for mi in chrome_mis:
 			if is_instance_valid(mi):
@@ -1857,7 +1959,9 @@ uniform vec3 nca=vec3(.42,.12,1.);   // Neon: Grundfarbe des ganzen Bildes (wech
 uniform vec3 ncb=vec3(1.,.16,.72);   // Neon: zarte Zweitfarbe
 uniform float nrb=0.;
 uniform float nkeep=0.;
-uniform float cdy=0.;   // Candy-Finale: alles in Rosa und Creme, glänzend wie Bonbons              // Neon: wie viel der (metallischen) Welt durch die Neonfarbe hindurch sichtbar bleibt                // Neon: Regenbogen-Phase (mehrere Farben fließen ineinander)   // Chill-Modus: Welt wird schwarz, nur Neon bleibt (Leuchtendes + Kanten), Farben wandern träge
+uniform float cdy=0.;   // Candy-Finale: alles in Rosa und Creme, glänzend wie Bonbons
+uniform float gold=0.;   // Golden Hour: warmes Licht übers Bild
+uniform vec3 sunp=vec3(.5,.5,0.);   // Sonne auf dem Bildschirm (x, y, sichtbar)              // Neon: wie viel der (metallischen) Welt durch die Neonfarbe hindurch sichtbar bleibt                // Neon: Regenbogen-Phase (mehrere Farben fließen ineinander)   // Chill-Modus: Welt wird schwarz, nur Neon bleibt (Leuchtendes + Kanten), Farben wandern träge
 float h21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 // Filmkorn-Zufall ohne sin(): bleibt auch bei großen Pixelzahlen gleichmäßig (sin großer Werte wird auf Handy-GPUs ungenau → Muster)
 float hm(vec4 r,vec2 p){if(r.z<=r.x)return 0.;vec2 c=(r.xy+r.zw)*.5;vec2 h=max((r.zw-r.xy)*.5,vec2(1e-4));return 1.-smoothstep(.75,1.,length((p-c)/h));}
@@ -2004,6 +2108,13 @@ void fragment(){
 		ncol+=c0*gw*.18;   // ein Hauch der Originalfarbe bleibt
 		ncol+=c0*mix(vec3(1.),pal*1.4,.4)*nkeep;   // Metall-Phase: Schiff und Spiegelstrecke schimmern in der Neonfarbe durch
 		col=mix(col,ncol,neo);
+	}
+	if(gold>0.){
+		col*=mix(vec3(1.),vec3(1.1,.98,.84),gold);
+		// weicher Lichtschein, wenn die Kamera in die Sonne schaut, dazu ein zarter waagrechter Lichtstreif
+		vec2 sv=(SCREEN_UV-sunp.xy)*vec2(SCREEN_PIXEL_SIZE.y/SCREEN_PIXEL_SIZE.x,1.);
+		float sl2=length(sv);
+		col+=vec3(1.,.62,.3)*(exp(-sl2*3.5)*.35+exp(-sl2*14.)*.4+exp(-abs(sv.y)*60.)*exp(-abs(sv.x)*2.)*.12)*sunp.z*gold;
 	}
 	if(cdy>0.){
 		// Rosa-Creme-Farbverlauf nach Helligkeit: Schatten zartes Beerenrosa, Mitten Rosa, Lichter Creme
@@ -2565,6 +2676,8 @@ uniform float sb=1.;uniform float st=1.;uniform float sl=1.;uniform float mn=1.;
 uniform float bk=0.;   // Blackout: Himmel und Skyline aus
 uniform float wsky=0.;   // Neon Cruise Chromwelt: Himmel wird weiß
 uniform float cdy=0.;    // Candy-Finale: Himmel rosa-creme
+uniform float gold=0.;   // Neon Cruise: Golden Hour – tiefe Sonne, warmer Himmel, goldene Wolkenstreifen
+uniform vec3 sdir=vec3(0.,.05,1.);
 float h21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 vec3 hr(vec3 c,float a){vec3 k=vec3(.57735);float ca=cos(a);return c*ca+cross(k,c)*sin(a)+k*dot(k,c)*(1.-ca);}
 float vn(vec2 p){vec2 i=floor(p);vec2 f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h21(i),h21(i+vec2(1.,0.)),f.x),mix(h21(i+vec2(0.,1.)),h21(i+vec2(1.)),f.x),f.y);}
@@ -2579,6 +2692,21 @@ void sky(){
 	float cl=smoothstep(.38,.85,vn(vec2(an*2.2,h*4.))*.65+vn(vec2(an*7.,h*11.))*.35);
 	float thr=.9978-.011*cl;
 	c+=vec3(.82,.86,1.)*step(thr,sr)*(.15+.85*pow(h21(ci+9.1),3.))*1.25*tw*pt*smoothstep(.05,.3,h)*st;
+	if(gold>0.){
+		vec3 sd=normalize(sdir);float sdt=max(dot(d,sd),0.);
+		// Verlauf: Gold am Horizont, Pfirsich darüber, oben ein tiefes Abendblau; zur Sonne hin wärmer und heller
+		vec3 gs=mix(vec3(1.15,.62,.28),vec3(.95,.55,.42),smoothstep(0.,.12,h));
+		gs=mix(gs,vec3(.42,.3,.48),smoothstep(.1,.38,h));
+		gs=mix(gs,vec3(.1,.12,.3),smoothstep(.35,.85,h));
+		gs+=vec3(1.,.55,.2)*pow(sdt,6.)*.55+vec3(1.,.8,.5)*pow(sdt,40.)*.8;
+		// zarte Wolkenstreifen, auf der Sonnenseite golden angestrahlt, sonst rosa-violett
+		float cw=vn(vec2(an*2.5+TIME*.003,h*26.))*.65+vn(vec2(an*7.+TIME*.006,h*60.))*.35;
+		float cm=smoothstep(.55,.8,cw)*smoothstep(.03,.1,h)*(1.-smoothstep(.3,.5,h));
+		gs=mix(gs,mix(vec3(.75,.42,.5),vec3(1.3,.8,.45),pow(sdt,2.)),cm*.75);
+		// Sonnenscheibe, knapp über dem Horizont
+		gs+=vec3(1.6,1.2,.8)*smoothstep(.04,.03,length(d-sd));
+		c=mix(c,gs,gold);
+	}
 	vec3 md=normalize(vec3(.5,.32,.8));float mo=dot(d,md);
 	c+=(vec3(.9,.92,1.)*smoothstep(.0346,.0245,length(d-md))*4.+vec3(.25,.3,.5)*pow(max(0.,mo),60.)*.35)*mn;
 	// Skyline in zwei Tiefen mit Fenstern und Neonkanten
@@ -17385,6 +17513,8 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 	if s.slowT > 0.0:
 		s.slowT -= dt
 	s.spd = base_spd * s.sk * (1.0 + 0.6 * s.boost) * s.slow * (0.75 if s.slowT > 0.0 else 1.0) if (racing or state == "done") and not party_on else 0.0
+	if chill and state == "done":
+		s.spd *= 0.95   # Neon Cruise: einen Hauch gemächlicher
 	if on_w:
 		s.spd *= 0.92   # Wasser bremst etwas
 	if T.S and is_p:
@@ -25921,7 +26051,7 @@ var vib_amp = 0.0
 
 
 func _vib(ms: int, amp: float) -> void:
-	if int(cfg.get("vib", 1)) == 0 or state == "replay" or state == "kill":
+	if int(cfg.get("vib", 1)) == 0 or state == "replay" or state == "kill" or chill:
 		return
 	var now = Time.get_ticks_msec() / 1000.0
 	# läuft schon ein stärkeres Rütteln, das nicht unterbrechen
