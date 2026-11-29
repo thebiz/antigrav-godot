@@ -844,6 +844,13 @@ func _duck(delta: float) -> void:
 	var fi = AudioServer.get_bus_index("Fx")
 	if fi >= 0:
 		AudioServer.set_bus_volume_db(fi, linear_to_db(maxf(0.001, float(cfg.get("sfx", 1.0)))) + quiet_db)
+	# (war seit Build 336 versehentlich hinter ein „return“ gerutscht – darum duckte die Musik nicht mehr)
+	var mi = AudioServer.get_bus_index("Music")
+	if mi >= 0:
+		# Musik: unverändert (kein Filter, kein Begrenzer), Lautstärke nur über den Music-Regler.
+		# Bei Ansagen geht sie um den Ducking-Regler herunter (0 … 18 dB) – John stellt das selbst ein
+		var dk = clampf(duck_db / -14.0, 0.0, 1.0) * float(cfg.get("duck", 0.5)) * -18.0
+		AudioServer.set_bus_volume_db(mi, linear_to_db(maxf(0.001, float(cfg.get("music", 0.6)))) + 2.0 + dk)
 
 
 # ---------------------------------------------------------------- Chill-Modus (Ergebnisse ausgeblendet, nur Musik)
@@ -1166,7 +1173,6 @@ func _gold_apply(k: float, dt: float) -> void:
 	_sp(sky_m, "mn", float(fx.env.moon) * (1.0 - k))
 	moon.visible = true if k > 0.0 else gold_orig[3]
 	moon.light_color = (gold_orig[0] as Color).lerp(Color(1.0, 0.66, 0.36), k)
-	moon.light_energy = lerpf(gold_orig[1], 1.7, k)
 	var sun_rot = Basis.looking_at(-sdv, Vector3.UP).get_euler()
 	moon.rotation = Vector3(lerp_angle(gold_orig[2].x, sun_rot.x, k), lerp_angle(gold_orig[2].y, sun_rot.y, k), lerp_angle(gold_orig[2].z, sun_rot.z, k))
 	if wenv != null:
@@ -1503,12 +1509,6 @@ func _quiet() -> bool:
 	if state == "done":
 		return fin.is_empty() and not party_on and cm.is_empty() and hud.has("resb") and (hud.resb as Control).visible and resb_t > 1.2
 	return false
-	var mi = AudioServer.get_bus_index("Music")
-	if mi >= 0:
-		# Musik: unverändert (kein Filter, kein Begrenzer), Lautstärke nur über den Music-Regler.
-		# Bei Ansagen geht sie um den Ducking-Regler herunter (0 … 18 dB) – John stellt das selbst ein
-		var dk = clampf(duck_db / -14.0, 0.0, 1.0) * float(cfg.get("duck", 0.5)) * -18.0
-		AudioServer.set_bus_volume_db(mi, linear_to_db(maxf(0.001, float(cfg.get("music", 0.6)))) + 2.0 + dk)
 
 
 # ---------------------------------------------------------------- Sound-Werkstatt (PC-Seite, Reiter „Sounds“)
@@ -2131,6 +2131,22 @@ void fragment(){
 		vec2 sv=(SCREEN_UV-sunp.xy)*vec2(SCREEN_PIXEL_SIZE.y/SCREEN_PIXEL_SIZE.x,1.);
 		float sl2=length(sv);
 		col+=vec3(1.,.62,.3)*(exp(-sl2*3.5)*.35+exp(-sl2*14.)*.4+exp(-abs(sv.y)*60.)*exp(-abs(sv.x)*2.)*.12)*sunp.z*gold;
+		// Gegenlicht-Reflexe in der Optik: ein paar weiche Kreise auf der Linie von der Sonne durch die Bildmitte
+		for(int gi=1;gi<4;gi++){
+			float gq=float(gi);
+			vec2 gpp=sunp.xy+(vec2(.5)-sunp.xy)*(.55*gq);
+			float gdd=length((SCREEN_UV-gpp)*vec2(SCREEN_PIXEL_SIZE.y/SCREEN_PIXEL_SIZE.x,1.));
+			float grr=.03+.035*gq;
+			col+=mix(vec3(1.,.55,.25),vec3(.5,.7,1.),gq/3.)*smoothstep(grr,grr*.6,gdd)*.05*sunp.z*gold;
+		}
+		// Blendfunkeln: wo die Sonne hell auf dem Schiff (oder Metall) glänzt, zieht ein warmer Lichtstreif zur Seite
+		vec3 gl2=vec3(0.);
+		for(int j=1;j<7;j++){
+			float o=float(j)*px.x*7.;
+			vec3 a1=texture(scr,uv+vec2(o,0.)).rgb;vec3 a2=texture(scr,uv-vec2(o,0.)).rgb;
+			gl2+=(max(a1-.82,0.)+max(a2-.82,0.))*(1.-float(j)/7.);
+		}
+		col+=vec3(1.,.75,.45)*dot(gl2,vec3(.33))*.55*gold;
 	}
 	if(cdy>0.){
 		// Rosa-Creme-Farbverlauf nach Helligkeit: Schatten zartes Beerenrosa, Mitten Rosa, Lichter Creme
@@ -19724,10 +19740,11 @@ func _tunnel(dt: float) -> void:
 	var fog_on = float(fx.env.fog) > 0.01
 	if wenv.fog_enabled != fog_on:
 		wenv.fog_enabled = fog_on
-	var be = lerpf(1.0, 0.05, tun_k)
+	var tg = tun_k * (1.0 - chill_gold)   # Golden Hour: Tunnel/Röhre dunkeln Himmel, Sonne und Häuser nicht ab
+	var be = lerpf(1.0, 0.05, tg)
 	if absf(wenv.background_energy_multiplier - be) > 0.0005:
 		wenv.background_energy_multiplier = be
-	var me = lerpf(0.45 * float(fx.env.moon) * _newr("moon", 1.0), 0.0, tun_k)
+	var me = lerpf(lerpf(0.45 * float(fx.env.moon) * _newr("moon", 1.0), 1.7, chill_gold), 0.0, tg)
 	if absf(moon.light_energy - me) > 0.0005:
 		moon.light_energy = me
 	_lamps_cull()
@@ -19739,7 +19756,7 @@ func _tunnel(dt: float) -> void:
 	# Explosions-Helligkeitsstoß abklingen lassen
 	# im Tunnel sieht man den Mond nicht: Schattenberechnung sparen
 	# (nur bei Änderung setzen – jedes Setzen ordnet die Schatten neu zu)
-	var sh_on = int(cfg.gfx) >= 1 and tun_k < 0.6 and float(fx.env.moon) > 0.01 and not bench.get("nosh", false)
+	var sh_on = int(cfg.gfx) >= 1 and tg < 0.6 and (float(fx.env.moon) > 0.01 or chill_gold > 0.0) and not bench.get("nosh", false)
 	if moon.shadow_enabled != sh_on:
 		moon.shadow_enabled = sh_on
 	if tun_l.is_empty():
