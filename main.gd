@@ -906,7 +906,7 @@ func _chill_step(dt: float) -> void:
 			if T.in_tun(zq, 6.0) or T.in_pipe(zq, 6.0):
 				enc = 1.0
 		chill_enc = move_toward(chill_enc, enc, dt * 0.22)
-		var nt = clampf((chill_t - (3.0 if _ev("CHILLFAST") != "" else 12.0)) / 10.0, 0.0, 1.0)   # ab 12 s sanft (10 s) ins Neon
+		var nt = 0.0   # Schwarz-Neon vorerst aus: Neon Cruise ist jetzt die Klavierlack-Welt (John)
 		chill_neo = move_toward(chill_neo, nt * nt * (3.0 - 2.0 * nt), dt * 0.2)
 	else:
 		chill_cam = 0.0
@@ -914,12 +914,12 @@ func _chill_step(dt: float) -> void:
 	# Metall-Phase: nach ~45 s wird das Schiff dunkelrot-metallic ohne Aufschriften, die Strecke zu Spiegelstahl (12 s)
 	var ct = 1.0 if chill and state == "done" else 0.0
 	# beginnt ~2 s nach dem ANTIGRAV-Schriftzug (Credits ab 48 s, Titel nach 3,5 s voll da), Übergang 8 s
-	ct *= smoothstep(50.0 if _ev("CHILLFAST") == "" else 6.0, 58.0 if _ev("CHILLFAST") == "" else 14.0, chill_t)
+	ct *= smoothstep(0.5, 8.5, chill_t)   # Spiegel-Fahrbahn gleich ab dem Start
 	chill_chr = move_toward(chill_chr, ct, dt * (0.2 if ct > chill_chr else 0.8))
 	_chrome_apply(chill_chr)
 	# Candy-Finale: nach der Spiegel-Phase taucht alles in Rosa und Creme, Herztore über der Fahrbahn (10 s Übergang)
 	var cdt = 1.0 if chill and state == "done" else 0.0
-	cdt *= smoothstep(88.0 if _ev("CHILLFAST") == "" else 16.0, 98.0 if _ev("CHILLFAST") == "" else 24.0, chill_t)
+	cdt *= smoothstep(0.5, 8.5, chill_t)   # Klavierlack-Welt gleich ab dem Start von Neon Cruise
 	chill_cdy = move_toward(chill_cdy, cdt, dt * (0.15 if cdt > chill_cdy else 0.8))
 	_candy_apply(chill_cdy)
 	if post != null:
@@ -1133,6 +1133,7 @@ func _candy_apply(k: float) -> void:
 	elif wenv != null and k <= 0.0 and wenv.fog_light_color != fog_c and chill_chr <= 0.0:
 		wenv.fog_light_color = fog_c
 	if k <= 0.001:
+		_lacquer(0.0)
 		for hg in heart_gates:
 			if is_instance_valid(hg):
 				hg.queue_free()
@@ -1140,6 +1141,7 @@ func _candy_apply(k: float) -> void:
 		return
 	if heart_gates.is_empty():
 		_heart_gates_build()
+	_lacquer(k)
 	# Herztore wachsen sanft auf, pulsieren leicht
 	var sc = smoothstep(0.0, 1.0, k)
 	var pu = 1.0 + 0.04 * sin(Time.get_ticks_msec() / 1000.0 * 2.2)
@@ -1147,6 +1149,64 @@ func _candy_apply(k: float) -> void:
 		if is_instance_valid(hg):
 			for c in (hg as Node3D).get_children():
 				(c as Node3D).scale = Vector3.ONE * maxf(0.001, sc * pu)
+
+
+const LACQ_CODE = """
+shader_type spatial;
+render_mode blend_mix,depth_draw_never;
+uniform float k=0.;uniform vec3 base=vec3(1.,.45,.66);
+void fragment(){
+	vec3 rv=(INV_VIEW_MATRIX*vec4(reflect(-VIEW,NORMAL),0.)).xyz;
+	float fr=.04+.96*pow(1.-clamp(dot(NORMAL,VIEW),0.,1.),5.);
+	vec3 sk=mix(vec3(.5,.26,.4),vec3(1.,.9,.85),smoothstep(-.25,.5,rv.y));
+	float hl=pow(max(dot(normalize(rv),normalize(vec3(.35,.75,.3))),0.),80.)*3.+pow(max(dot(normalize(rv),normalize(vec3(-.5,.4,-.6))),0.),40.)*.9;
+	ALBEDO=base*.75;METALLIC=0.;ROUGHNESS=.05;SPECULAR=.9;CLEARCOAT=1.;CLEARCOAT_ROUGHNESS=.03;
+	EMISSION=base*.16+sk*(.12+.88*fr)*.65*mix(vec3(1.),base,.3)+vec3(1.,.97,.95)*hl;
+	ALPHA=k;
+}"""
+var lacq_mat: ShaderMaterial
+var lacq_orig = {}
+
+
+# Klavierlack fürs Schiff (Überzug über dem Rumpf) und für Wände, Leitplanken und Tunnel (cremefarben, glänzend)
+func _lacquer(k: float) -> void:
+	if k <= 0.001:
+		for mi in chrome_mis:
+			if is_instance_valid(mi):
+				(mi as MeshInstance3D).material_overlay = null
+		chrome_mis.clear()
+		for mk in lacq_orig.keys():
+			var sm2: StandardMaterial3D = mats[mk]
+			sm2.albedo_color = lacq_orig[mk][0]
+			sm2.metallic = lacq_orig[mk][1]
+			sm2.roughness = lacq_orig[mk][2]
+			sm2.clearcoat_enabled = lacq_orig[mk][3]
+		lacq_orig.clear()
+		return
+	if lacq_mat == null:
+		lacq_mat = _shader_mat(LACQ_CODE)
+	if chrome_mis.is_empty() and not ships.is_empty() and is_instance_valid(ships[0].node):
+		for mi in (ships[0].node as Node).find_children("*", "MeshInstance3D", true, false):
+			var m3 = mi as MeshInstance3D
+			var mn = str(m3.name) + "/" + str(m3.get_parent().name)
+			if m3.material_override != null or mn.contains("Boost") or mn.contains("Glow") or mn.contains("Glass"):
+				continue
+			m3.material_overlay = lacq_mat
+			chrome_mis.append(m3)
+	lacq_mat.set_shader_parameter("k", smoothstep(0.0, 1.0, k))
+	for mk in ["wall", "wallcap", "metal", "tube"]:
+		if mats.has(mk) and mats[mk] is StandardMaterial3D:
+			var sm: StandardMaterial3D = mats[mk]
+			if not lacq_orig.has(mk):
+				lacq_orig[mk] = [sm.albedo_color, sm.metallic, sm.roughness, sm.clearcoat_enabled]
+			var o: Array = lacq_orig[mk]
+			var tc = Color(1.0, 0.86, 0.8) if mk != "wallcap" else Color(1.0, 0.5, 0.7)
+			sm.albedo_color = (o[0] as Color).lerp(tc, k)
+			sm.metallic = lerpf(o[1], 0.0, k)
+			sm.roughness = lerpf(o[2], 0.08, k)
+			sm.clearcoat_enabled = k > 0.3
+			sm.clearcoat = 1.0
+			sm.clearcoat_roughness = 0.05
 
 
 func _heart_gates_build() -> void:
@@ -1159,25 +1219,32 @@ func _heart_gates_build() -> void:
 		var a = TAU * j / 64.0
 		var hx = 16.0 * pow(sin(a), 3.0)
 		var hy = 13.0 * cos(a) - 5.0 * cos(2.0 * a) - 2.0 * cos(3.0 * a) - cos(4.0 * a)
-		pts.append(Vector3(hx, hy + 8.0, 0.0) * (3.1 / 16.0))   # Spitze unter der Fahrbahn: das Herz überspannt die Strecke wie ein Bogen
+		pts.append(Vector3(hx, hy + 3.0, 0.0) * (3.1 / 16.0))   # Spitze unter der Fahrbahn: das Herz überspannt die Strecke wie ein Bogen
+	# als runde Röhre (8 Seiten), damit der Lack plastisch glänzt
+	var R = 0.13
 	for j in range(64):
 		var p0: Vector3 = pts[j]
 		var p1: Vector3 = pts[j + 1]
-		var tg = (p1 - p0)
-		var n0 = Vector3(-tg.y, tg.x, 0.0).normalized() * 0.09
-		var n1 = n0
-		for q in [[p0 - n0, p1 - n1, p1 + n1], [p0 - n0, p1 + n1, p0 + n0]]:
-			for v in q:
-				st.set_normal(Vector3.BACK)
-				st.add_vertex(v)
+		var tg = (p1 - p0).normalized()
+		var nx = Vector3(-tg.y, tg.x, 0.0)
+		for sd in range(8):
+			var a0 = TAU * sd / 8.0
+			var a1 = TAU * (sd + 1) / 8.0
+			var d0 = nx * cos(a0) + Vector3.BACK * sin(a0)
+			var d1 = nx * cos(a1) + Vector3.BACK * sin(a1)
+			var q = [[p0 + d0 * R, d0], [p1 + d0 * R, d0], [p1 + d1 * R, d1], [p0 + d0 * R, d0], [p1 + d1 * R, d1], [p0 + d1 * R, d1]]
+			for vv in q:
+				st.set_normal(vv[1])
+				st.add_vertex(vv[0])
 	st.commit(am)
 	var mat = StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mat.albedo_color = Color(0.9, 0.3, 0.55)
+	mat.albedo_color = Color(1.0, 0.4, 0.65)
+	mat.roughness = 0.08
+	mat.clearcoat_enabled = true
 	mat.emission_enabled = true
-	mat.emission = Color(1.0, 0.35, 0.65)
-	mat.emission_energy_multiplier = 0.8
+	mat.emission = Color(1.0, 0.35, 0.62)
+	mat.emission_energy_multiplier = 0.5
 	am.surface_set_material(0, mat)
 	for ln in laps:
 		var hold = Node3D.new()
@@ -1910,7 +1977,7 @@ void fragment(){
 		vec3 pk=vec3(1.,.48,.7),cr=vec3(1.,.95,.84),bd=vec3(.42,.16,.3);
 		vec3 cg=mix(mix(bd,pk,smoothstep(0.,.35,Lc)),cr,smoothstep(.35,.95,Lc));
 		cg=mix(cg,cg*(.85+.3*col/(max(max(col.r,col.g),col.b)+.001)),.25);   // ein Hauch der Farbunterschiede bleibt
-		col=mix(col,cg*(.55+.3*min(Lc,1.)),cdy*.8);   // 20 % Eigenfarbe bleibt: Herzen, Tore und Lichter heben sich ab
+		col=mix(col,cg*(.55+.3*min(Lc,1.)),cdy*.22);   // nur ein Hauch: die Farbe kommt jetzt aus den lackierten Oberflächen
 	}
 	// EMP: etwas dunkler, Abtastzeilen, ein heller Störbalken rollt durchs Bild, Rauschen in Schüben
 	if(bo>0.){
@@ -3621,14 +3688,21 @@ void fragment(){
 	EMISSION=hr(tx*tx*1.9,wh*6.2832)*side*wl+cd.rgb*smoothstep(cd.a-.8,cd.a-.3,wp.y)*step(wp.y,cd.a)*side*5.*eg;
 	if(cdy>0.){
 		float hb=h21(vec2(cd.a*3.1,cd.a*.7));
-		vec3 cb=mix(vec3(1.,.62,.78),vec3(1.,.93,.82),step(.5,hb));   // Rosa oder Creme
-		ALBEDO=mix(ALBEDO,cb*.8,cdy);METALLIC=mix(METALLIC,.05,cdy);ROUGHNESS=mix(ROUGHNESS,.12,cdy);SPECULAR=.7;
+		vec3 cb=hb<.4?vec3(1.,.52,.7):(hb<.78?vec3(1.,.91,.8):vec3(.93,.34,.56));   // Rosa, Creme, Himbeere
+		ALBEDO=mix(ALBEDO,cb*.8,cdy);METALLIC=mix(METALLIC,0.,cdy);ROUGHNESS=mix(ROUGHNESS,.06,cdy);SPECULAR=.9;
+		CLEARCOAT=cdy;CLEARCOAT_ROUGHNESS=.04;
+		vec3 rv=(INV_VIEW_MATRIX*vec4(reflect(-VIEW,NORMAL),0.)).xyz;
+		float fr=.04+.96*pow(1.-clamp(dot(NORMAL,VIEW),0.,1.),5.);
+		// Klavierlack: der rosa-cremefarbene Himmel spiegelt sich (zur Kante hin stärker), dazu ein scharfer Lichtreflex
+		vec3 sk=mix(vec3(.5,.26,.4),vec3(1.,.9,.85),smoothstep(-.25,.5,rv.y));
+		float hl=pow(max(dot(normalize(rv),normalize(vec3(.35,.75,.3))),0.),80.)*2.6+pow(max(dot(normalize(rv),normalize(vec3(-.5,.4,-.6))),0.),40.)*.8;
 		// Herzen: Raster auf der Fassade, steigen langsam auf und pulsieren
 		vec2 hp=vec2(u,wp.y-TIME*1.2)/6.;vec2 hi=floor(hp);vec2 hf=fract(hp)-.5;
 		float hr=h21(hi+cd.a);
 		float hm=smoothstep(.04,-.02,hrt(hf*2.2))*step(.55,hr)*side;
 		vec3 hc=mix(vec3(1.,.25,.55),vec3(1.,.6,.8),hr)*(1.6+.8*sin(TIME*2.+hr*20.));
-		EMISSION=mix(EMISSION,cb*.12+hc*hm,cdy);
+		vec3 lac=cb*.2+sk*(.12+.88*fr)*.6*mix(vec3(1.),cb,.35)+vec3(1.,.97,.95)*hl;
+		EMISSION=mix(EMISSION,lac+hc*hm,cdy);
 	}
 	if(chr>0.){
 		// Chrom: hell, spiegelnd; gespiegelt wird ein Himmel aus zwei Neonfarben mit hellem Horizontstreifen
