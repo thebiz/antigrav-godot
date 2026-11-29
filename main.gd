@@ -370,6 +370,13 @@ var rpf = {}   # geladenes Replay aus einer Datei
 
 
 func _ready() -> void:
+	# Eine Schrift fürs ganze Spiel (John): Inter wie im Logo – für Menü- und Spieltexte etwas kräftiger, damit sie
+	# auch klein auf dem Handy gut lesbar bleibt
+	var uif = FontVariation.new()
+	uif.base_font = load("res://art/Inter-Light.otf")
+	uif.variation_embolden = 0.7
+	ThemeDB.fallback_font = uif
+	ThemeDB.get_default_theme().default_font = uif
 	_dg_start()
 	if pending_rp != "":
 		var fa = FileAccess.open_compressed(pending_rp, FileAccess.READ, FileAccess.COMPRESSION_ZSTD)
@@ -2130,14 +2137,14 @@ void fragment(){
 		// weicher Lichtschein, wenn die Kamera in die Sonne schaut, dazu ein zarter waagrechter Lichtstreif
 		vec2 sv=(SCREEN_UV-sunp.xy)*vec2(SCREEN_PIXEL_SIZE.y/SCREEN_PIXEL_SIZE.x,1.);
 		float sl2=length(sv);
-		col+=vec3(1.,.62,.3)*(exp(-sl2*3.5)*.35+exp(-sl2*14.)*.4+exp(-abs(sv.y)*60.)*exp(-abs(sv.x)*2.)*.12)*sunp.z*gold;
+		col+=vec3(1.,.62,.3)*(exp(-sl2*3.5)*.14+exp(-sl2*14.)*.16+exp(-abs(sv.y)*60.)*exp(-abs(sv.x)*2.)*.04)*sunp.z*gold;   // dezenter (John)
 		// Gegenlicht-Reflexe in der Optik: ein paar weiche Kreise auf der Linie von der Sonne durch die Bildmitte
 		for(int gi=1;gi<4;gi++){
 			float gq=float(gi);
 			vec2 gpp=sunp.xy+(vec2(.5)-sunp.xy)*(.55*gq);
 			float gdd=length((SCREEN_UV-gpp)*vec2(SCREEN_PIXEL_SIZE.y/SCREEN_PIXEL_SIZE.x,1.));
 			float grr=.03+.035*gq;
-			col+=mix(vec3(1.,.55,.25),vec3(.5,.7,1.),gq/3.)*smoothstep(grr,grr*.6,gdd)*.05*sunp.z*gold;
+			col+=mix(vec3(1.,.55,.25),vec3(.5,.7,1.),gq/3.)*smoothstep(grr,grr*.6,gdd)*.02*sunp.z*gold;
 		}
 		// Blendfunkeln: wo die Sonne hell auf dem Schiff (oder Metall) glänzt, zieht ein warmer Lichtstreif zur Seite
 		vec3 gl2=vec3(0.);
@@ -2146,7 +2153,7 @@ void fragment(){
 			vec3 a1=texture(scr,uv+vec2(o,0.)).rgb;vec3 a2=texture(scr,uv-vec2(o,0.)).rgb;
 			gl2+=(max(a1-.82,0.)+max(a2-.82,0.))*(1.-float(j)/7.);
 		}
-		col+=vec3(1.,.75,.45)*dot(gl2,vec3(.33))*.55*gold;
+		col+=vec3(1.,.75,.45)*dot(gl2,vec3(.33))*.18*gold;
 	}
 	if(cdy>0.){
 		// Rosa-Creme-Farbverlauf nach Helligkeit: Schatten zartes Beerenrosa, Mitten Rosa, Lichter Creme
@@ -2730,7 +2737,7 @@ void sky(){
 		vec3 gs=mix(vec3(1.15,.62,.28),vec3(.95,.55,.42),smoothstep(0.,.12,h));
 		gs=mix(gs,vec3(.42,.3,.48),smoothstep(.1,.38,h));
 		gs=mix(gs,vec3(.1,.12,.3),smoothstep(.35,.85,h));
-		gs+=vec3(1.,.55,.2)*pow(sdt,6.)*.55+vec3(1.,.8,.5)*pow(sdt,40.)*.8;
+		gs+=vec3(1.,.55,.2)*pow(sdt,6.)*.35+vec3(1.,.8,.5)*pow(sdt,40.)*.45;
 		// zarte Wolkenstreifen, auf der Sonnenseite golden angestrahlt, sonst rosa-violett
 		float cw=vn(vec2(an*2.5+TIME*.003,h*26.))*.65+vn(vec2(an*7.+TIME*.006,h*60.))*.35;
 		float cm=smoothstep(.55,.8,cw)*smoothstep(.03,.1,h)*(1.-smoothstep(.3,.5,h));
