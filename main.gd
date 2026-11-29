@@ -1098,8 +1098,11 @@ func _mirror_cam(k: float) -> void:
 	for o in ships:
 		if is_instance_valid(o.node) and not (o.node as Node).has_meta("mirl"):
 			(o.node as Node).set_meta("mirl", true)
-			for gi in (o.node as Node).find_children("*", "GeometryInstance3D", true, false):
-				(gi as GeometryInstance3D).layers |= MIR_LAYER
+			for gi in (o.node as Node).find_children("*", "MeshInstance3D", true, false):
+				# nur der Rumpf: Leucht-Flächen, Schweberinge und Partikel zeichneten auf dem durchsichtigen
+				# Spiegelbild schwarze Kästen mit Ringen (John)
+				if (gi as MeshInstance3D).material_override == null:
+					(gi as GeometryInstance3D).layers |= MIR_LAYER
 	var vs = get_viewport().get_visible_rect().size
 	var want = Vector2i(maxi(64, int(vs.x * 0.5)), maxi(64, int(vs.y * 0.5)))
 	if mir_vp.size != want:
@@ -1154,14 +1157,15 @@ func _candy_apply(k: float) -> void:
 const LACQ_CODE = """
 shader_type spatial;
 render_mode blend_mix,depth_draw_never;
-uniform float k=0.;uniform vec3 base=vec3(1.,.45,.66);
+uniform float k=0.;uniform vec3 base=vec3(1.,.36,.6);
 void fragment(){
 	vec3 rv=(INV_VIEW_MATRIX*vec4(reflect(-VIEW,NORMAL),0.)).xyz;
 	float fr=.04+.96*pow(1.-clamp(dot(NORMAL,VIEW),0.,1.),5.);
 	vec3 sk=mix(vec3(.5,.26,.4),vec3(1.,.9,.85),smoothstep(-.25,.5,rv.y));
 	float hl=pow(max(dot(normalize(rv),normalize(vec3(.35,.75,.3))),0.),80.)*3.+pow(max(dot(normalize(rv),normalize(vec3(-.5,.4,-.6))),0.),40.)*.9;
-	ALBEDO=base*.75;METALLIC=0.;ROUGHNESS=.05;SPECULAR=.9;CLEARCOAT=1.;CLEARCOAT_ROUGHNESS=.03;
-	EMISSION=base*.16+sk*(.12+.88*fr)*.65*mix(vec3(1.),base,.3)+vec3(1.,.97,.95)*hl;
+	ALBEDO=base*.9;METALLIC=0.;ROUGHNESS=.06;SPECULAR=.7;CLEARCOAT=1.;CLEARCOAT_ROUGHNESS=.04;
+	// kräftiges Rosa als Grundton, Himmel spiegelt nur an den Kanten – so bleiben die Konturen gut erkennbar
+	EMISSION=base*.3+sk*(.03+.55*fr)*.4*mix(vec3(1.),base,.5)+vec3(1.,.97,.95)*hl*.8;
 	ALPHA=k;
 }"""
 var lacq_mat: ShaderMaterial
@@ -1170,6 +1174,7 @@ var lacq_orig = {}
 
 # Klavierlack fürs Schiff (Überzug über dem Rumpf) und für Wände, Leitplanken und Tunnel (cremefarben, glänzend)
 func _lacquer(k: float) -> void:
+	_clean_world(k > 0.4)
 	if k <= 0.001:
 		for mi in chrome_mis:
 			if is_instance_valid(mi):
@@ -1181,6 +1186,8 @@ func _lacquer(k: float) -> void:
 			sm2.metallic = lacq_orig[mk][1]
 			sm2.roughness = lacq_orig[mk][2]
 			sm2.clearcoat_enabled = lacq_orig[mk][3]
+			sm2.albedo_texture = lacq_orig[mk][4]
+			sm2.normal_enabled = lacq_orig[mk][5]
 		lacq_orig.clear()
 		return
 	if lacq_mat == null:
@@ -1198,7 +1205,7 @@ func _lacquer(k: float) -> void:
 		if mats.has(mk) and mats[mk] is StandardMaterial3D:
 			var sm: StandardMaterial3D = mats[mk]
 			if not lacq_orig.has(mk):
-				lacq_orig[mk] = [sm.albedo_color, sm.metallic, sm.roughness, sm.clearcoat_enabled]
+				lacq_orig[mk] = [sm.albedo_color, sm.metallic, sm.roughness, sm.clearcoat_enabled, sm.albedo_texture, sm.normal_enabled]
 			var o: Array = lacq_orig[mk]
 			var tc = Color(1.0, 0.86, 0.8) if mk != "wallcap" else Color(1.0, 0.5, 0.7)
 			sm.albedo_color = (o[0] as Color).lerp(tc, k)
@@ -1207,6 +1214,33 @@ func _lacquer(k: float) -> void:
 			sm.clearcoat_enabled = k > 0.3
 			sm.clearcoat = 1.0
 			sm.clearcoat_roughness = 0.05
+			# glatt und clean: Rost-, Rohr- und Plattentexturen der Tunnel und Wände weg, nur Lack
+			sm.albedo_texture = null if k > 0.4 else o[4]
+			sm.normal_enabled = false if k > 0.4 else o[5]
+
+
+var clean_on = false
+# alles clean: Quasten/Ketten am Schiff, schwarze Schwebescheiben samt Ringen und Lichtflecken, Pylonen und Fässer weg
+func _clean_world(on: bool) -> void:
+	if on == clean_on:
+		return
+	clean_on = on
+	for o in ships:
+		var nd = o.node
+		if not is_instance_valid(nd):
+			continue
+		for d in (nd as Node).get_meta("dg", []):
+			for mis in d.ms:
+				for e in mis:
+					(e[0] as Node3D).visible = not on
+		for r in (nd as Node).get_meta("rings", []):
+			(r[2] as Node3D).visible = not on
+			if r.size() > 5:
+				(r[4] as Node3D).visible = not on
+				(r[5] as Node3D).visible = not on
+	for pr in props:
+		if is_instance_valid(pr.n):
+			(pr.n as Node3D).visible = not on
 
 
 func _heart_gates_build() -> void:
@@ -2739,12 +2773,12 @@ void fragment(){
 	vec3 refl=sky;float eb=0.;
 	if(cq.w>0.){
 		eb=smoothstep(0.,.06,min(min(uq.x,1.-uq.x),min(uq.y,1.-uq.y)));
-		refl=mix(sky,textureLod(scr,clamp(uq,.001,.999),.6).rgb*1.1+sky*.2,eb);
+		refl=mix(sky,textureLod(scr,clamp(uq,.001,.999),.6).rgb*.85+sky*.15,eb);
 	}
 	if(shp_on>.5){
 		// die gespiegelte Kamera sieht seitenverkehrt: links/rechts zurückdrehen
 		vec4 sh=texture(shp_t,vec2(1.-SCREEN_UV.x,SCREEN_UV.y));
-		refl=mix(refl,sh.rgb,clamp(sh.a,0.,1.)*.92);
+		refl=mix(refl,sh.rgb*.85,clamp(sh.a,0.,1.)*.8);
 	}
 	ALBEDO=refl;
 	ALPHA=mk*clamp(.62+.38*fr,0.,1.);
@@ -8562,7 +8596,7 @@ func _rings_build(root: Node3D, idx: int) -> Array:
 			gl.shadow_enabled = false
 			gl.position = Vector3(p.x, -0.06, p.z)
 			root.add_child(gl)
-		out.append([rm, pm, pl, signf(p.x)])
+		out.append([rm, pm, pl, signf(p.x), hs, rg])
 	if not out.is_empty():
 		var ol = OmniLight3D.new()
 		ol.light_color = Color(0.25, 0.9, 1.0)
