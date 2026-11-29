@@ -21483,7 +21483,7 @@ func _seq_tick(rdt: float) -> void:
 			seq_db = float(C.mdb)
 			seq_p.stream = st
 			seq_p.volume_db = seq_db
-			seq_p.play(tm)
+			seq_p.play(clampf(tm, 0.0, maxf(0.0, st.get_length() - 0.25)))   # nie hinter das Songende springen
 	if seq_p.playing:
 		# die Musik bleibt im Takt: Zeitlupe verlangsamt nur Bild und Geräusche, nie den Song
 		seq_p.pitch_scale = 1.0 / maxf(0.05, AudioServer.playback_speed_scale)
