@@ -509,6 +509,10 @@ func _buses() -> void:
 		AudioServer.add_bus()
 		AudioServer.set_bus_name(AudioServer.bus_count - 1, "Fx")
 		AudioServer.set_bus_send(AudioServer.bus_count - 1, "Master")
+	if AudioServer.get_bus_index("Ui") == -1:   # Menü-Klicks und Effekt-Probe: auch im stummen Menü hörbar
+		AudioServer.add_bus()
+		AudioServer.set_bus_name(AudioServer.bus_count - 1, "Ui")
+		AudioServer.set_bus_send(AudioServer.bus_count - 1, "Master")
 	if AudioServer.get_bus_index("Stadium") == -1:
 		AudioServer.add_bus()
 		var si = AudioServer.bus_count - 1
@@ -811,7 +815,10 @@ func _start_play(short: bool) -> void:
 var duck_until = 0.0
 var duck_db = 0.0
 var cm_duck = 0.0
-var eng_db = 0.0
+var eng_db = -80.0
+var quiet_db = -80.0   # Effekte im Menü / Ausrollen nach dem Rennen ganz stumm (startet stumm: kein Motor-Blip beim App-Start)
+var chill = false      # Menü nach dem Rennen ausgeblendet, nur Musik und das Schiff auf der Strecke
+var snd_ui = false
 var sfx_probe_t = 0
 
 
@@ -829,6 +836,20 @@ func _duck(delta: float) -> void:
 	var ei = AudioServer.get_bus_index("Eng")
 	if ei >= 0:
 		AudioServer.set_bus_volume_db(ei, eng_db)
+	# Hauptmenü und Ausrollen nach dem Rennen: alle Effekte aus, nur Musik (John) – Klicks laufen über „Ui“ und bleiben
+	var qt = -80.0 if _quiet() else 0.0
+	quiet_db += (qt - quiet_db) * (1.0 - exp(-delta / (1.0 if qt < quiet_db else 0.05)))
+	var fi = AudioServer.get_bus_index("Fx")
+	if fi >= 0:
+		AudioServer.set_bus_volume_db(fi, linear_to_db(maxf(0.001, float(cfg.get("sfx", 1.0)))) + quiet_db)
+
+
+func _quiet() -> bool:
+	if state == "menu":
+		return cine.is_empty()   # Intro hat seine eigenen Effekte
+	if state == "done":
+		return fin.is_empty() and not party_on and cm.is_empty() and hud.has("resb") and (hud.resb as Control).visible and resb_t > 1.2
+	return false
 	var mi = AudioServer.get_bus_index("Music")
 	if mi >= 0:
 		# Musik: unverändert (kein Filter, kein Begrenzer), Lautstärke nur über den Music-Regler.
@@ -1191,6 +1212,8 @@ func _snd(k: String, db := 0.0, pitch := 1.0, at = null) -> void:
 	elif k.begins_with("an_"):
 		# Stadionsprecher: eigener sauberer Kanal (nicht abgesenkt, ohne Helmfunk-Klang)
 		p.bus = "Talk"
+	elif k == "click" or snd_ui:
+		p.bus = "Ui"
 	else:
 		p.bus = "Game"
 	add_child(p)
@@ -8800,6 +8823,14 @@ void fragment(){
 	var b3 = _solid(_btn("MENU"))
 	b3.pressed.connect(func(): _to_menu())
 	bx.add_child(b3)
+	# Chill: Menü ausblenden – das Schiff rollt still durch die Strecke, nur Musik; ein Tipp holt alles zurück (John)
+	var b5 = _solid(_btn("HIDE · JUST MUSIC"))
+	b5.add_theme_font_size_override("font_size", 24)
+	b5.pressed.connect(func():
+		chill = true
+		hud.layer.visible = false)
+	bx.add_child(b5)
+	hud.chillbtn = b5
 	_fit(bx)
 	# Leistungsbericht in die Zwischenablage – zum Einfügen im Chat
 	var b4 = _solid(_btn("COPY PERFORMANCE REPORT"))
@@ -8809,7 +8840,7 @@ void fragment(){
 		DisplayServer.clipboard_set(bench.get("txt", "") if state == "bench" else _perf_text())
 		b4.text = "REPORT COPIED ✓")
 	bx.add_child(b4)
-	bx.offset_bottom = 470
+	bx.offset_bottom = 560
 	hud.perfbtn = b4
 	hud.resb = bx
 	hud.resbtn = [b1, b3, b4]
@@ -9041,6 +9072,8 @@ func _show_resb() -> void:
 		resb_t = 0.0
 		resb_armed = false
 	hud.resb.visible = true
+	if hud.has("chillbtn"):
+		hud.chillbtn.visible = state == "done"
 	_resb_arm(0.0)
 
 
@@ -9354,7 +9387,9 @@ func _menu() -> void:
 				_music_probe()
 			if k == "sfx" and Time.get_ticks_msec() - sfx_probe_t > 350:
 				sfx_probe_t = Time.get_ticks_msec()
+				snd_ui = true
 				_snd("pick")   # Effekt-Probe: sofort hören, wie laut die Effekte sind
+				snd_ui = false
 			)
 		sp.add_child(hs)
 		ui.sl[k] = lb
@@ -9965,6 +10000,16 @@ func _rp_freeze(on: bool) -> void:
 
 
 func _input(ev: InputEvent) -> void:
+	if chill:
+		if state != "done":
+			chill = false
+		elif (ev is InputEventScreenTouch and ev.pressed) or (ev is InputEventMouseButton and ev.pressed) or (ev is InputEventKey and ev.pressed):
+			get_viewport().set_input_as_handled()
+			chill = false
+			hud.layer.visible = true
+			resb_t = 0.0
+			resb_armed = false   # der Tipp zum Zurückholen löst keinen Knopf aus
+			return
 	if not cine.is_empty() and ((ev is InputEventScreenTouch and ev.pressed) or (ev is InputEventMouseButton and ev.pressed)):
 		get_viewport().set_input_as_handled()
 		_cine_end()   # Intro überspringen
@@ -24272,7 +24317,10 @@ func _bus_levels() -> void:
 		AudioServer.set_bus_volume_db(sti, linear_to_db(maxf(0.001, float(cfg.get("voice", 1.0)))))
 	var fi = AudioServer.get_bus_index("Fx")
 	if fi >= 0:
-		AudioServer.set_bus_volume_db(fi, linear_to_db(maxf(0.001, float(cfg.get("sfx", 1.0)))))
+		AudioServer.set_bus_volume_db(fi, linear_to_db(maxf(0.001, float(cfg.get("sfx", 1.0)))) + quiet_db)
+	var ui_i = AudioServer.get_bus_index("Ui")
+	if ui_i >= 0:
+		AudioServer.set_bus_volume_db(ui_i, linear_to_db(maxf(0.001, float(cfg.get("sfx", 1.0)))))
 	var vi = AudioServer.get_bus_index("Voice")
 	if vi >= 0:
 		AudioServer.set_bus_volume_db(vi, 6.0 + linear_to_db(maxf(0.001, float(cfg.get("voice", 1.0)))))
