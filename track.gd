@@ -28,18 +28,97 @@ const SEG_J := []
 const CRV_J := [[1.0, 22.0, -3.9225], [2.0, 10.0, -9.4158], [3.0, 4.5, -14.9091], [4.0, 2.0, -20.4024]]   # [Welle, Weite, Phase] – große Kurve um z 632
 const DROP := [[80.0, 250.0, 38.0], [420.0, 160.0, -38.0]]   # Anstieg, dann die lange steile Abfahrt
 const TUN_J := [[605.0, 655.0]]   # Erdtunnel mitten in der Steilkurve
+# Mond (John): ruhige, lange Kurven wie in der Stadt (gleiche Krümmung), zwei ausgebaute Tunnel durch Felsrücken,
+# Sprung über eine Spalte direkt nach Tunnel 1, eine lange gläserne Röhre mit langgezogener Kurve über einem Krater
+# und eine Gabelung: links breit und sicher, rechts schmal mit Boost-Feldern und bremsendem Mondstaub am Rand.
+static var M := false
+const SEG_M := [[70.0, 120.0, -18.0], [192.0, 98.0, 13.0], [335.0, 110.0, 16.0], [470.0, 130.0, -6.0], [615.0, 100.0, -5.0]]
+const HILL_M := [[1.6, 2.0, 0.0], [0.7, 5.0, 1.0]]
+const DROP_M := [[160.0, 50.0, -3.5], [255.0, 35.0, 3.5], [600.0, 40.0, -4.0], [680.0, 35.0, 4.0]]
+const TUN_M := [[190.0, 290.0], [612.0, 712.0]]
+const PIPE_M := [325.0, 445.0]
+const GAP_M := 305.0
+const RINGS_M := [80, 86, 92, 98, 104, 140, 146, 152, 158, 164]
+# Gabelung: Fahrbahn wird breiter (F0…F1, Übergang FT), in der Mitte wächst ein Felsrücken (D0…D1, Übergang DT)
+const F0 := 462.0
+const F1 := 598.0
+const FT := 18.0
+const D0 := 474.0
+const D1 := 586.0
+const DT := 16.0
+const FXL := 3.2    # so viel breiter wird es links (sicherer Weg)
+const FXR := 1.5    # so viel breiter wird es rechts (schneller, schmaler Weg)
+const DVW := 1.5    # halbe Breite des Felsrückens
+const FBZ := [500.0, 522.0, 544.0]   # Boost-Felder auf dem schnellen Weg
+const DUST := 0.62  # schneller Weg: so weit darf man von der Ideallinie, dann bremst der Staub
+
+
+static func fk(z: float) -> float:
+	if not M or S:
+		return 0.0
+	var l := lz(z)
+	if l <= F0 or l >= F1:
+		return 0.0
+	return s5((l - F0) / FT) * s5((F1 - l) / FT)
+
+
+static func dvk(z: float) -> float:
+	if not M or S:
+		return 0.0
+	var l := lz(z)
+	if l <= D0 or l >= D1:
+		return 0.0
+	return s5((l - D0) / DT) * s5((D1 - l) / DT)
+
+
+static func in_fork(zl: float, m: float = 0.0) -> bool:
+	return M and not S and zl >= F0 - m and zl <= F1 + m
+
+
+static func edge_l(z: float) -> float:
+	return -(TW + FXL * fk(z))
+
+
+static func edge_r(z: float) -> float:
+	return TW + FXR * fk(z)
+
+
+static func dv(z: float) -> float:
+	return DVW * dvk(z)
+
+
+static func lane_l(z: float) -> float:
+	return (edge_l(z) - dv(z)) * 0.5
+
+
+static func lane_r(z: float) -> float:
+	return (edge_r(z) + dv(z)) * 0.5
+
+
+static func rings() -> Array:
+	return RINGS_M if M else RINGS
+
+
+static func pipe_r() -> Array:
+	return PIPE_M if M else PIPE
+
+
+static func has_pipe() -> bool:
+	return (X or M) and not J and not S
 
 
 static func tuns() -> Array:
 	if S:
 		return []
+	if M:
+		return TUN_M
 	if X and not J:
 		return [TUN[1]]   # Extreme: die Röhre ersetzt den ersten Tunnel
 	return TUN_J if J else TUN
 
 
 static func seg() -> Array:
-	return SEG_J if J else SEG
+	return SEG_M if M else (SEG_J if J else SEG)
 
 
 static func lz(z: float) -> float:
@@ -107,8 +186,12 @@ static func py(z: float) -> float:
 		return 0.0
 	var l := z - 20.0
 	var r := 0.0
-	for h in HILL:
+	for h in (HILL_M if M else HILL):
 		r += h[0] * sin(l * h[1] * W + h[2])
+	if M:
+		var lm := lz(z)
+		for d in DROP_M:
+			r += d[2] * s5((lm - d[0]) / d[1])
 	if J:
 		var lj := lz(z)
 		for d in DROP:
@@ -121,8 +204,12 @@ static func dpy(z: float) -> float:
 		return 0.0
 	var l := z - 20.0
 	var r := 0.0
-	for h in HILL:
+	for h in (HILL_M if M else HILL):
 		r += h[0] * h[1] * W * cos(l * h[1] * W + h[2])
+	if M:
+		var lm := lz(z)
+		for d in DROP_M:
+			r += d[2] / d[1] * s1((lm - d[0]) / d[1])
 	if J:
 		var lj := lz(z)
 		for d in DROP:
@@ -135,6 +222,9 @@ static func rmp(z: float) -> float:
 	if S:
 		return 0.0
 	z = lz(z)
+	if M:
+		var um := clampf((z - (GAP_M - 10.0)) / 10.0, 0.0, 1.0)
+		return 0.45 * um * um if z < GAP_M else 0.0
 	var jn := ceilf((z - 60.0) / 350.0) * 350.0 + 60.0
 	if jn < 300.0 or jn > 700.0:
 		return 0.0
@@ -146,6 +236,8 @@ static func gap(z: float) -> bool:
 	if S:
 		return false
 	z = lz(z)
+	if M:
+		return z > GAP_M and z < GAP_M + 7.0
 	var j := floorf((z - 60.0) / 350.0) * 350.0 + 60.0
 	if j < 300.0:
 		return false
@@ -166,21 +258,23 @@ static func bank(z: float) -> float:
 		var d := d2px(z)
 		var b := d * 70.0 + signf(d) * 0.65 * clampf((absf(d) - 0.006) / 0.0035, 0.0, 1.0)
 		return clampf(b, -1.05, 1.05)
-	return clampf(d2px(z) * 45.0, -0.42, 0.42) * (1.0 - pipe_k(z))   # in der Röhre keine Steilkurve
+	return clampf(d2px(z) * 45.0, -0.42, 0.42) * (1.0 - pipe_k(z)) * (1.0 - fk(z))   # in der Röhre (und an der Gabelung) keine Steilkurve
 
 
 # Wie weit die Fahrbahn zur Röhre gewölbt ist: 0 = flach, 1 = geschlossene Röhre
 static func pipe_k(z: float) -> float:
-	if not X or J or S:
+	if not has_pipe():
 		return 0.0
 	var l := lz(z)
-	if l <= PIPE[0] or l >= PIPE[1]:
+	var P := pipe_r()
+	if l <= P[0] or l >= P[1]:
 		return 0.0
-	return minf(s5(clampf((l - PIPE[0]) / PT, 0.0, 1.0)), s5(clampf((PIPE[1] - l) / PT, 0.0, 1.0)))
+	return minf(s5(clampf((l - P[0]) / PT, 0.0, 1.0)), s5(clampf((P[1] - l) / PT, 0.0, 1.0)))
 
 
 static func in_pipe(zl: float, m: float = 0.0) -> bool:
-	return X and not J and not S and zl >= PIPE[0] - m and zl <= PIPE[1] + m
+	var P := pipe_r()
+	return has_pipe() and zl >= P[0] - m and zl <= P[1] + m
 
 
 # geschlossen: rundherum fahrbar (seitlich läuft man über ±π·PR hinaus wieder herein)
@@ -190,6 +284,8 @@ static func pipe_full(z: float) -> bool:
 
 # seitliche Grenze (statt der Bande): flach TW, in der Röhre bis zur Decke
 static func lim(z: float) -> float:
+	if M and fk(z) > 0.0:
+		return maxf(-edge_l(z), edge_r(z))
 	var k := pipe_k(z)
 	return TW + (PI * PR - TW) * k
 
@@ -208,15 +304,15 @@ static func sframe(z: float, lat: float) -> Dictionary:
 
 
 static func in_water(zl: float, m: float = 0.0) -> bool:
-	return X and not J and not S and zl >= WAT[0] - m and zl <= WAT[1] + m
+	return X and not J and not S and not M and zl >= WAT[0] - m and zl <= WAT[1] + m
 
 
 # Abschnitte von a bis b ohne den Wasser-Abschnitt (für Fahrbahn, Bande und alles, was über dem See fehlt)
 static func dry(a: float, b: float) -> Array:
-	if not X or J or S:
+	if not has_pipe():
 		return [[a, b]]
 	var r = [[a, b]]
-	for cut in [WAT, PIPE]:
+	for cut in ([PIPE_M] if M else [WAT, PIPE]):
 		var r2 = []
 		for q in r:
 			if q[1] <= cut[0] or q[0] >= cut[1]:

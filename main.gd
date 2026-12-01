@@ -68,8 +68,8 @@ var ui = {}
 var menu_t = 0.0
 var last_c = 99
 # Waffen und Energie (wie im alten Spiel)
-const WP = [["rak", 0.18], ["lenk", 0.18], ["mine", 0.13], ["schild", 0.10], ["turbo", 0.12], ["beben", 0.09], ["wand", 0.07], ["blk", 0.06], ["orbs", 0.07]]   # Autopilot entfernt (John)
-const WP_AI = [["lenk", 0.33], ["rak", 0.23], ["mine", 0.19], ["schild", 0.1], ["turbo", 0.1], ["blk", 0.05]]
+const WP = [["rak", 0.18], ["lenk", 0.18], ["mine", 0.13], ["schild", 0.10], ["turbo", 0.12], ["beben", 0.09], ["wand", 0.07], ["blk", 0.036], ["orbs", 0.07]]   # Autopilot entfernt (John)
+const WP_AI = [["lenk", 0.33], ["rak", 0.23], ["mine", 0.19], ["schild", 0.1], ["turbo", 0.1], ["blk", 0.03]]
 # eigene Farbe je Waffe, damit man sie im Augenwinkel unterscheiden kann
 const WC = {"rak": Color(1.0, 0.55, 0.12), "lenk": Color(1.0, 0.18, 0.22), "mine": Color(1.0, 0.86, 0.1), "orbs": Color(0.3, 0.6, 1.0),
 	"wand": Color(0.1, 0.95, 0.85), "beben": Color(0.72, 0.32, 1.0), "schild": Color(0.35, 1.0, 0.45), "turbo": Color(1.0, 0.3, 0.75), "auto": Color(0.92, 0.92, 0.95), "blk": Color(0.45, 0.8, 1.0)}
@@ -78,7 +78,7 @@ const WD = {"rak": "Flies straight ahead – aim by steering.", "lenk": "Locks o
 	"mine": "Drops mines behind you.", "schild": "Protects you from two hits.", "turbo": "A big burst of speed.",
 	"beben": "A shock wave rolls ahead and throws rivals off course.", "auto": "Autopilot for 5 seconds – steers for you.",
 	"wand": "An energy wall ahead – rivals flying through it get zapped, and it stops rockets coming from behind.", "orbs": "Glowing orbs circle you and hit anyone close.",
-	"blk": "EMP! An electromagnetic pulse jams all rivals for 5 seconds – their instruments go haywire and they can't fire."}
+	"blk": "EMP! An electromagnetic pulse jams all rivals for 3 seconds – their instruments go haywire and they can't fire."}
 const WN = {"rak": "ROCKET", "lenk": "HOMING", "mine": "MINES", "schild": "SHIELD", "turbo": "TURBO", "beben": "QUAKE", "auto": "AUTO", "wand": "FORCE FIELD", "orbs": "ORBS", "blk": "EMP"}
 var shots = []
 var mines = []
@@ -391,16 +391,18 @@ func _ready() -> void:
 	_fx_load()
 	if OS.get_cmdline_user_args().has("--noir"):
 		cfg.look = 1
-	if OS.get_cmdline_user_args().has("--jungle"):
+	if OS.get_cmdline_user_args().has("--jungle") or OS.get_cmdline_user_args().has("--moon"):
 		cfg.look = 2
 	if _ev("TRK") != "":
 		cfg.trk = int(_ev("TRK"))   # nur zum Testen: 0 Classic, 1 Extreme
-	T.J = _jungle()   # eigene Streckenführung im Dschungel
-	T.X = int(cfg.get("trk", 1)) == 1 and not _jungle()   # Extreme: Korkenzieher-Röhre und See
+	T.J = false
+	T.M = _moon()   # eigene Streckenführung auf dem Mond
+	T.X = int(cfg.get("trk", 1)) == 1 and not _moon()   # Extreme: Korkenzieher-Röhre und See
 	T.S = pending_test or (OS.get_cmdline_user_args().has("--steertest") and OS.get_environment("AG_RELOADED") == "")
 	if T.S:
 		pending_test = false
 		T.J = false
+		T.M = false
 		free_ride = true
 		_start.call_deferred()
 	if OS.get_cmdline_user_args().has("--bench"):
@@ -477,6 +479,11 @@ func _ready() -> void:
 		CY = Color(0.9, 0.92, 0.95)
 		MG = OR
 		AM = OR
+	if _moon():
+		# Mond: kühles Weiß-Cyan links, Raumfahrt-Orange rechts
+		CY = Color(0.35, 0.85, 1.0)
+		MG = Color(1.0, 0.5, 0.12)
+		AM = Color(1.0, 0.85, 0.5)
 	if _jungle():
 		# Biolumineszenz: Grün-Türkis links, Violett rechts, Bernstein für die Irrlichter
 		CY = Color(0.2, 1.0, 0.65)
@@ -965,6 +972,8 @@ func _chill_step(dt: float) -> void:
 	_clean_world(chill_chr > 0.4)   # aufgeräumt: kein Behang, keine Schwebescheiben, keine Pylonen/Fässer
 	var gt = 1.0 if chill and state == "done" else 0.0
 	gt *= smoothstep(0.5, 9.0, chill_t)
+	if _moon():
+		gt = 0.0   # Mond: keine Golden Hour – das Sonnenlicht bleibt weiß, sonst sähe es aus wie auf dem Mars
 	chill_gold = move_toward(chill_gold, gt, dt * (0.12 if gt > chill_gold else 0.8))
 	_gold_apply(chill_gold, dt)
 	if post != null:
@@ -1745,7 +1754,7 @@ func _sounds() -> void:
 			if ResourceLoader.exists(pth):
 				snd["cv_%s_%s" % [c, k]] = load(pth)
 	_snd_custom_load()
-	snd["amb"] = snd["amb_jungle"] if _jungle() else snd["amb_city"]   # Hintergrund passend zur Strecke
+	snd["amb"] = snd["amb_jungle"] if _jungle() else (_moon_amb() if _moon() else snd["amb_city"])   # Hintergrund passend zur Strecke
 	for k in ["engine", "idle", "field", "hover", "amb", "dmg_spark", "dmg_fire"]:
 		var p = AudioStreamPlayer.new()
 		p.stream = _loop_wrap(k)
@@ -2797,13 +2806,17 @@ void sky(){
 		["vec3(.5,.12,.45)*exp", "vec3(.5,.18,.02)*exp"], ["vec3(.25,.3,.5)*pow", "vec3(.35)*pow"], ["vec3(.006,.005,.012)", "vec3(.007)"]])
 	if _jungle():
 		sky_mat.shader.code = JSKY_CODE
+	if _moon():
+		sky_mat.shader.code = MSKY_CODE
+		sky_mat.set_shader_parameter("edir", MOON_EARTH)
+		sky_mat.set_shader_parameter("sdir0", MOON_SUN)
 	var sky = Sky.new()
 	sky.sky_material = sky_mat
 	var env = Environment.new()
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.19, 0.19, 0.2) if _noir() else (Color(0.1, 0.2, 0.17) if _jungle() else Color(0.16, 0.12, 0.26))
+	env.ambient_light_color = Color(0.19, 0.19, 0.2) if _noir() else (Color(0.1, 0.2, 0.17) if _jungle() else (Color(0.3, 0.33, 0.42) if _moon() else Color(0.16, 0.12, 0.26)))   # Mond: bläulicher Erdschein
 	env.ambient_light_energy = 0.35
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
@@ -2824,9 +2837,9 @@ void sky(){
 	env.ssao_enabled = _fplus()
 	env.ssao_intensity = 1.6
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.045, 0.045, 0.05) if _noir() else (Color(0.025, 0.07, 0.06) if _jungle() else Color(0.06, 0.058, 0.14))   # Film noir: kühler blauvioletter Dunst
+	env.fog_light_color = Color(0.045, 0.045, 0.05) if _noir() else (Color(0.025, 0.07, 0.06) if _jungle() else (Color(0.035, 0.037, 0.045) if _moon() else Color(0.06, 0.058, 0.14)))   # Film noir: kühler blauvioletter Dunst
 	fog_c = env.fog_light_color
-	env.fog_density = 0.012 if (_noir() or _jungle()) else 0.016
+	env.fog_density = 0.012 if (_noir() or _jungle()) else (0.0035 if _moon() else 0.016)
 	env.fog_sky_affect = 0.0
 	env.adjustment_enabled = true
 	env.adjustment_saturation = 1.15
@@ -2837,12 +2850,16 @@ void sky(){
 	add_child(we)
 	# Mondlicht mit echten Schatten
 	moon = DirectionalLight3D.new()
-	moon.light_color = Color(0.85, 0.87, 0.9) if _noir() else (Color(0.55, 0.8, 0.85) if _jungle() else Color(0.6, 0.66, 1.0))
-	moon.light_energy = 0.45
+	moon.light_color = Color(0.85, 0.87, 0.9) if _noir() else (Color(0.55, 0.8, 0.85) if _jungle() else (Color(1.0, 0.96, 0.9) if _moon() else Color(0.6, 0.66, 1.0)))
+	moon.light_energy = 1.5 if _moon() else 0.45
 	moon.shadow_enabled = true
 	moon.directional_shadow_max_distance = 35.0
 	moon.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	moon.rotation = Vector3(deg_to_rad(-62.0), deg_to_rad(150.0), 0.0)
+	if _moon():
+		# Mond: die Sonne steht tief links – lange, harte Schatten wie auf den Apollo-Fotos
+		moon.basis = Basis.looking_at(-MOON_SUN, Vector3.UP)
+		moon.light_specular = 0.12   # die Sonne steht vorn: kein greller Glanzfleck auf der Bahn
 	add_child(moon)
 
 
@@ -3017,7 +3034,7 @@ func _wet_apply() -> void:
 		return
 	var wk = float(fx.env.wet)
 	var q = int(cfg.gfx)
-	if wk <= 0.01 or q <= 0:
+	if wk <= 0.01 or q <= 0 or _moon():   # Mond: kein Wasser, keine nassen Spiegelungen (die Sonne würde die Bahn überstrahlen)
 		mats.road.next_pass = null
 		return
 	if road_wet == null:
@@ -3067,6 +3084,10 @@ func _noir() -> bool:
 
 
 func _jungle() -> bool:
+	return false   # Dschungel ersetzt durch die Mondstrecke (John); der alte Code bleibt vorerst ungenutzt
+
+
+func _moon() -> bool:
 	return int(cfg.get("look", 0)) == 2
 
 
@@ -3147,7 +3168,10 @@ func _mark(key: String, z0: float, z1: float, la: float, lb: float, ha: float, h
 
 
 # Leuchtstreifen auf/an der Strecke: von lat a nach b, Höhe h, entlang z0…z1
-func _strip(key: String, z0: float, z1: float, la: float, lb: float, ha: float, hb: float) -> void:
+var out_n = false   # Mittelrücken der Gabelung: Seitenflächen zeigen nach außen statt zur Fahrbahnmitte
+
+
+func _strip(key: String, z0: float, z1: float, la, lb, ha, hb) -> void:
 	# kurze Streifen (Felder, Startlinie) bleiben am Stück in einem Abschnitt – ihre Texturkoordinaten zählen die Vierecke
 	var whole = z1 - z0 < 10.0
 	keep_wind = key == "pad" or key == "start" or key == "wpad"
@@ -3156,9 +3180,14 @@ func _strip(key: String, z0: float, z1: float, la: float, lb: float, ha: float, 
 	var prev = []
 	while z <= z1 + 0.001:
 		var f = T.frame(z)
-		var fa = T.sframe(z, la)   # in der Röhre liegt alles auf der gewölbten Fläche
-		var fb = T.sframe(z, lb)
-		var p: Array = [fa.c + fa.uu * ha, fb.c + fb.uu * hb]
+		# Querlage und Höhe dürfen sich entlang der Strecke ändern (Mond-Gabelung): dann als Funktion von z
+		var laz: float = la.call(z) if la is Callable else la
+		var lbz: float = lb.call(z) if lb is Callable else lb
+		var haz: float = ha.call(z) if ha is Callable else ha
+		var hbz: float = hb.call(z) if hb is Callable else hb
+		var fa = T.sframe(z, laz)   # in der Röhre liegt alles auf der gewölbten Fläche
+		var fb = T.sframe(z, lbz)
+		var p: Array = [fa.c + fa.uu * haz, fb.c + fb.uu * hbz]
 		if prev.size() > 0 and not T.gap(z - 0.25):
 			if not whole:
 				st_z = z - 0.25
@@ -3167,13 +3196,13 @@ func _strip(key: String, z0: float, z1: float, la: float, lb: float, ha: float, 
 			if n.length_squared() < 1e-10:
 				n = f.uu
 			n = n.normalized()
-			if n.dot(f.uu) < -0.2 or (absf(n.dot(f.uu)) <= 0.2 and n.dot(f.rr * signf(la + lb + 0.0001)) > 0.0):
+			if n.dot(f.uu) < -0.2 or (absf(n.dot(f.uu)) <= 0.2 and n.dot(f.rr * signf(laz + lbz + 0.0001) * (-1.0 if out_n else 1.0)) > 0.0):
 				n = -n
 			if key == "wall" or key == "wallcap":
 				# Leitplanke: Texturkoordinaten längs (z) und quer (Höhe/Breite des Bandes);
 				# von innen gesehen soll die Schrift nicht spiegeln: rechts läuft u gegen die Fahrtrichtung
-				var L = absf(lb - la) + absf(hb - ha)
-				var sg = -1.0 if la + lb > 0.0 else 1.0
+				var L = absf(lbz - laz) + absf(hbz - haz)
+				var sg = -1.0 if laz + lbz > 0.0 else 1.0
 				_quad(_st(key), prev[0], prev[1], p[1], p[0], n, Vector2((z - 0.5) * sg, 0.0), Vector2((z - 0.5) * sg, L), Vector2(z * sg, L), Vector2(z * sg, 0.0))
 			else:
 				_quad(_st(key), prev[0], prev[1], p[1], p[0], n)
@@ -3214,35 +3243,59 @@ func _build_track() -> void:
 	var TW = T.TW
 	# Fahrbahn: nasser Asphalt (Reihen alle 0,5 Einheiten, 8 Spalten)
 	var prev = []
+	var uprev = []
 	var z = 20.0
 	while z <= 720.0 + 0.001:
 		st_z = z - 0.25
 		var road = _st("road")
 		var f = T.frame(z)
 		var row = []
-		for i in range(9):
-			var x = -TW + 2.0 * TW * i / 8.0
+		var urow = []
+		var xl = T.edge_l(z) if T.M else -TW
+		var xr = T.edge_r(z) if T.M else TW
+		var dvz = T.dv(z) if T.M else 0.0
+		# je Seite 4 Spalten bis zur Mitte bzw. zum Mittelrücken; der Shader sieht jede Spur wie eine halbe normale Fahrbahn
+		# (Randstreifen und Neon-Widerschein bleiben so an der Bande, auch wo die Gabelung breiter wird)
+		var xs = []
+		var us = []
+		for i in range(5):
+			xs.append(lerpf(xl, -dvz, i / 4.0))
+			us.append(lerpf(-TW, 0.0, i / 4.0))
+		for i in range(5):
+			xs.append(lerpf(dvz, xr, i / 4.0))
+			us.append(lerpf(0.0, TW, i / 4.0))
+		for i in range(10):
+			var x = xs[i]
+			urow.append(float(us[i]) / (2.0 * TW) + 0.5)
 			# Dschungel: Piste wie eine ausgefahrene Rinne – zu den Rändern hin leicht hoch
 			row.append(f.c + f.rr * x + (f.uu * 0.06 * pow(absf(x) / TW, 3.0) if _jungle() else Vector3.ZERO))
 		if prev.size() > 0 and not T.gap(z - 0.25) and not T.in_water(z - 0.25) and not T.in_pipe(z - 0.25):
-			for i in range(8):
-				var u0 = float(i) / 8.0
-				var u1 = float(i + 1) / 8.0
-				_quad(road, prev[i], row[i], row[i + 1], prev[i + 1], f.uu, Vector2(u0, (z - 0.5) * 0.08), Vector2(u0, z * 0.08), Vector2(u1, z * 0.08), Vector2(u1, (z - 0.5) * 0.08))
+			for i in range(9):
+				if i == 4 and dvz < 0.001 and (not T.M or T.dv(z - 0.5) < 0.001):
+					continue
+				_quad(road, prev[i], row[i], row[i + 1], prev[i + 1], f.uu, Vector2(uprev[i], (z - 0.5) * 0.08), Vector2(urow[i], z * 0.08), Vector2(urow[i + 1], z * 0.08), Vector2(uprev[i + 1], (z - 0.5) * 0.08))
 		prev = row
+		uprev = urow
 		z += 0.5
 	# Leitplanken: Metallwand innen, Deckel, Neonband (links Cyan, rechts Magenta)
 	for sd in ([] if _jungle() else [-1.0, 1.0]):   # Dschungel: keine Leitplanken, der Erdwall begrenzt die Piste
 		for dz in T.dry(20.0, 720.0):   # über dem See keine Bande
-			_strip("wall", dz[0], dz[1], sd * TW, sd * TW, -0.06, 0.46)
-			_strip("wallcap", dz[0], dz[1], sd * TW, sd * (TW + 0.12), 0.46, 0.46)
-			_strip("neonL" if sd < 0 else "neonR", dz[0], dz[1], sd * (TW - 0.012), sd * (TW - 0.012), 0.30, 0.36)
+			# Mond: die Bande folgt dem Fahrbahnrand (an der Gabelung wird es breiter)
+			var eg = (func(zq, o): return T.edge_l(zq) - o) if sd < 0 else (func(zq, o): return T.edge_r(zq) + o)
+			var e0 = eg.bind(0.0) if T.M else sd * TW
+			_strip("wall", dz[0], dz[1], e0, e0, -0.06, 0.46)
+			_strip("wallcap", dz[0], dz[1], e0, eg.bind(0.12) if T.M else sd * (TW + 0.12), 0.46, 0.46)
+			var en = eg.bind(0.012) if T.M else sd * (TW - 0.012)
+			_strip("neonL" if sd < 0 else "neonR", dz[0], dz[1], en, en, 0.30, 0.36)
 			# Leuchtkante auf der Fahrbahn
-			_strip("neonL" if sd < 0 else "neonR", dz[0], dz[1], sd * (TW - 0.16), sd * (TW - 0.11), 0.006, 0.006)
+			_strip("neonL" if sd < 0 else "neonR", dz[0], dz[1], eg.bind(0.16) if T.M else sd * (TW - 0.16), eg.bind(0.11) if T.M else sd * (TW - 0.11), 0.006, 0.006)
+	if T.M:
+		_fork_build()
+		_moon_track()
 	# Mittellinie, gestrichelt (im Dschungel nicht)
 	var zz = 20.0 if not _jungle() else 9999.0
 	while zz < 720.0:
-		if not T.in_water(zz, 1.5) and not T.in_pipe(zz, 1.5):
+		if not T.in_water(zz, 1.5) and not T.in_pipe(zz, 1.5) and not T.in_fork(zz, 1.5):
 			_strip("line", zz, zz + 1.5, -0.012, 0.012, 0.005, 0.005)
 		zz += 3.33
 	# Tempo-Marken: dicht am Schiff huscht ständig etwas vorbei – Leuchtpfosten an der Bande (alle 2), Randstriche auf der
@@ -3251,7 +3304,7 @@ func _build_track() -> void:
 		var zp = 21.0
 		var pk = 0
 		while zp < 719.0:
-			for sd in ([] if T.in_water(zp, 2.0) or T.in_pipe(zp, 2.0) else [-1.0, 1.0]):
+			for sd in ([] if T.in_water(zp, 2.0) or T.in_pipe(zp, 2.0) or T.in_fork(zp, 2.0) else [-1.0, 1.0]):
 				var pm = "postL" if sd < 0 else "postR"
 				_mark(pm, zp, zp + 0.09, sd * (TW - 0.014), sd * (TW - 0.014), 0.05, 0.25)
 				_mark("line", zp + 1.0, zp + 1.6, sd * (TW - 0.5), sd * (TW - 0.38), 0.005, 0.005)
@@ -3263,9 +3316,9 @@ func _build_track() -> void:
 			pk += 1
 	# Röhre (nur Extreme): die Fahrbahn wölbt sich zur geschlossenen Röhre. Innen dunkles Glas mit Leuchtbahnen längs,
 	# Ringen quer und Pfeilen auf dem Boden; an den Enden offen (Halbröhre), dort eine Neonkante als Grenze.
-	if T.X and not T.S:
-		var pz0 = float(T.PIPE[0])
-		var pz1 = float(T.PIPE[1])
+	if T.has_pipe():
+		var pz0 = float(T.pipe_r()[0])
+		var pz1 = float(T.pipe_r()[1])
 		var NP = 48
 		var zt = pz0
 		while zt < pz1 - 0.001:
@@ -3534,14 +3587,14 @@ void fragment(){
 	# Boost-Felder
 	for k in range(1, 21):
 		var zc = _bzp(k)
-		if zc < 25.0 or zc > 715.0 or T.gap(zc + 1.4) or T.gap(zc) or T.gap(zc + 3.0):
+		if zc < 25.0 or zc > 715.0 or T.gap(zc + 1.4) or T.gap(zc) or T.gap(zc + 3.0) or not _pad_ok(zc):
 			continue
 		var bx = _bpx(k)
 		_strip("pad", zc, zc + 3.0, bx - PAD_HW, bx + PAD_HW, 0.008 + _jrh(bx - PAD_HW), 0.008 + _jrh(bx + PAD_HW))
 	# Waffenfelder: bunter Ring auf jedem zweiten Feld
 	for wk in range(0, 21, 2):
 		var zw = _wzp(wk)
-		if zw < 25.0 or zw > 715.0 or T.gap(zw + 1.0):
+		if zw < 25.0 or zw > 715.0 or T.gap(zw + 1.0) or not _pad_ok(zw):
 			continue
 		var wx = _wpx(wk)
 		_strip("wpad", zw - 0.25, zw + 2.25, wx - PAD_HW, wx + PAD_HW, 0.009 + _jrh(wx - PAD_HW), 0.009 + _jrh(wx + PAD_HW))
@@ -3574,7 +3627,7 @@ void fragment(){
 		else:
 			_box("metal", zc, sd * (TW + 0.44), 0.86, 0.03, 0.76, 0.78)
 			_board(zc, sd, k % 4)
-	if not _jungle():
+	if not _jungle() and not _moon():
 		_tribunes()
 		_blimp_make()
 	_props_make()
@@ -3586,7 +3639,7 @@ void fragment(){
 	# Neonringe in Gruppen (im Dschungel stattdessen Baumwurzeln über der Strecke)
 	if _jungle():
 		_jungle_track()
-	for zr in ([] if _jungle() else T.RINGS):
+	for zr in ([] if _jungle() else T.rings()):
 		if T.in_pipe(float(zr), 3.0):
 			continue   # in der Röhre keine Ringe
 		_ring("ringC" if int(floor(zr / 150.0)) % 2 == 0 else "ringM", float(zr), TW + 0.55, 0.95, 0.065)
@@ -3652,6 +3705,7 @@ uniform sampler2D tcr:source_color,filter_linear_mipmap,repeat_enable;
 uniform sampler2D tn:hint_normal,filter_linear_mipmap,repeat_enable;
 uniform float tk=1.;uniform float ts=2.4;uniform float jg=0.;uniform float nr=0.;uniform float ds=0.;
 uniform float chr=0.;   // Neon Cruise: Fahrbahn wird zu hochglanzpoliertem Chrom
+uniform float mt=0.;    // Mond: matter, staubiger Belag – sonst blendet die tief stehende Sonne auf der Bahn
 uniform vec3 cra=vec3(.1,.85,1.);uniform vec3 crb=vec3(1.,.2,.75);
 uniform vec3 ncl=vec3(0.,.78,1.);uniform vec3 ncr=vec3(1.,.06,.42);uniform float nk=1.;   // Neonschein der Leitplanken   // Glanz der Fahrbahn (FX Lab): mehr = glatter, schärfere Spiegelungen
 varying float wz;varying float qh;
@@ -3685,6 +3739,7 @@ void fragment(){
 	float rf=mix(1.,clamp(tc.a/.35,.4,2.2),.75*tk);
 	ALBEDO=base;METALLIC=.8;ROUGHNESS=clamp((.38+.1*br)/(.6+.4*rgl)*rf+seam*.3+edge*.2,.04,1.);SPECULAR=.45;
 	if(jg>.5){METALLIC=0.;ROUGHNESS=clamp(tc.a*.8,.2,1.);SPECULAR=.5;}
+	if(mt>0.){ROUGHNESS=mix(ROUGHNESS,max(ROUGHNESS,.55),mt);ALBEDO=mix(ALBEDO,ALBEDO*1.25,mt);METALLIC=mix(METALLIC,.12,mt);SPECULAR=mix(SPECULAR,.18,mt);}
 	if(chr>0.){
 		// spiegelglatt wie stilles Wasser: dunkler, fugenloser Grund – das Spiegelbild legt der Spiegel-Durchgang darüber
 		ALBEDO=mix(ALBEDO,vec3(.015,.016,.024),chr);
@@ -3706,6 +3761,8 @@ void fragment(){
 	if not _jungle():
 		mats.road.set_shader_parameter("nr", 1.0)
 		mats.road.set_shader_parameter("ds", 0.85 if _noir() else 0.0)
+	if _moon():
+		mats.road.set_shader_parameter("mt", 1.0)
 	if _jungle():
 		mats.road.set_shader_parameter("jg", 1.0)
 		mats.road.set_shader_parameter("ts", 3.0)
@@ -3781,7 +3838,7 @@ void fragment(){vec3 c=texture(tx,vec2(UV.y*2.,UV.x)).rgb;ALBEDO=mix(c,vec3(dot(
 		if key == "jfloor" or (key == "road" and _jungle()):
 			st = _smooth_st(st)
 		st.index()
-		if key == "wall" or key == "wallcap" or key == "tube" or key == "root" or key == "jfloor":
+		if key == "wall" or key == "wallcap" or key == "tube" or key == "root" or key == "jfloor" or key == "mground":
 			st.generate_tangents()   # für die Oberflächenstruktur der Texturen
 		if not chunks.has(ci):
 			chunks[ci] = ArrayMesh.new()
@@ -3890,8 +3947,700 @@ func _fix_uv(st: SurfaceTool, key: String) -> SurfaceTool:
 	return st2
 
 
+# ---------------------------------------------------------------- Mondstrecke (John)
+# Himmel: schwarz, gestochen scharfe Sterne (keine Luft = kein Funkeln), Milchstraße, eine große Erde voraus
+# und die Sonne tief links. Alles statisch – dann rechnet Godot die Spiegelungen des Himmels nur einmal.
+const MOON_EARTH = Vector3(0.1453, 0.2034, 0.9684)
+const MOON_SUN = Vector3(-0.1504, 0.2756, 0.9494)   # vorn rechts über dem Horizont, neben der Erde
+const MSKY_CODE = """
+shader_type sky;
+uniform float sb=1.;uniform float st=1.;uniform float sl=1.;uniform float mn=1.;uniform float hu=0.;uniform float hz=1.;uniform float sk=0.;uniform vec3 fgc=vec3(.06,.058,.14);
+uniform float bk=0.;uniform float wsky=0.;uniform float cdy=0.;uniform float gold=0.;uniform vec3 sdir=vec3(0.,.05,1.);
+uniform vec3 edir=vec3(.24,.27,.93);uniform vec3 sdir0=vec3(-.86,.31,.4);
+uniform float er=.15;    // Winkelradius der Erde (bewusst viel größer als in echt – sie soll groß und deutlich sein)
+float h21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float h31(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);}
+float vn3(vec3 p){vec3 i=floor(p);vec3 f=fract(p);f=f*f*(3.-2.*f);
+	return mix(mix(mix(h31(i),h31(i+vec3(1.,0.,0.)),f.x),mix(h31(i+vec3(0.,1.,0.)),h31(i+vec3(1.,1.,0.)),f.x),f.y),
+		mix(mix(h31(i+vec3(0.,0.,1.)),h31(i+vec3(1.,0.,1.)),f.x),mix(h31(i+vec3(0.,1.,1.)),h31(i+vec3(1.,1.,1.)),f.x),f.y),f.z);}
+float fb3(vec3 p){float a=.5,s=0.;for(int i=0;i<5;i++){s+=a*vn3(p);p=p*2.03+vec3(1.7,9.2,3.1);a*=.5;}return s;}
+vec3 stars(vec3 d,float sc,float thr){
+	float h=d.y;float an=atan(d.x,d.z);
+	vec2 sp=vec2(an*sc*.55,h*sc);vec2 ci=floor(sp);float sr=h21(ci);
+	vec2 o=(vec2(h21(ci+1.7),h21(ci+5.3))-.5)*.6;
+	float pt=smoothstep(.2,.02,length(fract(sp)-.5-o));
+	float b=pow(h21(ci+9.1),4.);
+	vec3 tint=mix(vec3(.75,.82,1.),vec3(1.,.88,.72),h21(ci+2.2));
+	return tint*step(thr,sr)*(.12+1.6*b)*pt;
+}
+void sky(){
+	vec3 d=EYEDIR;float h=d.y;
+	vec3 c=vec3(0.);
+	// Milchstraße: zartes Band schräg über den Himmel, darin mehr Sterne
+	vec3 mw=normalize(vec3(.35,.8,-.48));float mx=dot(d,mw);
+	float mb=exp(-pow(mx/.17,2.));
+	float mwn=vn3(d*7.)*.55+vn3(d*19.)*.3+vn3(d*45.)*.15;
+	c+=vec3(.5,.55,.75)*mb*(.012+.06*mwn*mwn)*st;
+	c+=stars(d,1300.,.9965-.01*mb)*st;
+	c+=stars(d,620.,.9975)*st*1.3;
+	// Sonne: kleine, gleißende Scheibe mit Lichthof (ohne Luft kein blauer Himmel drumherum)
+	vec3 S=normalize(sdir0);float sd=dot(d,S);
+	// in den Spiegelungen (Fahrbahn, Schiffe) nur schwach – sonst überstrahlt sie die Bahn
+	float sk2=AT_CUBEMAP_PASS?.04:1.;
+	c+=vec3(1.,.97,.92)*smoothstep(.99982,.99992,sd)*12.*sk2;
+	c+=vec3(1.,.9,.75)*(pow(max(sd,0.),1500.)*2.5+pow(max(sd,0.),90.)*.18+pow(max(sd,0.),8.)*.03)*sk2;
+	// Erde
+	vec3 EA=normalize(edir);float ce=dot(d,EA);
+	if(ce>cos(er*1.4)){
+		vec3 ex=normalize(cross(vec3(0.,1.,0.),EA));vec3 ey=cross(EA,ex);
+		vec2 p=vec2(dot(d,ex),dot(d,ey))/sin(er);float r2=dot(p,p);
+		if(r2<1.){
+			vec3 n=normalize(ex*p.x+ey*p.y-EA*sqrt(1.-r2));
+			// künstlerische Freiheit: die Erde wird von vorn-rechts beleuchtet (sonst wäre sie neben der Sonne nur eine Sichel)
+			vec3 SL=normalize(S*.45-EA+vec3(0.,.12,0.));
+			float dl=dot(n,SL);
+			// leicht geneigte Achse, Ansicht so gedreht, dass Kontinente gut zu sehen sind
+			float a=2.2;vec3 q=vec3(n.x*cos(a)-n.z*sin(a),n.y,n.x*sin(a)+n.z*cos(a));
+			float tl=.4;q=vec3(q.x,q.y*cos(tl)-q.z*sin(tl),q.y*sin(tl)+q.z*cos(tl));
+			float land=fb3(q*2.3+vec3(3.1,0.,1.7));
+			float lm=smoothstep(.515,.54,land);
+			float lat=abs(q.y);
+			float dn=fb3(q*6.+7.);
+			vec3 oc=mix(vec3(.008,.05,.2),vec3(.02,.13,.38),smoothstep(.45,.53,land));
+			vec3 lc=mix(vec3(.1,.22,.06),vec3(.5,.41,.25),smoothstep(.35,.6,dn)*smoothstep(.75,.25,lat));
+			vec3 sf=mix(oc,lc,lm);
+			sf=mix(sf,vec3(.88,.92,.96),smoothstep(.8,.88,lat+dn*.12));
+			float cl=smoothstep(.5,.7,fb3(q*4.1+vec3(9.,2.,5.)));
+			float li=smoothstep(-.08,.2,dl);
+			vec3 col=sf*(.1+1.3*max(dl,0.))*li;
+			float gl=pow(max(dot(reflect(-SL,n),-d),0.),60.)*(1.-lm)*(1.-cl);
+			col+=vec3(1.,.95,.85)*gl*.9*li;
+			col=mix(col,vec3(.95,.97,1.)*(.08+1.25*max(dl,0.))*li,cl*.85);
+			// Nachtseite: Lichter der Städte
+			float nt=smoothstep(.02,-.18,dl);
+			float ct=step(.86,h31(floor(q*110.)))*lm*(1.-cl)*smoothstep(.75,.3,lat);
+			col+=vec3(1.,.68,.32)*ct*nt*.7;
+			col+=vec3(.25,.5,1.)*.012*nt;
+			// Atmosphäre am Rand, auf der Tagseite hellblau
+			float rim=pow(1.-sqrt(1.-r2),2.2);
+			col+=vec3(.3,.55,1.)*rim*(.15+1.3*smoothstep(-.25,.45,dl));
+			c=col*1.15;
+		}else{
+			// dünner blauer Schein um die Erde
+			vec3 n2=normalize(ex*p.x+ey*p.y);
+			c+=vec3(.25,.5,1.)*exp(-(sqrt(r2)-1.)*18.)*.45*smoothstep(-.35,.5,dot(n2,normalize(S*.45-EA+vec3(0.,.12,0.))));
+		}
+	}
+	// unter dem Horizont: dunkles Mondgestein, damit der ferne Rand nicht in Schwarz abreißt
+	c=mix(c,vec3(.03,.03,.034),smoothstep(.0,-.03,h));
+	c*=sb*(1.-bk);
+	COLOR=mix(c,vec3(1.,1.,1.02),wsky);
+	COLOR=mix(COLOR,mix(vec3(1.,.88,.8),vec3(.9,.5,.7),smoothstep(-.05,.6,h))*.6,cdy);
+}
+"""
+
+# Mondboden: Grau in mehreren Größen, Struktur aus einer Rausch-Normalen (echte Textur folgt im zweiten Schritt)
+const MGROUND_CODE = """
+shader_type spatial;
+uniform sampler2D nt:hint_normal,filter_linear_mipmap,repeat_enable;
+uniform sampler2D nt2:hint_normal,filter_linear_mipmap,repeat_enable;
+varying vec3 wp;
+float h21(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+float vn(vec2 p){vec2 i=floor(p);vec2 f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h21(i),h21(i+vec2(1.,0.)),f.x),mix(h21(i+vec2(0.,1.)),h21(i+vec2(1.)),f.x),f.y);}
+void vertex(){wp=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;}
+void fragment(){
+	vec2 q=wp.xz;
+	float n=vn(q*.021)*.45+vn(q*.09)*.3+vn(q*.4)*.25;
+	float fn=vn(q*2.3)*.6+vn(q*9.)*.4;
+	vec3 base=mix(vec3(.2,.198,.195),vec3(.47,.46,.445),n);
+	base*=.86+.24*fn;
+	// helle Auswurf-Strahlen und kleine dunkle Flecken
+	base+=vec3(.08)*smoothstep(.72,.9,vn(vec2(q.x*.05+q.y*.012,q.y*.05-q.x*.012)*1.7));
+	base*=1.-.25*smoothstep(.8,.95,vn(q*.7+3.));
+	ALBEDO=base;ROUGHNESS=.97;METALLIC=0.;SPECULAR=.22;
+	vec3 n1=texture(nt,UV).rgb;vec3 n2=texture(nt2,UV*6.3).rgb;
+	NORMAL_MAP=normalize(vec3((n1.xy+n2.xy)-1.,1.))*.5+.5;NORMAL_MAP_DEPTH=1.;
+}
+"""
+
+# Fels (Rücken über den Tunneln, Mittelrücken der Gabelung): dunkler, mit Schichten und Körnung
+const MROCK_CODE = """
+shader_type spatial;
+uniform float k=1.;
+varying vec3 wp;varying vec3 wn;
+float h21(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+float vn(vec2 p){vec2 i=floor(p);vec2 f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h21(i),h21(i+vec2(1.,0.)),f.x),mix(h21(i+vec2(0.,1.)),h21(i+vec2(1.)),f.x),f.y);}
+void vertex(){wp=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;wn=normalize((MODEL_MATRIX*vec4(NORMAL,0.)).xyz);}
+void fragment(){
+	vec3 b=abs(wn);b/=b.x+b.y+b.z;
+	float nx=vn(wp.zy*.6)*.6+vn(wp.zy*3.1)*.4;
+	float ny=vn(wp.xz*.6)*.6+vn(wp.xz*3.1)*.4;
+	float nz=vn(wp.xy*.6)*.6+vn(wp.xy*3.1)*.4;
+	float n=nx*b.x+ny*b.y+nz*b.z;
+	float strata=.5+.5*sin(wp.y*3.1+vn(wp.xz*.3)*5.);
+	vec3 c=mix(vec3(.2,.195,.19),vec3(.5,.49,.47),n*.75+strata*.25)*k;
+	c=mix(c,vec3(.42,.41,.4),smoothstep(.6,.9,wn.y)*.5);   // Staub auf den Oberseiten
+	ALBEDO=c;ROUGHNESS=.95;METALLIC=0.;SPECULAR=.25;
+}
+"""
+
+const MOON_OFFS = [-230.0, -175.0, -135.0, -105.0, -82.0, -64.0, -50.0, -39.0, -30.0, -23.0, -17.5, -13.5, -10.5, -8.2, -6.6, -5.2, -3.8, -2.2, 0.0, 2.2, 3.8, 5.2, 6.6, 8.2, 10.5, 13.5, 17.5, 23.0, 30.0, 39.0, 50.0, 64.0, 82.0, 105.0, 135.0, 175.0, 230.0]
+var moon_craters = []
+var moon_ntex = {}
+
+
+func _moon_rock_mat(k: float) -> ShaderMaterial:
+	var m = _shader_mat(MROCK_CODE)
+	m.set_shader_parameter("k", k)
+	return m
+
+
+# Rausch-Normalenkarte (nahtlos) für Struktur auf Boden und Metallfolie
+func _moon_noise(freq: float, oct: int, bump: float, sd: int) -> NoiseTexture2D:
+	var key = "%f_%d_%f_%d" % [freq, oct, bump, sd]
+	if moon_ntex.has(key):
+		return moon_ntex[key]
+	var n = FastNoiseLite.new()
+	n.seed = sd
+	n.frequency = freq
+	n.fractal_octaves = oct
+	var t = NoiseTexture2D.new()
+	t.width = 512
+	t.height = 512
+	t.seamless = true
+	t.as_normal_map = true
+	t.bump_strength = bump
+	t.noise = n
+	moon_ntex[key] = t
+	return t
+
+
+func _moon_craters_make() -> void:
+	moon_craters.clear()
+	# der große Krater, über den die gläserne Röhre auf Stelzen führt
+	var pc = 0.5 * (T.PIPE_M[0] + T.PIPE_M[1])
+	moon_craters.append([T.px(pc), pc, 60.0, 10.0])
+	var rng = RandomNumberGenerator.new()
+	rng.seed = 1969
+	for i in range(48):
+		var zc = rng.randf_range(20.0, 720.0)
+		var R = rng.randf_range(20.0, 42.0) if i % 5 == 0 else rng.randf_range(3.0, 18.0)
+		var off = rng.randf_range(R + 10.0, 210.0) * (1.0 if rng.randf() < 0.5 else -1.0)
+		if absf(zc - pc) < 75.0 and absf(off) < 70.0:
+			continue
+		moon_craters.append([T.px(zc) + off, zc, R, R * rng.randf_range(0.17, 0.3)])
+
+
+# natürliche Oberfläche (ohne Strecke): sanfte Wellen, Kraterwälle am Horizont, Krater
+func _moon_h0(x: float, zl: float, cx: float) -> float:
+	var W = T.W
+	var off = x - cx
+	var y = 1.3 * sin(x * 0.045 + zl * W * 3.0) + 0.9 * sin(x * 0.11 - zl * W * 8.0 + 1.3) + 0.45 * sin(x * 0.23 + zl * W * 19.0 + 2.1)
+	y += smoothstep(80.0, 200.0, absf(off)) * (15.0 + 8.0 * sin(zl * W * 4.0 + signf(off) * 1.7) + 4.0 * sin(zl * W * 11.0 + off * 0.03))
+	for cr in moon_craters:
+		var R: float = cr[2]
+		var dz = fposmod(zl - float(cr[1]) + 350.0, 700.0) - 350.0
+		if absf(dz) > R * 1.6:
+			continue
+		var dx = x - float(cr[0])
+		if absf(dx) > R * 1.6:
+			continue
+		var rr = sqrt(dx * dx + dz * dz) / R
+		if rr > 1.6:
+			continue
+		var dp: float = cr[3]
+		if rr < 1.0:
+			y += dp * (rr * rr - 1.0)
+		y += dp * 0.32 * exp(-pow((rr - 1.0) / 0.22, 2.0))
+	return y
+
+
+# Werte einer Streckenstelle, die der Boden daneben braucht
+func _moon_ctx(zq: float) -> Dictionary:
+	var f = T.frame(zq)
+	var dpx = T.dpx(zq)
+	var el = T.edge_l(zq)
+	var er = T.edge_r(zq)
+	var yroad = minf(f.c.y, minf(f.c.y + f.rr.y * el, f.c.y + f.rr.y * er))
+	return {"z": zq, "cx": f.c.x, "cs": 1.0 / sqrt(1.0 + dpx * dpx), "el": el, "er": er, "yr": yroad}
+
+
+# Bodenhöhe: neben der Fahrbahn immer etwas tiefer (die Bahn schwebt auf Stützen), weiter weg die natürliche Landschaft;
+# an der Sprungstelle eine tiefe Spalte quer zur Strecke
+func _moon_ground(cx: Dictionary, off: float) -> float:
+	var zq: float = cx.z
+	var x: float = cx.cx + off
+	var y = _moon_h0(x, zq, cx.cx)
+	var lat = off * float(cx.cs)
+	var od = maxf(maxf(float(cx.el) - lat, lat - float(cx.er)), 0.0)
+	y = lerpf(minf(y, float(cx.yr) - 1.1), y, smoothstep(0.0, 11.0, od))
+	var gz = zq - (T.GAP_M + 3.5)
+	var gw = 4.0 + (0.9 * sin(off * 0.37) + 0.5 * sin(off * 1.3)) * smoothstep(4.0, 10.0, absf(off))
+	if absf(gz) < gw and absf(off) < 48.0 - 6.0 * sin(zq + off * 0.05):
+		y = minf(y, float(cx.yr) - 18.0 - 4.0 * sin(off * 0.2))
+	return y
+
+
+func _moon_ground_at(x: float, zl: float) -> float:
+	var cx = _moon_ctx(zl)
+	return _moon_ground(cx, x - float(cx.cx))
+
+
+# Dreieck mit eigenen Normalen je Ecke (weicher Boden); Vorderseite passend zur mittleren Normale
+func _tri_n(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, na: Vector3, nb: Vector3, nc: Vector3, uvk: float) -> void:
+	if (c - a).cross(b - a).dot(na + nb + nc) < 0.0:
+		var t = b
+		b = c
+		c = t
+		var tn = nb
+		nb = nc
+		nc = tn
+	st.set_normal(na); st.set_uv(Vector2(a.x, a.z) * uvk); st.add_vertex(a)
+	st.set_normal(nb); st.set_uv(Vector2(b.x, b.z) * uvk); st.add_vertex(b)
+	st.set_normal(nc); st.set_uv(Vector2(c.x, c.z) * uvk); st.add_vertex(c)
+
+
+# Gitter (Reihen × Spalten) als weiche Fläche in die Abschnitte der Runde legen
+func _grid_mesh(key: String, P: Array, zs: Array, up_ref, uvk: float) -> void:
+	var nr = P.size()
+	var nc = (P[0] as Array).size()
+	var N = []
+	for i in range(nr):
+		var row = []
+		for j in range(nc):
+			var a: Vector3 = P[maxi(i - 1, 0)][j]
+			var b: Vector3 = P[mini(i + 1, nr - 1)][j]
+			var c: Vector3 = P[i][maxi(j - 1, 0)]
+			var d: Vector3 = P[i][mini(j + 1, nc - 1)]
+			var n = (b - a).cross(d - c)
+			var ref: Vector3 = up_ref.call(i, j) if up_ref is Callable else up_ref
+			if n.dot(ref) < 0.0:
+				n = -n
+			row.append(n.normalized() if n.length_squared() > 1e-12 else ref)
+		N.append(row)
+	for i in range(nr - 1):
+		st_z = 0.5 * (float(zs[i]) + float(zs[i + 1]))
+		var st = _st(key)
+		for j in range(nc - 1):
+			_tri_n(st, P[i][j], P[i + 1][j], P[i + 1][j + 1], N[i][j], N[i + 1][j], N[i + 1][j + 1], uvk)
+			_tri_n(st, P[i][j], P[i + 1][j + 1], P[i][j + 1], N[i][j], N[i + 1][j + 1], N[i][j + 1], uvk)
+
+
+# Kasten mit senkrechten Seiten (Weltachsen), z. B. Stelzen unter der Röhre
+func _wbox(key: String, zk: float, c: Vector3, hx: float, hy: float, hz: float) -> void:
+	st_z = zk
+	var st = _st(key)
+	var X = Vector3(hx, 0, 0)
+	var Y = Vector3(0, hy, 0)
+	var Z = Vector3(0, 0, hz)
+	for ax in [[X, Y, Z], [-X, Y, -Z], [Z, X, Y], [-Z, X, -Y], [Y, Z, X]]:
+		var n: Vector3 = ax[0]
+		var u: Vector3 = ax[1]
+		var w: Vector3 = ax[2]
+		var o: Vector3 = c + n
+		_quad(st, o - u - w, o + u - w, o + u + w, o - u + w, n.normalized())
+
+
+# alles Feste der Mondstrecke, das in die Abschnitte der Runde gehört (Boden, Felsrücken über den Tunneln, Portale, Stelzen)
+func _moon_track() -> void:
+	_moon_craters_make()
+	# Boden
+	var zs = []
+	var z = 20.0
+	while z < 720.0 - 0.001:
+		zs.append(z)
+		z += 0.5 if (z >= T.GAP_M - 4.0 and z < T.GAP_M + 11.0) else 2.0
+	zs.append(720.0)
+	var P = []
+	for zq in zs:
+		var cx = _moon_ctx(zq)
+		var row = []
+		for off in MOON_OFFS:
+			row.append(Vector3(float(cx.cx) + off, _moon_ground(cx, off), zq))
+		P.append(row)
+	_grid_mesh("mground", P, zs, Vector3.UP, 0.09)
+	# Felsrücken über den Tunneln: die ausgebaute Röhre führt durch einen Hügel, an den Enden Portale aus Metall mit Neonring
+	var R = T.TW + 0.25
+	var am = acos(maxf(-1.0, -0.56 / R))
+	var NA = 20
+	for tu in T.tuns():
+		var zr = []
+		var Q = []
+		var zt: float = tu[0]
+		while zt <= float(tu[1]) + 0.001:
+			zr.append(zt)
+			var f = T.frame(zt)
+			var cc: Vector3 = f.c + f.uu * 0.4
+			var row = [cc + f.rr * -(R + 12.0) + Vector3.UP * -5.0]
+			for k in range(NA + 1):
+				var a = lerpf(-PI * 0.63, PI * 0.63, float(k) / NA)
+				var edge = minf(minf(zt - float(tu[0]), float(tu[1]) - zt) / 6.0, 1.0)   # an den Portalen flacher
+				var rad = R + 1.4 + (3.2 + 1.6 * sin(zt * 0.071 + k * 0.4)) * pow(maxf(cos(a * 0.85), 0.0), 1.3) * (0.35 + 0.65 * edge)
+				rad += 0.55 * sin(zt * 0.43 + k * 1.7) * sin(k * 0.9 + zt * 0.13)
+				row.append(cc + (f.rr * sin(a) + f.uu * cos(a)) * rad)
+			row.append(cc + f.rr * (R + 12.0) + Vector3.UP * -5.0)
+			Q.append(row)
+			zt += 1.0
+		var ccs = []
+		for zq in zr:
+			var f2 = T.frame(zq)
+			ccs.append(f2.c + f2.uu * 0.4)
+		_grid_mesh("mrock", Q, zr, func(i, j): return (Q[i][j] as Vector3) - (ccs[i] as Vector3), 0.2)
+		# Stirnseiten zwischen Röhre und Fels
+		for e in [0, 1]:
+			var ze: float = tu[e]
+			var f = T.frame(ze)
+			var cc: Vector3 = f.c + f.uu * 0.4
+			var outer: Array = Q[0 if e == 0 else Q.size() - 1]
+			st_z = ze
+			var st = _st("pmetal")
+			for k in range(outer.size() - 1):
+				var ia = _moon_inner(f, cc, R, am, k, outer.size(), NA)
+				var ib = _moon_inner(f, cc, R, am, k + 1, outer.size(), NA)
+				_quad(st, ia, outer[k], outer[k + 1], ib, f.fw * (-1.0 if e == 0 else 1.0))
+			_ring("pmetal", ze + (0.3 if e == 0 else -0.3), R + 0.15, 0.4, 0.3, am, 30)
+			_ring("neonL" if e == 0 else "neonR", ze + (-0.08 if e == 0 else 0.08), R + 0.02, 0.4, 0.07, am, 40)
+	# Stelzen unter der gläsernen Röhre (über dem großen Krater)
+	var zp = float(T.PIPE_M[0]) + 6.0
+	while zp < float(T.PIPE_M[1]) - 3.0:
+		var f = T.frame(zp)
+		var bot: Vector3 = f.c - f.uu * 0.12
+		var gy = _moon_ground_at(bot.x, zp) - 1.0
+		if bot.y - gy > 0.5:
+			_wbox("pmetal", zp, Vector3(bot.x, 0.5 * (bot.y + gy), bot.z), 0.32, 0.5 * (bot.y - gy), 0.32)
+			_wbox("pmetal", zp, Vector3(bot.x, bot.y - 0.25, bot.z), 1.8, 0.18, 0.35)   # Querträger
+		zp += 11.0
+	mats["mground"] = _shader_mat(MGROUND_CODE)
+	mats.mground.set_shader_parameter("nt", _moon_noise(0.012, 5, 7.0, 3))
+	mats.mground.set_shader_parameter("nt2", _moon_noise(0.03, 3, 4.0, 11))
+	mats["mrock"] = _moon_rock_mat(1.0)
+	mats["pmetal"] = _metal(Color(0.32, 0.33, 0.35), 0.42, 0.7)
+
+
+# Punkt auf der Röhrenwand passend zum k-ten Punkt der Felsreihe (Füße: Fahrbahnrand)
+func _moon_inner(f: Dictionary, cc: Vector3, R: float, am: float, k: int, n: int, NA: int) -> Vector3:
+	if k == 0:
+		return cc - f.rr * R - f.uu * 0.55
+	if k == n - 1:
+		return cc + f.rr * R - f.uu * 0.55
+	var a = clampf(lerpf(-PI * 0.63, PI * 0.63, float(k - 1) / NA), -am, am)
+	return cc + (f.rr * sin(a) + f.uu * cos(a)) * R
+
+
+func _mmesh(par: Node3D, mesh: Mesh, mat: Material, xf: Transform3D, shadow := true) -> MeshInstance3D:
+	var mi = MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.transform = xf
+	if not shadow:
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	par.add_child(mi)
+	return mi
+
+
+# Stab zwischen zwei Punkten
+func _strut(par: Node3D, a: Vector3, b: Vector3, r: float, mat: Material) -> void:
+	var cm = CylinderMesh.new()
+	cm.top_radius = r
+	cm.bottom_radius = r
+	cm.height = a.distance_to(b)
+	cm.radial_segments = 6
+	cm.rings = 1
+	var y = (b - a).normalized()
+	var x = y.cross(Vector3.UP if absf(y.y) < 0.95 else Vector3.RIGHT).normalized()
+	_mmesh(par, cm, mat, Transform3D(Basis(x, y, x.cross(y)), 0.5 * (a + b)))
+
+
+func _mat(c: Color, metal: float, rough: float, emit := Color.BLACK, ee := 0.0) -> StandardMaterial3D:
+	var m = StandardMaterial3D.new()
+	m.albedo_color = c
+	m.metallic = metal
+	m.roughness = rough
+	if ee > 0.0:
+		m.emission_enabled = true
+		m.emission = emit
+		m.emission_energy_multiplier = ee
+	return m
+
+
+# Basis, deren y-Achse in Richtung dir zeigt
+func _basis_y(dir: Vector3) -> Basis:
+	var y = dir.normalized()
+	var x = Vector3.UP.cross(y).normalized() if absf(y.y) < 0.98 else Vector3.RIGHT
+	return Basis(x, y, x.cross(y))
+
+
+# Parabolspiegel (Schüssel nach +y), Rand bei Radius rd, Tiefe dp
+func _dish_mesh(rd: float, dp: float) -> ArrayMesh:
+	var st = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var NR = 10
+	var NS = 36
+	var pts = []
+	for i in range(NR + 1):
+		var r = rd * float(i) / NR
+		var row = []
+		for j in range(NS + 1):
+			var a = TAU * j / NS
+			row.append(Vector3(cos(a) * r, dp * pow(r / rd, 2.0), sin(a) * r))
+		pts.append(row)
+	for i in range(NR):
+		for j in range(NS):
+			var a: Vector3 = pts[i][j]
+			var b: Vector3 = pts[i + 1][j]
+			var c: Vector3 = pts[i + 1][j + 1]
+			var d: Vector3 = pts[i][j + 1]
+			for v in [a, b, c, a, c, d]:
+				st.set_uv(Vector2(v.x, v.z) / rd)
+				st.add_vertex(v)
+	st.index()
+	st.generate_normals()
+	return st.commit()
+
+
+var moon_props: Node3D
+
+
+# Kulisse: Landestelle mit Mondfähre und Flagge, Kuppeln der Mondbasis, Solarfelder, Station mit riesigem Parabolspiegel,
+# Hinweisschilder an der Gabelung. Einmal gebaut, je Runde eine Kopie.
+func _moon_build() -> void:
+	var root = Node3D.new()
+	var gold = _mat(Color(0.86, 0.62, 0.2), 1.0, 0.32)
+	gold.normal_enabled = true
+	gold.normal_texture = _moon_noise(0.04, 3, 10.0, 5)
+	gold.normal_scale = 0.8
+	gold.uv1_scale = Vector3(2, 2, 2)
+	var silver = _mat(Color(0.72, 0.73, 0.75), 0.75, 0.38)
+	var white = _mat(Color(0.86, 0.86, 0.84), 0.15, 0.55)
+	white.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var dark = _mat(Color(0.05, 0.05, 0.06), 0.6, 0.4)
+	var panel = _mat(Color(0.03, 0.06, 0.16), 0.9, 0.18)
+	var beacon = _shader_mat("""
+shader_type spatial;
+render_mode unshaded,shadows_disabled;
+uniform vec3 c=vec3(1.,.15,.1);uniform float ph=0.;
+void fragment(){ALBEDO=c*(.15+5.*step(.82,fract(TIME*.7+ph)));}""")
+	# Landestelle (links am Start)
+	var lz0 = 54.0
+	var lc = _moon_ctx(lz0)
+	var lx = float(lc.cx) - 17.0
+	var ly = _moon_ground(lc, -17.0)
+	var lm = Node3D.new()
+	lm.position = Vector3(lx, ly, lz0)
+	lm.rotation.y = 0.5
+	root.add_child(lm)
+	var oct = CylinderMesh.new()
+	oct.top_radius = 1.75
+	oct.bottom_radius = 1.75
+	oct.height = 1.4
+	oct.radial_segments = 8
+	oct.rings = 1
+	_mmesh(lm, oct, gold, Transform3D(Basis(), Vector3(0, 1.75, 0)))
+	for q in range(4):
+		var a = PI * 0.25 + q * PI * 0.5
+		var top = Vector3(cos(a) * 1.5, 2.1, sin(a) * 1.5)
+		var foot = Vector3(cos(a) * 3.1, 0.12, sin(a) * 3.1)
+		_strut(lm, top, foot, 0.08, silver)
+		_strut(lm, Vector3(cos(a) * 1.6, 1.15, sin(a) * 1.6), foot.lerp(top, 0.35), 0.05, silver)
+		var pad = CylinderMesh.new()
+		pad.top_radius = 0.42
+		pad.bottom_radius = 0.48
+		pad.height = 0.14
+		pad.radial_segments = 10
+		_mmesh(lm, pad, silver, Transform3D(Basis(), foot))
+	var asc = BoxMesh.new()
+	asc.size = Vector3(2.3, 1.7, 2.1)
+	_mmesh(lm, asc, silver, Transform3D(Basis(), Vector3(0, 3.3, 0)))
+	var asc2 = BoxMesh.new()
+	asc2.size = Vector3(1.4, 1.0, 1.0)
+	_mmesh(lm, asc2, white, Transform3D(Basis(Vector3.UP, 0.785), Vector3(0, 4.3, -0.3)))
+	var win = BoxMesh.new()
+	win.size = Vector3(0.5, 0.4, 0.05)
+	for sx in [-0.45, 0.45]:
+		_mmesh(lm, win, dark, Transform3D(Basis(Vector3.RIGHT, -0.3), Vector3(sx, 3.6, 1.07)))
+	var ant = BoxMesh.new()
+	ant.size = Vector3(0.06, 1.2, 0.06)
+	_mmesh(lm, ant, silver, Transform3D(Basis(), Vector3(0.8, 4.6, -0.6)))
+	var smd = _dish_mesh(0.55, 0.18)
+	_mmesh(lm, smd, white, Transform3D(_basis_y(Vector3(0.4, 0.8, 0.5)), Vector3(0.8, 5.2, -0.6)))
+	# Flagge – Stange, Querstange oben, Tuch mit Sternen und Streifen
+	var fl = Node3D.new()
+	var fx0 = float(lc.cx) - 11.5
+	fl.position = Vector3(fx0, _moon_ground(lc, -11.5), lz0 - 4.0)
+	fl.rotation.y = -0.85
+	root.add_child(fl)
+	_strut(fl, Vector3(0, -0.3, 0), Vector3(0, 3.9, 0), 0.045, silver)
+	_strut(fl, Vector3(0, 3.85, 0), Vector3(2.0, 3.85, 0), 0.025, silver)
+	var fq = QuadMesh.new()
+	fq.size = Vector2(2.0, 1.2)
+	var fmat = _shader_mat("""
+shader_type spatial;
+render_mode cull_disabled;
+void fragment(){
+	vec2 u=UV;
+	float s=step(.5,fract(u.y*6.5));
+	vec3 c=mix(vec3(.7,.06,.1),vec3(.92),s);
+	if(u.x<.4&&u.y<.54){
+		vec2 g=vec2(u.x/.4*6.,u.y/.54*5.);vec2 gi=floor(g);vec2 gf=fract(g)-.5;
+		float st=1.-smoothstep(.13,.2,length(gf));
+		vec2 g2=g+.5;vec2 gf2=fract(g2)-.5;float inn=step(.5,g2.x)*step(g2.x,6.)*step(.5,g2.y)*step(g2.y,5.);
+		st=max(st,(1.-smoothstep(.13,.2,length(gf2)))*inn);
+		c=mix(vec3(.05,.1,.32),vec3(.95),st);
+	}
+	// leichte Falten (das Tuch hängt an der Querstange)
+	float w=.85+.15*sin(u.x*19.+u.y*2.)*sin(u.x*7.+1.);
+	ALBEDO=c*w;ROUGHNESS=.8;
+}""")
+	_mmesh(fl, fq, fmat, Transform3D(Basis(), Vector3(1.0, 3.22, 0)))
+	# Mondbasis: Kuppeln mit leuchtendem Fensterband, verbunden durch Röhren (rechts, hinter der ersten Kurve)
+	var dome_glass = _mat(Color(0.2, 0.28, 0.36), 0.85, 0.08)
+	var band = _mat(Color(0.1, 0.1, 0.1), 0.0, 1.0, Color(1.0, 0.82, 0.55), 3.0)
+	var prev_d = Vector3.ZERO
+	for di in range(3):
+		var dz = 122.0 + di * 15.0
+		var dc = _moon_ctx(dz)
+		var off = 26.0 + di * 9.0 + (4.0 if di == 1 else 0.0)
+		var dp = Vector3(float(dc.cx) + off, _moon_ground(dc, off) - 0.4, dz)
+		var rad = 5.5 - di * 1.0
+		var sm = SphereMesh.new()
+		sm.radius = rad
+		sm.height = rad
+		sm.is_hemisphere = true
+		sm.radial_segments = 28
+		sm.rings = 10
+		_mmesh(root, sm, dome_glass, Transform3D(Basis(), dp))
+		var bm = CylinderMesh.new()
+		bm.top_radius = rad + 0.06
+		bm.bottom_radius = rad + 0.12
+		bm.height = 0.5
+		bm.radial_segments = 28
+		_mmesh(root, bm, band, Transform3D(Basis(), dp + Vector3(0, 0.75, 0)), false)
+		_mmesh(root, _lowsphere(0.18, 8, 5), beacon, Transform3D(Basis(), dp + Vector3(0, rad + 0.15, 0)), false)
+		if di > 0:
+			_strut(root, prev_d + Vector3(0, 1.1, 0), dp + Vector3(0, 1.1, 0), 0.9, white)
+		prev_d = dp
+	# Solarfelder neben der Startgeraden (rechts)
+	for si in range(8):
+		var sz = 26.0 + si * 6.5
+		var sc = _moon_ctx(sz)
+		for sj in range(2):
+			var off = 15.0 + sj * 5.5
+			var sp = Vector3(float(sc.cx) + off, _moon_ground(sc, off) + 1.1, sz)
+			var pb = BoxMesh.new()
+			pb.size = Vector3(4.2, 0.06, 2.0)
+			_mmesh(root, pb, panel, Transform3D(Basis(Vector3(0, 0, 1), 0.45), sp))
+			_strut(root, sp + Vector3(0, -0.05, 0), Vector3(sp.x, sp.y - 1.6, sp.z), 0.06, silver)
+	# Station mit riesigem Parabolspiegel, auf die Erde gerichtet (rechts neben dem Krater, gut zu sehen aus der Röhre)
+	var dz0 = 392.0
+	var dcx = _moon_ctx(dz0)
+	var doff = 58.0
+	var dg = Vector3(float(dcx.cx) + doff, _moon_ground(dcx, doff), dz0)
+	var tw = CylinderMesh.new()
+	tw.top_radius = 1.0
+	tw.bottom_radius = 1.8
+	tw.height = 11.0
+	tw.radial_segments = 12
+	_mmesh(root, tw, white, Transform3D(Basis(), dg + Vector3(0, 5.5, 0)))
+	var hb = BoxMesh.new()
+	hb.size = Vector3(9.0, 3.4, 6.0)
+	_mmesh(root, hb, silver, Transform3D(Basis(), dg + Vector3(0, 1.4, 0)))
+	var hw = _mat(Color(0.1, 0.1, 0.1), 0.0, 1.0, Color(0.55, 0.85, 1.0), 2.5)
+	var hwm = BoxMesh.new()
+	hwm.size = Vector3(9.05, 0.35, 6.05)
+	_mmesh(root, hwm, hw, Transform3D(Basis(), dg + Vector3(0, 2.2, 0)), false)
+	var E = MOON_EARTH
+	var db = _basis_y(E)
+	var dctr = dg + Vector3(0, 11.5, 0)
+	var rd = 14.0
+	var ddp = 3.6
+	_mmesh(root, _dish_mesh(rd, ddp), white, Transform3D(db, dctr))
+	var F = rd * rd / (4.0 * ddp)
+	var focus = dctr + E * (F * 0.92)
+	for q in range(3):
+		var a = TAU * q / 3.0 + 0.3
+		var rim: Vector3 = dctr + db * Vector3(cos(a) * rd * 0.92, ddp * 0.85, sin(a) * rd * 0.92)
+		_strut(root, rim, focus, 0.12, silver)
+	var feed = CylinderMesh.new()
+	feed.top_radius = 0.35
+	feed.bottom_radius = 0.6
+	feed.height = 1.6
+	_mmesh(root, feed, silver, Transform3D(db, focus))
+	_mmesh(root, _lowsphere(0.25, 8, 5), beacon, Transform3D(Basis(), focus + E * 1.0), false)
+	_mmesh(root, _lowsphere(0.3, 8, 5), beacon, Transform3D(Basis(), dg + Vector3(0, 3.4, 0)), false)
+	# zweiter, kleinerer Spiegel links an der Gabelung
+	var d2z = 548.0
+	var d2c = _moon_ctx(d2z)
+	var d2 = Vector3(float(d2c.cx) - 34.0, _moon_ground(d2c, -34.0), d2z)
+	var tw2 = CylinderMesh.new()
+	tw2.top_radius = 0.5
+	tw2.bottom_radius = 0.9
+	tw2.height = 5.0
+	_mmesh(root, tw2, white, Transform3D(Basis(), d2 + Vector3(0, 2.5, 0)))
+	var b2 = _basis_y(Vector3(0.5, 0.75, 0.6))
+	_mmesh(root, _dish_mesh(5.0, 1.4), white, Transform3D(b2, d2 + Vector3(0, 5.3, 0)))
+	# Schilder vor der Gabelung: links sicher, rechts schnell
+	for sd in [-1.0, 1.0]:
+		var zl = T.D0 - 7.0
+		var lat = T.lane_l(T.D0 + 20.0) if sd < 0 else T.lane_r(T.D0 + 20.0)
+		var f = T.frame(zl)
+		var lb = Label3D.new()
+		lb.text = "◄  SAFE" if sd < 0 else "FAST  ►"
+		lb.font = ThemeDB.fallback_font
+		lb.font_size = 110
+		lb.pixel_size = 0.008
+		lb.outline_size = 18
+		var lcol: Color = CY if sd < 0 else MG
+		lb.modulate = Color(lcol.r * 1.6, lcol.g * 1.6, lcol.b * 1.6, 1.0)
+		lb.outline_modulate = Color(0, 0, 0, 0.75)
+		lb.shaded = false
+		lb.double_sided = false
+		lb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		lb.transform = Transform3D(Basis(Vector3.UP, PI), f.c + f.uu * 2.35 + f.rr * lat * 0.75)
+		root.add_child(lb)
+	# Neonleiste über den Schildern: Brücke quer über die Fahrbahn
+	moon_props = root
+	for n in laps:
+		n.add_child(root.duplicate())
+	root.queue_free()
+
+
+# leises Grundrauschen der Station statt Stadtlärm (selbst erzeugt, nahtlose Schleife)
+func _moon_amb() -> AudioStreamWAV:
+	var rate = 22050
+	var n = rate * 4
+	var fade = 4000
+	var buf = PackedFloat32Array()
+	buf.resize(n + fade)
+	var b = 0.0
+	var b2 = 0.0
+	var rng = RandomNumberGenerator.new()
+	rng.seed = 7
+	for i in range(n + fade):
+		b = b * 0.996 + rng.randf_range(-1.0, 1.0) * 0.045
+		b2 = b2 * 0.9 + b * 0.1
+		var t = float(i) / rate
+		buf[i] = b2 * 0.9 + 0.05 * sin(TAU * 55.0 * t) + 0.03 * sin(TAU * 110.0 * t + 0.3) + 0.012 * sin(TAU * 220.0 * t)
+	for i in range(fade):
+		var k = float(i) / fade
+		buf[i] = buf[i] * k + buf[n + i] * (1.0 - k)
+	var data = PackedByteArray()
+	data.resize(n * 2)
+	for i in range(n):
+		data.encode_s16(i * 2, int(clampf(buf[i], -1.0, 1.0) * 32767.0 * 0.8))
+	var w = AudioStreamWAV.new()
+	w.format = AudioStreamWAV.FORMAT_16_BITS
+	w.mix_rate = rate
+	w.stereo = false
+	w.data = data
+	return w
+
+
+
 # ---------------------------------------------------------------- Hochhäuser neben der Strecke (eine Instanz-Liste, Fenster im Shader)
 func _build_city() -> void:
+	if _moon():
+		_moon_build()
+		return
 	if _jungle():
 		_jungle_build()
 		return
@@ -8379,7 +9128,7 @@ var shield_hits = []
 func _props_make() -> void:
 	props.clear()
 	props0.clear()
-	if _jungle() or T.S:
+	if _jungle() or _moon() or T.S:
 		return
 	for k in ["b", "c"]:
 		var pth = "res://city/%s.glb" % ("barrel" if k == "b" else "cone")
@@ -10025,7 +10774,7 @@ func _menu() -> void:
 	title.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	title.offset_top = 170
 	root.add_child(title)
-	var sub = _lbl("3D  ·  NEON NIGHT", 28)
+	var sub = _lbl("3D  ·  MOON BASE" if _moon() else "3D  ·  NEON NIGHT", 28)
 	sub.modulate = Color(1, 1, 1, 0.6)
 	sub.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	sub.offset_top = 290
@@ -10276,7 +11025,7 @@ func _menu() -> void:
 	lcol.add_child(lr)
 	ui.look = []
 	for q in range(3):
-		var b = _btn(["Color", "Noir", "Jungle"][q])
+		var b = _btn(["Color", "Noir", "Moon"][q])
 		b.add_theme_font_size_override("font_size", 30)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.toggle_mode = true
@@ -11049,7 +11798,7 @@ func _wzp(k: int) -> float:
 # gibt es das Feld auf der Strecke wirklich? (nicht am Start, nicht über der Sprunglücke)
 func _pad_ok(z: float) -> bool:
 	var zl = fposmod(z - 20.0, 700.0) + 20.0
-	return zl >= 25.0 and zl <= 715.0 and not T.gap(zl + 1.0)
+	return zl >= 25.0 and zl <= 715.0 and not T.gap(zl + 1.0) and not T.in_fork(zl, 4.0) and not T.gap(zl + 3.0) and not T.gap(zl)
 
 
 func _wpx0(k: int) -> float:
@@ -13064,7 +13813,7 @@ func _ai_weapons(o: Dictionary, dt: float, racing: bool) -> void:
 			# Licht aus, sobald jemand in der Nähe ist (vor oder hinter ihm)
 			for x in ships:
 				if x.idx != o.idx and not x.out and absf(x.z - o.z) < 35.0:
-					_blackout(o, 10.0 if sup else 5.5)
+					_blackout(o, 3.0, false, 0.1 if sup else 0.0)
 					o.wpn = ""
 					break
 		_:
@@ -13277,18 +14026,21 @@ func _fire_w(g: Dictionary, w: String, sup: bool) -> void:
 			g.sauto = sup
 			_snd("shield")
 		"blk":
-			_blackout(g, 10.0 if sup else 5.5)
+			_blackout(g, 3.0, false, 0.1 if sup else 0.0)
 
 
 # EMP (früher Blackout, John): ein elektromagnetischer Puls stört alle Gegner des Schützen – ihre Anzeigen spinnen,
 # das Bild wird etwas dunkler und flackert, und solange er wirkt, lässt sich keine Waffe abfeuern.
 # Der Schütze selbst bleibt verschont (sein Bild bleibt normal). Keine Dämonen mehr.
-func _blackout(src: Dictionary, dur: float, mega := false) -> void:
+# Alle EMPs wirken 3 s; Super-EMP macht zusätzlich 10 %, MEGA-EMP 25 % Schaden (John).
+func _blackout(src: Dictionary, dur: float, mega := false, dmg := 0.0) -> void:
 	_snd("blackout", 2.0)
 	for x in ships:
 		if x.idx == src.idx or x.out:
 			continue
 		x.blk = maxf(float(x.get("blk", 0.0)), dur)
+		if dmg > 0.0:
+			_dmg(x, dmg, int(src.idx), "emp", true)
 		if x.idx == 0:
 			_msg("EMP", Color(0.55, 0.85, 1.0))
 			_vib(80, 0.7)
@@ -13524,8 +14276,8 @@ func _fire_mega(g: Dictionary, w: String) -> void:
 			g.mshield = 8.0
 			_snd("shield")
 		"blk":
-			# MEGA-EMP: 10 s gestört
-			_blackout(g, 10.0, true)
+			# MEGA-EMP: 3 s gestört und 25 % Schaden (John)
+			_blackout(g, 3.0, true, 0.25)
 		"wand":
 			# zwei Barrieren hintereinander: bremsen deutlich, je 20 % Schaden (zusammen 40 %)
 			for dz in [20.0, 30.0]:
@@ -16855,7 +17607,7 @@ func _kc_free_d(z: float, dir: float, base: float) -> float:
 		var d = base + dd
 		var lz = T.lz(z + d * dir)
 		var ok = true
-		for rz in ([] if _jungle() else T.RINGS):
+		for rz in ([] if _jungle() else T.rings()):
 			if absf(lz - float(rz)) < 2.4:
 				ok = false
 				break
@@ -17661,7 +18413,9 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 					s.slow = minf(s.slow, 0.9)
 	# Leitplanke: weich parallel ausrichten, etwas bremsen
 	var ml = T.lim(s.z) - 0.3
-	if T.pipe_full(s.z):
+	if T.M and T.fk(s.z) > 0.001:
+		_fork_clamp(s, dt, racing, is_p)
+	elif T.pipe_full(s.z):
 		# geschlossene Röhre: keine Bande, einmal rundherum kommt man auf der anderen Seite wieder an
 		var circ = TAU * T.PR
 		if absf(s.lat) > circ * 0.5:
@@ -17695,6 +18449,170 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 			_snd("boost", -3.0)
 			_vib(55, 1.0)
 			get_tree().create_timer(0.09).timeout.connect(func(): _vib(140, 0.6))
+	if T.M:
+		_fork_fx(s, dt, racing, is_p)
+
+
+# ---------------------------------------------------------------- Mond: Gabelung
+# Fahrbahnränder und Felsrücken in der Mitte. Der Rücken wächst als flacher Keil aus der Fahrbahn: wer mittig fährt,
+# wird sanft auf die Seite geschoben, auf der er gerade ist – nie frontal dagegen.
+func _fork_clamp(s: Dictionary, dt: float, racing: bool, is_p: bool) -> void:
+	var el = T.edge_l(s.z) + 0.3
+	var er = T.edge_r(s.z) - 0.3
+	var d = T.dv(s.z)
+	var hit = false
+	if s.lat < el:
+		s.lat = el
+		hit = true
+	elif s.lat > er:
+		s.lat = er
+		hit = true
+	if d > 0.001:
+		var inner = d + 0.32
+		if absf(s.lat) < inner:
+			var sg = signf(s.lat)
+			if absf(s.lat) < 0.02:
+				sg = signf(float(s.psi)) if absf(float(s.psi)) > 0.001 else (1.0 if int(s.idx) % 2 == 0 else -1.0)
+			# Keil: weich zur Seite tragen (wie die Röhrenränder), erst an der vollen Wand ein kleiner Stoß
+			s.lat = sg * inner
+			s.vpsi -= s.vpsi * minf(1.0, dt * 4.0)
+			if T.dvk(s.z) > 0.85 and not s.air:
+				s.psi -= s.psi * minf(1.0, dt * 5.0)
+				if race_t - s.hitT > 0.45 and racing:
+					s.hitT = race_t
+					s.slow = minf(s.slow, 0.85)
+					if is_p:
+						_snd("zap", -6.0, randf_range(0.9, 1.1))
+						_vib(35, 0.4)
+	if hit and not s.air:
+		s.psi -= s.psi * minf(1.0, dt * 6.0)
+		s.vpsi -= s.vpsi * minf(1.0, dt * 6.0)
+		if s.shield > 0.0 and racing:
+			if race_t - s.hitT > 0.45:
+				s.hitT = race_t
+				_shield_ping(s)
+		elif race_t - s.hitT > 0.45 and racing:
+			s.hitT = race_t
+			s.slow = minf(s.slow, 0.65)
+			if is_p:
+				_snd("zap", -2.0, randf_range(0.9, 1.1))
+				_vib(45, 0.6)
+
+
+# schneller Weg (rechts): Boost-Felder auf der Ideallinie, Mondstaub links und rechts davon bremst
+func _fork_fx(s: Dictionary, dt: float, racing: bool, is_p: bool) -> void:
+	var zl = T.lz(s.z)
+	if not racing or s.air or zl < T.F0 or zl > T.F1:
+		return
+	var lr = T.lane_r(s.z)
+	if s.lat > T.dv(s.z) and zl >= FDUST[0] and zl <= FDUST[1]:
+		if absf(s.lat - lr) > T.DUST:
+			s.slow = minf(s.slow, 0.8)
+			if is_p:
+				shake = maxf(shake, 0.12)
+				if fposmod(race_t, 0.22) < dt:
+					_vib(18, 0.35)
+	for i in range(T.FBZ.size()):
+		var fz = (zl - float(T.FBZ[i])) / 35.0
+		if fz >= 0.0 and fz < 0.08 and absf(s.lat - lr) < FPAD_HW and int(s.get("fbK", -1)) != i + int(floor((s.z - 20.0) / 700.0)) * 10:
+			s.fbK = i + int(floor((s.z - 20.0) / 700.0)) * 10
+			s.boost = 1.0
+			if is_p:
+				_snd("boost", -3.0)
+				_vib(55, 1.0)
+
+
+const FDUST = [492.0, 568.0]
+const FPAD_HW = 0.55
+
+
+func _fork_build() -> void:
+	var TW = T.TW
+	var hf = func(zq, o):
+		# Felsrücken: niedrig an der Spitze, dann hoch und unregelmäßig
+		var k = clampf(T.dvk(zq) * 1.6, 0.0, 1.0)
+		return o + (0.45 + 2.9 * k + (0.5 * sin(zq * 0.61) + 0.35 * sin(zq * 1.73 + 1.0)) * k) * (1.0 if o >= 0.0 else 0.0)
+	var dvn = func(zq, o): return -T.dv(zq) - o
+	var dvp = func(zq, o): return T.dv(zq) + o
+	out_n = true
+	for sd in [-1.0, 1.0]:
+		var f0 = dvn.bind(0.0) if sd < 0 else dvp.bind(0.0)
+		_strip("wall", T.D0, T.D1, f0, f0, -0.06, 0.46)
+		_strip("mrock", T.D0, T.D1, f0, f0, 0.46, hf.bind(0.0))
+		var fn = dvn.bind(0.012) if sd < 0 else dvp.bind(0.012)
+		_strip("neonL" if sd < 0 else "neonR", T.D0, T.D1, fn, fn, 0.30, 0.36)
+	out_n = false
+	_strip("mrock", T.D0, T.D1, dvn.bind(0.0), dvp.bind(0.0), hf.bind(0.0), hf.bind(0.0))
+	# Mondstaub am schnellen Weg (links und rechts der Ideallinie)
+	var lr = func(zq, o): return T.lane_r(zq) + o
+	_strip("mdust", FDUST[0], FDUST[1], dvp.bind(0.0), lr.bind(-T.DUST), 0.012, 0.012)
+	_strip("mdust", FDUST[0], FDUST[1], lr.bind(T.DUST), func(zq): return T.edge_r(zq), 0.012, 0.012)
+	# Boost-Felder auf der Ideallinie
+	for fz in T.FBZ:
+		var lc = T.lane_r(fz + 1.5)
+		_strip("pad", fz, fz + 3.0, lc - FPAD_HW, lc + FPAD_HW, 0.013, 0.013)
+	# Leitpfeile vor der Spitze: links „sicher“, rechts „schnell“
+	_uvstrip("fchev", T.D0 - 16.0, T.D0 + 2.0, -1.9, 1.9, 0.011)
+	mats["mrock"] = _moon_rock_mat(1.0)
+	mats["mdust"] = _shader_mat("""
+shader_type spatial;
+render_mode cull_disabled;
+float h21(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+float vn(vec2 p){vec2 i=floor(p);vec2 f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h21(i),h21(i+vec2(1.,0.)),f.x),mix(h21(i+vec2(0.,1.)),h21(i+vec2(1.)),f.x),f.y);}
+varying vec3 wp;
+void vertex(){wp=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;}
+void fragment(){
+	// feiner grauer Mondstaub, körnig, mit Riffeln quer zur Fahrtrichtung
+	float n=vn(wp.xz*3.)*.6+vn(wp.xz*11.)*.4;
+	float rp=.5+.5*sin(wp.z*7.+vn(wp.xz*.8)*6.);
+	vec3 c=mix(vec3(.32,.31,.3),vec3(.55,.54,.52),n*.7+rp*.3);
+	c*=.85+.3*step(.985,h21(floor(wp.xz*40.)));
+	ALBEDO=c;ROUGHNESS=1.;METALLIC=0.;SPECULAR=.2;
+	EMISSION=vec3(1.,.5,.12)*.12*(1.-smoothstep(.0,.12,abs(fract(wp.z*.25)-.5)-.38));
+}""")
+	mats["fchev"] = _shader_mat("""
+shader_type spatial;
+render_mode unshaded,cull_disabled,blend_add,depth_draw_never,shadows_disabled;
+uniform vec3 ca=vec3(.35,.85,1.);uniform vec3 cb=vec3(1.,.5,.12);
+void fragment(){
+	// Pfeile laufen von der Mitte nach außen: links (sicher) kühl-weiß, rechts (schnell) orange
+	float x=UV.x*2.-1.;float s=sign(x);float ax=abs(x);
+	float q=fract(ax*2.2-UV.y*3.+TIME*1.6);
+	float ch=1.-smoothstep(.0,.08,abs(q-.5+abs(fract(UV.y*6.)-.5)*.9)-.1);
+	float fade=smoothstep(0.,.25,UV.y)*smoothstep(1.,.75,UV.y)*smoothstep(.05,.2,ax)*smoothstep(1.,.85,ax);
+	ALBEDO=(s<0.?ca:cb)*ch*fade*1.6;
+}""")
+	mats.fchev.set_shader_parameter("ca", _v3(CY))
+	mats.fchev.set_shader_parameter("cb", _v3(MG))
+
+
+# Streifen mit Texturkoordinaten: u quer (0…1), v längs (0…1)
+func _uvstrip(key: String, z0: float, z1: float, la: float, lb: float, h: float) -> void:
+	var z = z0
+	var prev = []
+	while z <= z1 + 0.001:
+		var fa = T.sframe(z, la)
+		var fb = T.sframe(z, lb)
+		var row = [fa.c + fa.uu * h, fb.c + fb.uu * h]
+		var v = (z - z0) / (z1 - z0)
+		if prev.size() > 0:
+			st_z = z - 0.25
+			keep_wind = true
+			_quad(_st(key), prev[0], row[0], row[1], prev[1], fa.uu, Vector2(0.0, pv), Vector2(0.0, v), Vector2(1.0, v), Vector2(1.0, pv))
+			keep_wind = false
+		prev = row
+		pv = v
+		z += 0.5
+
+
+var pv = 0.0
+
+
+# Gegner an der Gabelung: gerade Nummern nehmen den schnellen Weg (genau auf der Ideallinie), ungerade den sicheren
+func _ai_fork_lane(o: Dictionary, zq: float) -> float:
+	if int(o.get("ai", 0)) % 2 == 0:
+		return T.lane_r(zq)
+	return T.lane_l(zq) + clampf(float(o.lane), -0.8, 0.8)
 
 
 # Gegner fahren ruhig: eigene Spur, sanft zur Kurvenaußenseite (Boost-Felder), Regler auf Wunsch-Querbewegung statt Pendeln
@@ -17705,6 +18623,8 @@ func _ai_inp(o: Dictionary, t: float, dt: float) -> float:
 	var tg = o.lane + signf(d2) * minf(0.5, absf(d2) * 45.0)
 	if T.pipe_k(zz + 14.0) > 0.9:
 		tg = 0.75 * PI * T.PR * sin(zz * 0.03 + float(o.ai) * 1.7)   # in der Röhre: Gegner kreisen an Wände und Decke
+	if T.M and (T.fk(zz + 14.0) > 0.0 or T.fk(zz) > 0.0):
+		tg = _ai_fork_lane(o, zz + 14.0) if T.fk(zz + 14.0) > 0.0 else _ai_fork_lane(o, zz)
 	var bk = float(o.get("blk", 0.0))
 	if bk > 0.0:
 		# geblendet: schlingert unsicher hin und her und trifft öfter die Bande
@@ -18018,7 +18938,7 @@ const REC_PATH = "user://records.cfg"
 
 
 func _rec_key() -> String:
-	return "speed%d" % int(round(float(cfg.speed) * 100.0)) + ("x" if T.X else "") + ("" if T.LAPS == 3 else "_l%d" % T.LAPS)   # Extreme und 5-Runden-Rennen haben eigene Bestenlisten
+	return "speed%d" % int(round(float(cfg.speed) * 100.0)) + ("x" if T.X else "") + ("m" if T.M else "") + ("" if T.LAPS == 3 else "_l%d" % T.LAPS)   # Extreme und 5-Runden-Rennen haben eigene Bestenlisten
 
 
 const REC_N = 8   # Plätze je Liste (auf der Ergebnistafel als zwei Seiten à vier)
@@ -19770,10 +20690,10 @@ func _tunnel(dt: float) -> void:
 		k = 0.0
 	tun_k += (k - tun_k) * (1.0 - exp(-dt / 0.2))
 	# Umgebung nur bei echter Änderung setzen (jedes Setzen schickt die ganze Umgebung neu an den Renderer)
-	var ae = lerpf(0.35 * _newr("amb", 1.0), 0.02, tun_k * (1.0 - 0.85 * chill_gold))   # Golden Hour: Tunnel nicht abdunkeln
+	var ae = lerpf((0.95 if _moon() else 0.35) * _newr("amb", 1.0), 0.02, tun_k * (1.0 - 0.85 * chill_gold))   # Golden Hour: Tunnel nicht abdunkeln
 	if absf(wenv.ambient_light_energy - ae) > 0.0005:
 		wenv.ambient_light_energy = ae
-	var fd = lerpf((0.03 if _jungle() else (0.012 if _noir() else 0.016)) * float(fx.env.fog), 0.0, tun_k)
+	var fd = lerpf((0.03 if _jungle() else (0.012 if _noir() else (0.0035 if _moon() else 0.016))) * float(fx.env.fog), 0.0, tun_k)
 	if absf(wenv.fog_density - fd) > 0.00002:
 		wenv.fog_density = fd
 	var fog_on = float(fx.env.fog) > 0.01
@@ -19783,7 +20703,7 @@ func _tunnel(dt: float) -> void:
 	var be = lerpf(1.0, 0.05, tg)
 	if absf(wenv.background_energy_multiplier - be) > 0.0005:
 		wenv.background_energy_multiplier = be
-	var me = lerpf(lerpf(0.45 * float(fx.env.moon) * _newr("moon", 1.0), 1.7, chill_gold), 0.0, tg)
+	var me = lerpf(lerpf((1.5 if _moon() else 0.45) * float(fx.env.moon) * _newr("moon", 1.0), 1.7, chill_gold), 0.0, tg)
 	if absf(moon.light_energy - me) > 0.0005:
 		moon.light_energy = me
 	_lamps_cull()
@@ -23956,7 +24876,7 @@ func _fin_update(dt: float) -> void:
 				_qf(fin.lbl)
 			if fin.has("sl") and is_instance_valid(fin.sl):
 				_qf(fin.sl)
-			if fin.win and not ships[0].out and not free_ride and not _jungle():
+			if fin.win and not ships[0].out and not free_ride and not _jungle() and not _moon():
 				fin.phase = 5   # Siegerfeier am Ziel, danach die Comic-Seite
 				fin.pt = 0.0
 				_party_start()
