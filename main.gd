@@ -1033,7 +1033,7 @@ func _credits_list() -> Array:
 		c.append(["Music\nJohn · made with Suno", false])
 	c.append(["Voices & sound effects\nElevenLabs", false])
 	c.append(["Textures\nambientCG (CC0)", false])
-	c.append(["“Jungle Tree” by gelmi.com.br\nCC BY 4.0", false])
+	c.append(["Earth maps\nSolar System Scope, CC BY 4.0", false])
 	c.append(["Made with Godot Engine\nprogrammed together with Claude (Anthropic)", false])
 	c.append([LOGO_TXT, true])
 	return c
@@ -2810,6 +2810,9 @@ void sky(){
 		sky_mat.shader.code = MSKY_CODE
 		sky_mat.set_shader_parameter("edir", MOON_EARTH)
 		sky_mat.set_shader_parameter("sdir0", MOON_SUN)
+		sky_mat.set_shader_parameter("etex", load("res://tex/earth_day.jpg"))
+		sky_mat.set_shader_parameter("ctex", load("res://tex/earth_clouds.jpg"))
+		sky_mat.set_shader_parameter("ntex", load("res://tex/earth_night.jpg"))
 	var sky = Sky.new()
 	sky.sky_material = sky_mat
 	var env = Environment.new()
@@ -3958,6 +3961,11 @@ uniform float sb=1.;uniform float st=1.;uniform float sl=1.;uniform float mn=1.;
 uniform float bk=0.;uniform float wsky=0.;uniform float cdy=0.;uniform float gold=0.;uniform vec3 sdir=vec3(0.,.05,1.);
 uniform vec3 edir=vec3(.24,.27,.93);uniform vec3 sdir0=vec3(-.86,.31,.4);
 uniform float er=.15;    // Winkelradius der Erde (bewusst viel größer als in echt – sie soll groß und deutlich sein)
+// Erde: Tag, Wolken, Lichter der Nacht (Solar System Scope, CC BY 4.0)
+uniform sampler2D etex:source_color,filter_linear_mipmap,repeat_enable;
+uniform sampler2D ctex:source_color,filter_linear_mipmap,repeat_enable;
+uniform sampler2D ntex:source_color,filter_linear_mipmap,repeat_enable;
+uniform float lon0=.26;uniform float etl=.38;
 float h21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float h31(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);}
 float vn3(vec3 p){vec3 i=floor(p);vec3 f=fract(p);f=f*f*(3.-2.*f);
@@ -3999,27 +4007,23 @@ void sky(){
 			// künstlerische Freiheit: die Erde wird von vorn-rechts beleuchtet (sonst wäre sie neben der Sonne nur eine Sichel)
 			vec3 SL=normalize(S*.45-EA+vec3(0.,.12,0.));
 			float dl=dot(n,SL);
-			// leicht geneigte Achse, Ansicht so gedreht, dass Kontinente gut zu sehen sind
-			float a=2.2;vec3 q=vec3(n.x*cos(a)-n.z*sin(a),n.y,n.x*sin(a)+n.z*cos(a));
-			float tl=.4;q=vec3(q.x,q.y*cos(tl)-q.z*sin(tl),q.y*sin(tl)+q.z*cos(tl));
-			float land=fb3(q*2.3+vec3(3.1,0.,1.7));
-			float lm=smoothstep(.515,.54,land);
-			float lat=abs(q.y);
-			float dn=fb3(q*6.+7.);
-			vec3 oc=mix(vec3(.008,.05,.2),vec3(.02,.13,.38),smoothstep(.45,.53,land));
-			vec3 lc=mix(vec3(.1,.22,.06),vec3(.5,.41,.25),smoothstep(.35,.6,dn)*smoothstep(.75,.25,lat));
-			vec3 sf=mix(oc,lc,lm);
-			sf=mix(sf,vec3(.88,.92,.96),smoothstep(.8,.88,lat+dn*.12));
-			float cl=smoothstep(.5,.7,fb3(q*4.1+vec3(9.,2.,5.)));
+			// Blick auf Europa und Afrika, die Nordhalbkugel leicht zugeneigt
+			vec3 nl=vec3(dot(n,ex),dot(n,ey),-dot(n,EA));
+			nl=vec3(nl.x,nl.y*cos(etl)+nl.z*sin(etl),-nl.y*sin(etl)+nl.z*cos(etl));
+			float lon=atan(nl.x,nl.z)+lon0;float lat=asin(clamp(nl.y,-1.,1.));
+			vec2 uv=vec2(fract(lon/6.2832+.5),.5-lat/3.14159);
+			vec3 day=textureLod(etex,uv,.5).rgb;
+			float cl=textureLod(ctex,uv,.5).r;
+			vec3 nlc=textureLod(ntex,uv,.5).rgb;
+			float wat=smoothstep(.02,.09,day.b-day.r);
 			float li=smoothstep(-.08,.2,dl);
-			vec3 col=sf*(.1+1.3*max(dl,0.))*li;
-			float gl=pow(max(dot(reflect(-SL,n),-d),0.),60.)*(1.-lm)*(1.-cl);
-			col+=vec3(1.,.95,.85)*gl*.9*li;
-			col=mix(col,vec3(.95,.97,1.)*(.08+1.25*max(dl,0.))*li,cl*.85);
+			vec3 col=day*(.08+1.4*max(dl,0.))*li;
+			float gl=pow(max(dot(reflect(-SL,n),-d),0.),60.)*wat*(1.-cl);
+			col+=vec3(1.,.95,.85)*gl*.8*li;
+			col=mix(col,vec3(.95,.97,1.)*(.05+1.25*max(dl,0.))*li,cl*.9);
 			// Nachtseite: Lichter der Städte
 			float nt=smoothstep(.02,-.18,dl);
-			float ct=step(.86,h31(floor(q*110.)))*lm*(1.-cl)*smoothstep(.75,.3,lat);
-			col+=vec3(1.,.68,.32)*ct*nt*.7;
+			col+=nlc*vec3(1.,.82,.6)*nt*(1.-cl)*1.3;
 			col+=vec3(.25,.5,1.)*.012*nt;
 			// Atmosphäre am Rand, auf der Tagseite hellblau
 			float rim=pow(1.-sqrt(1.-r2),2.2);
@@ -4042,8 +4046,9 @@ void sky(){
 # Mondboden: Grau in mehreren Größen, Struktur aus einer Rausch-Normalen (echte Textur folgt im zweiten Schritt)
 const MGROUND_CODE = """
 shader_type spatial;
-uniform sampler2D nt:hint_normal,filter_linear_mipmap,repeat_enable;
-uniform sampler2D nt2:hint_normal,filter_linear_mipmap,repeat_enable;
+// Mondboden: Textur „Ground054“ (ambientCG, CC0) in zwei Größen gemischt (keine sichtbaren Wiederholungen), darüber große helle/dunkle Flächen
+uniform sampler2D gt:source_color,filter_linear_mipmap,repeat_enable;
+uniform sampler2D gn:hint_normal,filter_linear_mipmap,repeat_enable;
 varying vec3 wp;
 float h21(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
 float vn(vec2 p){vec2 i=floor(p);vec2 f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h21(i),h21(i+vec2(1.,0.)),f.x),mix(h21(i+vec2(0.,1.)),h21(i+vec2(1.)),f.x),f.y);}
@@ -4051,36 +4056,47 @@ void vertex(){wp=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;}
 void fragment(){
 	vec2 q=wp.xz;
 	float n=vn(q*.021)*.45+vn(q*.09)*.3+vn(q*.4)*.25;
-	float fn=vn(q*2.3)*.6+vn(q*9.)*.4;
-	vec3 base=mix(vec3(.2,.198,.195),vec3(.47,.46,.445),n);
-	base*=.86+.24*fn;
+	vec2 u1=q*.16;vec2 u2=q*.031+vec2(.37,.11);
+	float tx=mix(texture(gt,u1).r,texture(gt,u2).r,.45);
+	vec3 base=vec3(mix(.21,.46,n))*vec3(1.,.985,.96);
+	base*=.45+1.1*tx;
 	// helle Auswurf-Strahlen und kleine dunkle Flecken
-	base+=vec3(.08)*smoothstep(.72,.9,vn(vec2(q.x*.05+q.y*.012,q.y*.05-q.x*.012)*1.7));
-	base*=1.-.25*smoothstep(.8,.95,vn(q*.7+3.));
-	ALBEDO=base;ROUGHNESS=.97;METALLIC=0.;SPECULAR=.22;
-	vec3 n1=texture(nt,UV).rgb;vec3 n2=texture(nt2,UV*6.3).rgb;
-	NORMAL_MAP=normalize(vec3((n1.xy+n2.xy)-1.,1.))*.5+.5;NORMAL_MAP_DEPTH=1.;
+	base+=vec3(.07)*smoothstep(.72,.9,vn(vec2(q.x*.05+q.y*.012,q.y*.05-q.x*.012)*1.7));
+	base*=1.-.22*smoothstep(.8,.95,vn(q*.7+3.));
+	ALBEDO=base;ROUGHNESS=.96;METALLIC=0.;SPECULAR=.22;
+	vec2 a=texture(gn,u1).xy*2.-1.;vec2 b=texture(gn,u2).xy*2.-1.;
+	NORMAL_MAP=normalize(vec3(a+b*.7,1.))*.5+.5;NORMAL_MAP_DEPTH=1.3;
 }
 """
 
 # Fels (Rücken über den Tunneln, Mittelrücken der Gabelung): dunkler, mit Schichten und Körnung
 const MROCK_CODE = """
 shader_type spatial;
+// Mondfels: Textur „Rock026“ (ambientCG, CC0), dreiachsig projiziert (keine verzerrten Stellen an steilen Hängen)
 uniform float k=1.;
+uniform sampler2D rt:source_color,filter_linear_mipmap,repeat_enable;
+uniform sampler2D rn:hint_normal,filter_linear_mipmap,repeat_enable;
 varying vec3 wp;varying vec3 wn;
 float h21(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
 float vn(vec2 p){vec2 i=floor(p);vec2 f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h21(i),h21(i+vec2(1.,0.)),f.x),mix(h21(i+vec2(0.,1.)),h21(i+vec2(1.)),f.x),f.y);}
+vec3 nrm(vec2 uv){vec2 a=texture(rn,uv).xy*2.-1.;return vec3(a,sqrt(max(1.-dot(a,a),0.)));}
 void vertex(){wp=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;wn=normalize((MODEL_MATRIX*vec4(NORMAL,0.)).xyz);}
 void fragment(){
-	vec3 b=abs(wn);b/=b.x+b.y+b.z;
-	float nx=vn(wp.zy*.6)*.6+vn(wp.zy*3.1)*.4;
-	float ny=vn(wp.xz*.6)*.6+vn(wp.xz*3.1)*.4;
-	float nz=vn(wp.xy*.6)*.6+vn(wp.xy*3.1)*.4;
-	float n=nx*b.x+ny*b.y+nz*b.z;
-	float strata=.5+.5*sin(wp.y*3.1+vn(wp.xz*.3)*5.);
-	vec3 c=mix(vec3(.2,.195,.19),vec3(.5,.49,.47),n*.75+strata*.25)*k;
-	c=mix(c,vec3(.42,.41,.4),smoothstep(.6,.9,wn.y)*.5);   // Staub auf den Oberseiten
-	ALBEDO=c;ROUGHNESS=.95;METALLIC=0.;SPECULAR=.25;
+	vec3 b=pow(abs(wn),vec3(4.));b/=b.x+b.y+b.z;
+	float s=.3;
+	vec2 ux=wp.zy*s,uy=wp.xz*s,uz=wp.xy*s;
+	float t=texture(rt,ux).r*b.x+texture(rt,uy).r*b.y+texture(rt,uz).r*b.z;
+	float m=vn(wp.xz*.08+wp.y*.05);
+	vec3 c=vec3(mix(.55,.8,m))*t*k*vec3(1.,.985,.96);
+	c=mix(c,vec3(.42,.41,.4),smoothstep(.6,.9,wn.y)*.45);   // Staub auf den Oberseiten
+	ALBEDO=c;ROUGHNESS=.93;METALLIC=0.;SPECULAR=.25;
+	// Normalen aus der Textur je Achse, an der Flächennormale ausgerichtet (whiteout)
+	vec3 nx=nrm(ux),ny=nrm(uy),nz=nrm(uz);
+	nx=vec3(nx.xy+wn.zy,abs(nx.z)*wn.x);
+	ny=vec3(ny.xy+wn.xz,abs(ny.z)*wn.y);
+	nz=vec3(nz.xy+wn.xy,abs(nz.z)*wn.z);
+	vec3 wN=normalize(nx.zyx*b.x+ny.xzy*b.y+nz.xyz*b.z);
+	NORMAL=normalize((VIEW_MATRIX*vec4(wN,0.)).xyz);
 }
 """
 
@@ -4092,6 +4108,8 @@ var moon_ntex = {}
 func _moon_rock_mat(k: float) -> ShaderMaterial:
 	var m = _shader_mat(MROCK_CODE)
 	m.set_shader_parameter("k", k)
+	m.set_shader_parameter("rt", load("res://tex/moon_rock.jpg"))
+	m.set_shader_parameter("rn", load("res://tex/moon_rock_n.jpg"))
 	return m
 
 
@@ -4311,8 +4329,8 @@ func _moon_track() -> void:
 			_wbox("pmetal", zp, Vector3(bot.x, bot.y - 0.25, bot.z), 1.8, 0.18, 0.35)   # Querträger
 		zp += 11.0
 	mats["mground"] = _shader_mat(MGROUND_CODE)
-	mats.mground.set_shader_parameter("nt", _moon_noise(0.012, 5, 7.0, 3))
-	mats.mground.set_shader_parameter("nt2", _moon_noise(0.03, 3, 4.0, 11))
+	mats.mground.set_shader_parameter("gt", load("res://tex/moon_ground.jpg"))
+	mats.mground.set_shader_parameter("gn", load("res://tex/moon_ground_n.jpg"))
 	mats["mrock"] = _moon_rock_mat(1.0)
 	mats["pmetal"] = _metal(Color(0.32, 0.33, 0.35), 0.42, 0.7)
 
@@ -11384,7 +11402,7 @@ func _dot(r: int) -> ImageTexture:
 
 func _refresh_ui() -> void:
 	ui.ship.text = SHIPS[int(cfg.ship)][1].to_upper()
-	ui.credit.text = "Ship: " + SHIPS[int(cfg.ship)][3] + " · Hologram: John, 3D via Tripo AI, dance by Mixamo (Adobe) · Textures: ambientCG (CC0) · Voices: ElevenLabs · Characters & start girl: John, 3D via Tripo AI · “Jungle Tree” by gelmi.com.br, CC BY 4.0 · private use only"
+	ui.credit.text = "Ship: " + SHIPS[int(cfg.ship)][3] + " · Hologram: John, 3D via Tripo AI, dance by Mixamo (Adobe) · Textures: ambientCG (CC0) · Voices: ElevenLabs · Characters & start girl: John, 3D via Tripo AI · Earth maps: Solar System Scope, CC BY 4.0 · private use only"
 	ui.sl.speed.text = "Speed  %d %%" % int(round(float(cfg.speed) * 100.0))
 	ui.sl.ai.text = "Rivals speed  %d %%" % int(round(float(cfg.ai) * 100.0))
 	ui.sl.res.text = "Resolution  %d %%" % int(round(float(cfg.res) * 100.0))
