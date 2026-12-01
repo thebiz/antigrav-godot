@@ -4037,6 +4037,38 @@ void sky(){
 			c+=vec3(.25,.5,1.)*exp(-(sqrt(r2)-1.)*18.)*.45*smoothstep(-.35,.5,dot(n2,normalize(S*.45-EA+vec3(0.,.12,0.))));
 		}
 	}
+	// Saturn mit Ringen (klein, oben zwischen Erde und Sonne)
+	vec3 SA=normalize(vec3(.065,.36,.93));float cs=dot(d,SA);float sr=.028;
+	if(cs>cos(sr*2.6)){
+		vec3 sx=normalize(cross(vec3(0.,1.,0.),SA));vec3 sy=cross(SA,sx);
+		vec2 q=vec2(dot(d,sx),dot(d,sy))/sin(sr);
+		// Ringebene schräg geneigt; Blickstrahl trifft sie in Tiefe z (z>0 = vor dem Planeten)
+		float tlt=.42;float rot=-.35;
+		vec2 qr=vec2(q.x*cos(rot)-q.y*sin(rot),q.x*sin(rot)+q.y*cos(rot));
+		float z=-qr.y*cos(tlt)/sin(tlt);
+		float rr=length(vec3(qr,z));
+		float ring=smoothstep(1.25,1.32,rr)*smoothstep(2.35,2.25,rr)*(.55+.45*sin(rr*38.))*(1.-.75*smoothstep(1.86,1.9,rr)*smoothstep(1.98,1.94,rr));
+		float pl=1.-smoothstep(.97,1.02,length(q));
+		vec3 pn=normalize(vec3(q,sqrt(max(1.-dot(q,q),0.))));
+		float lit=clamp(dot(pn,normalize(vec3(-.6,.3,.75))),0.,1.);
+		vec3 band=mix(vec3(.82,.7,.5),vec3(.95,.86,.66),.5+.5*sin(qr.y*14.+sin(qr.y*5.)*1.5));
+		vec3 pc=band*(.05+1.1*lit);
+		float rshadow=1.-.6*pl*step(z,0.);
+		vec3 rc=vec3(.85,.78,.62)*ring*.9;
+		if(z<0.){c=mix(c,rc,ring*.9);c=mix(c,pc,pl);}else{c=mix(c,pc,pl);c=mix(c,rc,ring*.9);}
+	}
+	// Komet: heller Kopf, langer Schweif von der Sonne weg
+	vec3 KO=normalize(vec3(-.42,.5,.76));float ck=dot(d,KO);
+	if(ck>.93){
+		vec3 kx=normalize(cross(vec3(0.,1.,0.),KO));vec3 ky=cross(KO,kx);
+		vec2 q=vec2(dot(d,kx),dot(d,ky))*60.;
+		vec2 td=normalize(vec2(-.55,.84));
+		float along=dot(q,td);float across=dot(q,vec2(-td.y,td.x));
+		float tail=exp(-across*across/(.15+along*.09))*smoothstep(-.3,.5,along)*exp(-along*.09);
+		float tail2=exp(-pow(across-along*.18,2.)/(.1+along*.05))*smoothstep(0.,.8,along)*exp(-along*.14);
+		float head=exp(-dot(q,q)*6.);
+		c+=vec3(.75,.9,1.)*(tail*.55+head*3.)+vec3(1.,.9,.7)*tail2*.3;
+	}
 	// unter dem Horizont: dunkles Mondgestein, damit der ferne Rand nicht in Schwarz abreißt
 	c=mix(c,vec3(.03,.03,.034),smoothstep(.0,-.03,h));
 	c*=sb*(1.-bk);
@@ -4442,11 +4474,11 @@ shader_type spatial;
 render_mode unshaded,shadows_disabled;
 uniform vec3 c=vec3(1.,.15,.1);uniform float ph=0.;
 void fragment(){ALBEDO=c*(.15+5.*step(.82,fract(TIME*.7+ph)));}""")
-	# Landestelle (links am Start)
-	var lz0 = 54.0
+	# Landestelle (rechts hinter den Solarfeldern; links am Start steht jetzt die Tribüne)
+	var lz0 = 100.0
 	var lc = _moon_ctx(lz0)
-	var lx = float(lc.cx) - 17.0
-	var ly = _moon_ground(lc, -17.0)
+	var lx = float(lc.cx) + 22.0
+	var ly = _moon_ground(lc, 22.0)
 	var lm = Node3D.new()
 	lm.position = Vector3(lx, ly, lz0)
 	lm.rotation.y = 0.5
@@ -4487,9 +4519,9 @@ void fragment(){ALBEDO=c*(.15+5.*step(.82,fract(TIME*.7+ph)));}""")
 	_mmesh(lm, smd, white, Transform3D(_basis_y(Vector3(0.4, 0.8, 0.5)), Vector3(0.8, 5.2, -0.6)))
 	# Flagge – Stange, Querstange oben, Tuch mit Sternen und Streifen
 	var fl = Node3D.new()
-	var fx0 = float(lc.cx) - 11.5
-	fl.position = Vector3(fx0, _moon_ground(lc, -11.5), lz0 - 4.0)
-	fl.rotation.y = -0.85
+	var fx0 = float(lc.cx) + 16.0
+	fl.position = Vector3(fx0, _moon_ground(lc, 16.0), lz0 - 4.0)
+	fl.rotation.y = PI + 0.85
 	root.add_child(fl)
 	_strut(fl, Vector3(0, -0.3, 0), Vector3(0, 3.9, 0), 0.045, silver)
 	_strut(fl, Vector3(0, 3.85, 0), Vector3(2.0, 3.85, 0), 0.025, silver)
@@ -4557,49 +4589,21 @@ void fragment(){
 	var dcx = _moon_ctx(dz0)
 	var doff = 58.0
 	var dg = Vector3(float(dcx.cx) + doff, _moon_ground(dcx, doff), dz0)
-	var tw = CylinderMesh.new()
-	tw.top_radius = 1.0
-	tw.bottom_radius = 1.8
-	tw.height = 11.0
-	tw.radial_segments = 12
-	_mmesh(root, tw, white, Transform3D(Basis(), dg + Vector3(0, 5.5, 0)))
+	# 70-Meter-Antenne des Deep Space Network (NASA-Modell, gemeinfrei), daneben das Betriebsgebäude
 	var hb = BoxMesh.new()
 	hb.size = Vector3(9.0, 3.4, 6.0)
-	_mmesh(root, hb, silver, Transform3D(Basis(), dg + Vector3(0, 1.4, 0)))
+	_mmesh(root, hb, silver, Transform3D(Basis(), dg + Vector3(-14, 1.4, -6)))
 	var hw = _mat(Color(0.1, 0.1, 0.1), 0.0, 1.0, Color(0.55, 0.85, 1.0), 2.5)
 	var hwm = BoxMesh.new()
 	hwm.size = Vector3(9.05, 0.35, 6.05)
-	_mmesh(root, hwm, hw, Transform3D(Basis(), dg + Vector3(0, 2.2, 0)), false)
-	var E = MOON_EARTH
-	var db = _basis_y(E)
-	var dctr = dg + Vector3(0, 11.5, 0)
-	var rd = 14.0
-	var ddp = 3.6
-	_mmesh(root, _dish_mesh(rd, ddp), white, Transform3D(db, dctr))
-	var F = rd * rd / (4.0 * ddp)
-	var focus = dctr + E * (F * 0.92)
-	for q in range(3):
-		var a = TAU * q / 3.0 + 0.3
-		var rim: Vector3 = dctr + db * Vector3(cos(a) * rd * 0.92, ddp * 0.85, sin(a) * rd * 0.92)
-		_strut(root, rim, focus, 0.12, silver)
-	var feed = CylinderMesh.new()
-	feed.top_radius = 0.35
-	feed.bottom_radius = 0.6
-	feed.height = 1.6
-	_mmesh(root, feed, silver, Transform3D(db, focus))
-	_mmesh(root, _lowsphere(0.25, 8, 5), beacon, Transform3D(Basis(), focus + E * 1.0), false)
-	_mmesh(root, _lowsphere(0.3, 8, 5), beacon, Transform3D(Basis(), dg + Vector3(0, 3.4, 0)), false)
+	_mmesh(root, hwm, hw, Transform3D(Basis(), dg + Vector3(-14, 2.2, -6)), false)
+	_moon_glb(root, "res://moon/dish70.glb", dg + Vector3(0, 16.42 * 0.34 - 0.5, 0), 0.34, -2.5)
+	_mmesh(root, _lowsphere(0.4, 8, 5), beacon, Transform3D(Basis(), dg + Vector3(0, 69.1 * 0.34 + 16.42 * 0.34 + 0.2, 0)), false)
 	# zweiter, kleinerer Spiegel links an der Gabelung
 	var d2z = 548.0
 	var d2c = _moon_ctx(d2z)
 	var d2 = Vector3(float(d2c.cx) - 34.0, _moon_ground(d2c, -34.0), d2z)
-	var tw2 = CylinderMesh.new()
-	tw2.top_radius = 0.5
-	tw2.bottom_radius = 0.9
-	tw2.height = 5.0
-	_mmesh(root, tw2, white, Transform3D(Basis(), d2 + Vector3(0, 2.5, 0)))
-	var b2 = _basis_y(Vector3(0.5, 0.75, 0.6))
-	_mmesh(root, _dish_mesh(5.0, 1.4), white, Transform3D(b2, d2 + Vector3(0, 5.3, 0)))
+	_moon_glb(root, "res://moon/dish70.glb", d2 + Vector3(0, 16.42 * 0.13 - 0.3, 0), 0.13, 0.7)
 	# Schilder vor der Gabelung: links sicher, rechts schnell
 	for sd in [-1.0, 1.0]:
 		var zl = T.D0 - 7.0
@@ -4621,10 +4625,355 @@ void fragment(){
 		lb.transform = Transform3D(Basis(Vector3.UP, PI), f.c + f.uu * 2.35 + f.rr * lat * 0.62)
 		root.add_child(lb)
 	# Neonleiste über den Schildern: Brücke quer über die Fahrbahn
+	_moon_scenery(root)
+	_moon_fly_make()
 	moon_props = root
 	for n in laps:
 		n.add_child(root.duplicate())
 	root.queue_free()
+
+
+# NASA-Modell (gemeinfrei) einsetzen: Position = Fußpunkt-Korrektur schon eingerechnet, gleichmäßig skaliert, um y gedreht
+func _moon_glb(par: Node3D, path: String, pos: Vector3, sc: float, yaw: float) -> Node3D:
+	var n: Node3D = load(path).instantiate()
+	n.scale = Vector3.ONE * sc
+	n.rotation.y = yaw
+	n.position = pos
+	par.add_child(n)
+	return n
+
+
+# Sammelbauten: viele einfache Teile je Material zu einem einzigen Mesh zusammenfassen (wenige Zeichenaufrufe)
+func _mb_add(mb: Dictionary, key: String, mesh: Mesh, xf: Transform3D) -> void:
+	if not mb.has(key):
+		var st = SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		mb[key] = st
+	(mb[key] as SurfaceTool).append_from(mesh, 0, xf)
+
+
+func _mb_box(mb: Dictionary, key: String, c: Vector3, sz: Vector3, b := Basis()) -> void:
+	var bm = BoxMesh.new()
+	bm.size = sz
+	_mb_add(mb, key, bm, Transform3D(b, c))
+
+
+func _mb_cyl(mb: Dictionary, key: String, c: Vector3, r0: float, r1: float, h: float, b := Basis(), seg := 14) -> void:
+	var cm = CylinderMesh.new()
+	cm.top_radius = r1
+	cm.bottom_radius = r0
+	cm.height = h
+	cm.radial_segments = seg
+	cm.rings = 1
+	_mb_add(mb, key, cm, Transform3D(b, c))
+
+
+func _mb_commit(mb: Dictionary, par: Node3D, mm: Dictionary) -> void:
+	for k in mb:
+		var mi = MeshInstance3D.new()
+		mi.mesh = (mb[k] as SurfaceTool).commit()
+		mi.material_override = mm[k]
+		if k.begins_with("glow") or k == "beacon" or k == "glass" or k == "check" or k == "crowd":
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		par.add_child(mi)
+	mb.clear()
+
+
+var moon_mm = {}
+
+
+func _moon_mats() -> Dictionary:
+	if not moon_mm.is_empty():
+		return moon_mm
+	moon_mm["white"] = _mat(Color(0.8, 0.8, 0.78), 0.2, 0.5)
+	moon_mm["conc"] = _mat(Color(0.42, 0.41, 0.4), 0.0, 0.92)
+	moon_mm["dark"] = _mat(Color(0.07, 0.07, 0.08), 0.5, 0.45)
+	moon_mm["metal"] = _mat(Color(0.55, 0.56, 0.58), 0.8, 0.35)
+	moon_mm["orange"] = _mat(Color(0.95, 0.42, 0.08), 0.1, 0.5)
+	moon_mm["solar"] = _mat(Color(0.03, 0.06, 0.16), 0.9, 0.18)
+	moon_mm["glow_w"] = _mat(Color(0.1, 0.1, 0.1), 0.0, 1.0, Color(1.0, 0.82, 0.55), 3.0)
+	moon_mm["glow_c"] = _mat(Color(0.1, 0.1, 0.1), 0.0, 1.0, Color(CY.r, CY.g, CY.b), 3.5)
+	moon_mm["glow_o"] = _mat(Color(0.1, 0.1, 0.1), 0.0, 1.0, Color(MG.r, MG.g, MG.b), 3.5)
+	moon_mm["lamp"] = _mat(Color(0.1, 0.1, 0.1), 0.0, 1.0, Color(1.0, 0.97, 0.9), 2.2)
+	moon_mm["beacon"] = _shader_mat("""
+shader_type spatial;
+render_mode unshaded,shadows_disabled;
+varying vec3 wp;
+void vertex(){wp=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;}
+void fragment(){float ph=fract(sin(dot(floor(wp*.5),vec3(12.9,78.2,37.7)))*437.5);ALBEDO=vec3(1.,.12,.08)*(.12+5.*step(.84,fract(TIME*.65+ph)));}""")
+	moon_mm["glass"] = _shader_mat("""
+shader_type spatial;
+render_mode blend_mix,cull_disabled,depth_draw_never,specular_schlick_ggx;
+void fragment(){
+	float fr=pow(1.-abs(dot(NORMAL,VIEW)),3.);
+	ALBEDO=vec3(.55,.75,.9);METALLIC=.2;ROUGHNESS=.05;SPECULAR=.9;
+	ALPHA=.1+.5*fr;EMISSION=vec3(.25,.55,.8)*fr*.35;
+}""")
+	moon_mm["check"] = _shader_mat("""
+shader_type spatial;
+render_mode unshaded,shadows_disabled;
+varying vec3 lp;
+void vertex(){lp=VERTEX;}
+void fragment(){
+	// Zielbanner: Schachbrett, das langsam durchläuft, mit hellem Rand
+	vec2 q=vec2(lp.x*2.2+TIME*.6,lp.y*2.2);
+	float c=mod(floor(q.x)+floor(q.y),2.);
+	ALBEDO=mix(vec3(.04),vec3(1.4),c);
+}""")
+	moon_mm["crowd"] = _shader_mat("""
+shader_type spatial;
+render_mode shadows_disabled;
+varying vec3 wp;
+float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+void vertex(){wp=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;}
+void fragment(){
+	// Zuschauer in Raumanzügen: bunte Punkte auf den Sitzreihen, ab und zu blitzt eine Kamera
+	vec2 c=floor(vec2(wp.z*2.6,wp.y*3.)+vec2(floor(wp.x*1.3)*3.7,0.));
+	float occ=step(.28,h(c));
+	vec3 suit=mix(vec3(.85,.85,.82),vec3(1.,.45,.1),step(.7,h(c+3.)));
+	suit=mix(suit,vec3(.2,.6,1.),step(.86,h(c+7.)));
+	vec2 f=fract(vec2(wp.z*2.6,wp.y*3.))-.5;
+	float body=smoothstep(.45,.25,length(f*vec2(1.,.8)));
+	vec3 seat=vec3(.15,.16,.2);
+	ALBEDO=mix(seat,suit,occ*body);ROUGHNESS=.6;
+	float fl=step(.996,h(c+floor(TIME*7.)))*occ;
+	EMISSION=vec3(1.)*fl*6.+suit*occ*body*.06;
+}""")
+	return moon_mm
+
+
+# Kulisse rund um die Strecke (John: „wie durch die Wüste“ → jetzt Tribüne, Zieleinfahrt, Startrampe, Stationen, Funktürme)
+func _moon_scenery(root: Node3D) -> void:
+	var mm = _moon_mats()
+	var mb = {}
+	# --- Zieleinfahrt: Torbogen über der Start-/Ziellinie mit laufendem Schachbrettbanner und Neonkanten
+	var fz = 20.0
+	var f = T.frame(fz)
+	var gy = minf(_moon_ground_at(f.c.x - 3.6, fz), _moon_ground_at(f.c.x + 3.6, fz))
+	var top = f.c.y + 6.2
+	for sd in [-1.0, 1.0]:
+		var px = f.c.x + sd * 3.55
+		_mb_box(mb, "metal", Vector3(px, 0.5 * (gy + top), fz), Vector3(0.9, top - gy, 1.1))
+		_mb_box(mb, "glow_c" if sd < 0 else "glow_o", Vector3(px - sd * 0.47, 0.5 * (gy + top), fz), Vector3(0.06, top - gy - 0.4, 0.5))
+		_mb_cyl(mb, "lamp", Vector3(px, top + 0.25, fz), 0.25, 0.25, 0.3)
+	_mb_box(mb, "dark", Vector3(f.c.x, top - 0.55, fz), Vector3(8.2, 1.5, 1.2))
+	_mb_box(mb, "check", Vector3(f.c.x, top - 0.55, fz - 0.62), Vector3(7.6, 1.1, 0.04))
+	_mb_box(mb, "check", Vector3(f.c.x, top - 0.55, fz + 0.62), Vector3(7.6, 1.1, 0.04))
+	_mb_box(mb, "glow_c", Vector3(f.c.x, top + 0.22, fz), Vector3(8.2, 0.07, 1.25))
+	_mb_box(mb, "glow_o", Vector3(f.c.x, top - 1.32, fz), Vector3(8.2, 0.07, 1.25))
+	_mb_commit(mb, root, mm)
+	# --- Tribüne links an der Start-/Zielgeraden: Stufen mit Zuschauern unter einer gläsernen Druckkuppel
+	var z0 = 23.0
+	var z1 = 68.0
+	var zq = z0
+	while zq < z1 - 0.01:
+		var zn = minf(zq + 5.0, z1)
+		var zm = 0.5 * (zq + zn)
+		var c = _moon_ctx(zm)
+		var x0 = float(c.cx)
+		var by = float(c.yr) - 0.9
+		for i in range(7):
+			var off0 = -(7.5 + 1.25 * i)
+			var hh = 0.55 * (i + 1)
+			_mb_box(mb, "conc", Vector3(x0 + off0 - 0.625, by + hh * 0.5 - 0.6, zm), Vector3(1.25, hh + 1.2, zn - zq))
+			_mb_box(mb, "crowd", Vector3(x0 + off0 - 0.28, by + hh + 0.28, zm), Vector3(0.62, 0.55, zn - zq - 0.05))
+		_mb_box(mb, "conc", Vector3(x0 - 16.9, by + 2.0, zm), Vector3(1.5, 5.2, zn - zq))
+		_mb_box(mb, "glow_w", Vector3(x0 - 7.45, by - 0.3, zm), Vector3(0.05, 0.25, zn - zq))
+		# Kuppel: Viertelröhre aus Glas, alle 5 m eine leuchtende Rippe
+		var R = 10.2
+		var cx = x0 - 17.4
+		for k in range(10):
+			var a0 = PI * 0.5 * k / 10.0
+			var a1 = PI * 0.5 * (k + 1) / 10.0
+			var pa = Vector3(cx + cos(a0) * R, by + sin(a0) * R, 0)
+			var pb = Vector3(cx + cos(a1) * R, by + sin(a1) * R, 0)
+			var mid = (pa + pb) * 0.5
+			var L = pa.distance_to(pb)
+			var bs = Basis(Vector3(0, 0, 1), atan2(pb.y - pa.y, pb.x - pa.x))
+			_mb_box(mb, "glass", Vector3(mid.x, mid.y, zm), Vector3(L + 0.02, 0.04, zn - zq), bs)
+			_mb_box(mb, "glow_c", Vector3(mid.x, mid.y, zq + 0.1), Vector3(L, 0.1, 0.12), bs)
+		zq = zn
+	# Großbildwand über der Tribüne
+	var cs = _moon_ctx(45.0)
+	var sp = Vector3(float(cs.cx) - 17.0, float(cs.yr) + 12.5, 45.0)
+	_mb_box(mb, "dark", sp, Vector3(0.6, 4.0, 12.0))
+	_mb_box(mb, "metal", sp + Vector3(0, -4.5, 0), Vector3(0.5, 5.0, 0.5))
+	_mb_commit(mb, root, mm)
+	var scr = Label3D.new()
+	scr.text = "ΛNTIGRΛV\nMOON GRAND PRIX"
+	scr.font = _logo_font()
+	scr.font_size = 120
+	scr.pixel_size = 0.012
+	scr.modulate = Color(0.7, 0.95, 1.0) * 1.8
+	scr.shaded = false
+	scr.double_sided = false
+	scr.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	scr.transform = Transform3D(Basis(Vector3.UP, PI * 0.5), sp + Vector3(0.35, 0, 0))
+	root.add_child(scr)
+	# --- Startrampe mit Saturn V (NASA-Modell), Startturm, Flutlichtmasten
+	_moon_launchpad(root, 165.0, 52.0)
+	# --- Stationskomplexe (Habitat-Modul der NASA + eigene Module, Radiatoren, Lichtmasten, kleine Antennen)
+	var sites = [[118.0, -28.0, 0], [230.0, 34.0, 1], [305.0, -42.0, 2], [470.0, -34.0, 3], [585.0, -40.0, 4], [615.0, 36.0, 5], [690.0, -26.0, 6], [430.0, 70.0, 7]]
+	for st in sites:
+		_moon_complex(root, float(st[0]), float(st[1]), int(st[2]))
+	# --- Funktürme mit roten Blinklichtern, über die ganze Runde verteilt
+	for tw in [[60.0, 30.0, 26.0], [205.0, -26.0, 22.0], [355.0, -70.0, 30.0], [520.0, 32.0, 24.0], [655.0, 30.0, 28.0]]:
+		_moon_tower(root, float(tw[0]), float(tw[1]), float(tw[2]))
+
+
+func _moon_launchpad(root: Node3D, z: float, off: float) -> void:
+	var mm = _moon_mats()
+	var mb = {}
+	var c = _moon_ctx(z)
+	var g = Vector3(float(c.cx) + off, _moon_ground(c, off), z)
+	_mb_box(mb, "conc", g + Vector3(0, 0.6, 0), Vector3(24, 2.4, 24))
+	_mb_box(mb, "dark", g + Vector3(0, 1.85, 0), Vector3(7, 0.1, 7))
+	# Startturm (Gitter): vier Pfosten, Querstreben, Arme zur Rakete
+	var tp = g + Vector3(-7.0, 1.8, 0)
+	var H = 44.0
+	for q in [Vector2(-1.4, -1.4), Vector2(1.4, -1.4), Vector2(-1.4, 1.4), Vector2(1.4, 1.4)]:
+		_mb_box(mb, "orange", tp + Vector3(q.x, H * 0.5, q.y), Vector3(0.35, H, 0.35))
+	var y = 2.0
+	while y < H:
+		for sd in [-1.4, 1.4]:
+			_mb_box(mb, "orange", tp + Vector3(sd, y, 0), Vector3(0.18, 0.18, 2.9))
+			_mb_box(mb, "orange", tp + Vector3(0, y, sd), Vector3(2.9, 0.18, 0.18))
+			_mb_box(mb, "orange", tp + Vector3(sd, y + 1.5, 0), Vector3(0.12, 4.2, 0.12), Basis(Vector3(1, 0, 0), 0.62))
+		if int(y) % 8 == 2:
+			_mb_box(mb, "metal", tp + Vector3(3.6, y + 0.5, 0), Vector3(5.0, 0.4, 0.8))
+			_mb_box(mb, "glow_w", tp + Vector3(1.5, y + 0.85, 0), Vector3(0.3, 0.12, 0.3))
+		y += 4.0
+	_mb_cyl(mb, "beacon", tp + Vector3(0, H + 0.6, 0), 0.35, 0.35, 0.6)
+	# Flutlichtmasten an den Ecken
+	for q in [Vector2(11, 11), Vector2(11, -11), Vector2(-11, 11)]:
+		var mp = g + Vector3(q.x, 0, q.y)
+		_mb_cyl(mb, "metal", mp + Vector3(0, 9, 0), 0.25, 0.18, 18)
+		_mb_box(mb, "dark", mp + Vector3(0, 18.2, 0), Vector3(2.2, 1.0, 0.4), Basis(Vector3.UP, atan2(-q.x, -q.y)))
+		_mb_box(mb, "lamp", mp + Vector3(0, 18.2, 0) - Vector3(q.x, 0, q.y).normalized() * 0.22, Vector3(1.9, 0.75, 0.05), Basis(Vector3.UP, atan2(-q.x, -q.y)))
+	_mb_commit(mb, root, mm)
+	# Saturn V: Modell ist 12,85 hoch → rund 40 Einheiten
+	_moon_glb(root, "res://moon/saturn5.glb", g + Vector3(0, 1.85 + 0.14 * 3.1, -0.75 * 3.1), 3.1, 0.0)
+
+
+func _moon_tower(root: Node3D, z: float, off: float, H: float) -> void:
+	var mm = _moon_mats()
+	var mb = {}
+	var c = _moon_ctx(z)
+	var g = Vector3(float(c.cx) + off, _moon_ground(c, off) - 0.5, z)
+	_mb_cyl(mb, "white", g + Vector3(0, H * 0.5, 0), 0.9, 0.25, H, Basis(), 4)
+	var y = 3.0
+	while y < H - 2.0:
+		_mb_cyl(mb, "white", g + Vector3(0, y, 0), 1.0 - y / H * 0.8, 1.0 - y / H * 0.8, 0.15, Basis(), 4)
+		y += 3.0
+	_mb_box(mb, "metal", g + Vector3(0, H * 0.8, 0), Vector3(2.6, 0.12, 0.12))
+	_mb_box(mb, "dark", g + Vector3(1.4, H * 0.8, 0), Vector3(0.15, 1.6, 1.0))
+	_mb_cyl(mb, "beacon", g + Vector3(0, H + 0.3, 0), 0.3, 0.3, 0.5)
+	_mb_cyl(mb, "beacon", g + Vector3(0, H * 0.55, 0), 0.62, 0.62, 0.25)
+	_mb_commit(mb, root, mm)
+
+
+# ein Stationskomplex: Habitat (NASA) oder liegende Module mit Fensterband, Radiatoren, Lichtmast, kleine Antenne
+func _moon_complex(root: Node3D, z: float, off: float, seed_i: int) -> void:
+	var mm = _moon_mats()
+	var mb = {}
+	var rng = RandomNumberGenerator.new()
+	rng.seed = 4711 + seed_i * 97
+	var c = _moon_ctx(z)
+	var g = Vector3(float(c.cx) + off, _moon_ground(c, off), z)
+	var face = -signf(off)   # Fenster zur Strecke hin
+	if seed_i % 2 == 0:
+		_moon_glb(root, "res://moon/habitat.glb", g + Vector3(0, -0.3, 0), 1.0, PI * 0.5 * face + rng.randf_range(-0.4, 0.4))
+	var nmod = 2 + seed_i % 3
+	for i in range(nmod):
+		var mp = g + Vector3(face * rng.randf_range(-2.0, 4.0) - face * 6.0 * (i + 1) * 0.5, 0, rng.randf_range(-12.0, 12.0) + (8.0 if i % 2 == 0 else -8.0))
+		mp.y = _moon_ground_at(mp.x, mp.z)
+		var r = rng.randf_range(1.4, 2.0)
+		var L = rng.randf_range(6.0, 10.0)
+		var b = Basis(Vector3(1, 0, 0), PI * 0.5).rotated(Vector3.UP, rng.randf_range(-0.5, 0.5))
+		_mb_cyl(mb, "white", mp + Vector3(0, r + 0.4, 0), r, r, L, b, 16)
+		var yb = Basis(Vector3.UP, b.get_euler().y)
+		for sw in [-1.0, 1.0]:
+			# Fensterband an beiden Flanken, dunkle Ringe als Segmentfugen
+			_mb_box(mb, "glow_w", mp + Vector3(0, r + 0.55, 0) + yb * Vector3(sw * (r + 0.02), 0, 0), Vector3(0.05, 0.28, L * 0.7), yb)
+		for e2 in [-0.3, 0.0, 0.3]:
+			_mb_cyl(mb, "dark", mp + Vector3(0, r + 0.4, 0) + b.y * L * e2, r + 0.04, r + 0.04, 0.25, b, 16)
+		for e in [-1.0, 1.0]:
+			_mb_cyl(mb, "metal", mp + Vector3(0, r + 0.4, 0) + b.y * (L * 0.5 + 0.2) * e, r * 0.6, r * 0.6, 0.6, b, 12)
+		# Radiatorflügel
+		if rng.randf() < 0.6:
+			_mb_box(mb, "solar", mp + Vector3(0, r * 2.0 + 1.6, 0), Vector3(0.08, 2.6, L * 0.7), Basis(Vector3.UP, b.get_euler().y))
+		_mb_box(mb, "conc", mp + Vector3(0, 0.2, 0), Vector3(r * 2.2, 0.6, L * 0.9), Basis(Vector3.UP, b.get_euler().y))
+	# Lichtmast
+	var lp = g + Vector3(-face * 3.0, 0, rng.randf_range(-6.0, 6.0))
+	lp.y = _moon_ground_at(lp.x, lp.z)
+	_mb_cyl(mb, "metal", lp + Vector3(0, 6, 0), 0.18, 0.12, 12, Basis(), 8)
+	_mb_box(mb, "lamp", lp + Vector3(0, 12.1, 0), Vector3(1.4, 0.3, 0.6))
+	_mb_cyl(mb, "beacon", lp + Vector3(0, 12.5, 0), 0.15, 0.15, 0.3)
+	_mb_commit(mb, root, mm)
+	# kleine Antenne
+	var ap = g + Vector3(face * -9.0, 0, rng.randf_range(-10.0, 10.0))
+	ap.y = _moon_ground_at(ap.x, ap.z)
+	var tw = CylinderMesh.new()
+	tw.top_radius = 0.25
+	tw.bottom_radius = 0.45
+	tw.height = 3.5
+	tw.radial_segments = 8
+	_mmesh(root, tw, mm.white, Transform3D(Basis(), ap + Vector3(0, 1.75, 0)))
+	_mmesh(root, _dish_mesh(2.2, 0.6), mm.white, Transform3D(_basis_y(MOON_EARTH.rotated(Vector3.UP, rng.randf_range(-0.6, 0.6))), ap + Vector3(0, 3.7, 0)))
+
+
+# ---------------------------------------------------------------- Mondhimmel: vorbeifliegende Raumschiffe
+var moon_fly = []
+
+
+func _moon_fly_make() -> void:
+	var mm = _moon_mats()
+	for k in range(2):
+		var n = Node3D.new()
+		var mb = {}
+		var L = 14.0 if k == 0 else 34.0
+		# Rumpf, Brücke, Frachtcontainer, Triebwerke mit blauem Schein, Positionslichter
+		_mb_box(mb, "white", Vector3(0, 0, 0), Vector3(2.6, 1.6, L))
+		_mb_box(mb, "dark", Vector3(0, 0.95, L * 0.38), Vector3(1.6, 0.6, L * 0.12))
+		_mb_box(mb, "glow_w", Vector3(0, 1.0, L * 0.45), Vector3(1.4, 0.18, 0.05))
+		if k == 1:
+			for j in range(6):
+				_mb_box(mb, "orange" if j % 2 == 0 else "metal", Vector3(0, -1.5, -L * 0.35 + j * 3.4), Vector3(3.4, 1.6, 3.0))
+		for sd in [-1.0, 1.0]:
+			_mb_box(mb, "metal", Vector3(sd * 2.2, 0, -L * 0.2), Vector3(2.2, 0.3, L * 0.4))
+			_mb_cyl(mb, "glow_c", Vector3(sd * 0.8, 0, -L * 0.5 - 0.3), 0.55, 0.7, 0.6, Basis(Vector3(1, 0, 0), PI * 0.5), 10)
+			_mb_cyl(mb, "beacon", Vector3(sd * 3.3, 0, -L * 0.2), 0.18, 0.18, 0.3)
+		_mb_commit(mb, n, mm)
+		n.visible = false
+		add_child(n)
+		moon_fly.append({"n": n, "t": -3.0 - k * 9.0, "dur": 26.0 if k == 0 else 48.0, "k": k})
+
+
+func _moon_fly_step(dt: float) -> void:
+	if moon_fly.is_empty() or cam == null:
+		return
+	for fs in moon_fly:
+		fs.t = float(fs.t) + dt
+		var n: Node3D = fs.n
+		if float(fs.t) < 0.0:
+			n.visible = false
+			continue
+		var u = float(fs.t) / float(fs.dur)
+		if u > 1.0:
+			fs.t = -randf_range(6.0, 16.0)
+			fs.side = -float(fs.get("side", 1.0))
+			n.visible = false
+			continue
+		# fliegt hoch über der Strecke quer durchs Bild, weit voraus, immer relativ zur Kamera
+		var sd = float(fs.get("side", 1.0))
+		var cp = cam.global_position
+		var far = 170.0 if int(fs.k) == 0 else 260.0
+		var hgt = 55.0 if int(fs.k) == 0 else 95.0
+		var x = lerpf(-1.0, 1.0, u) * sd * (far * 0.9)
+		var p = Vector3(cp.x + x, cp.y + hgt + sin(u * 3.0) * 4.0, cp.z + far)
+		var vel = Vector3(sd, 0.02, 0.15).normalized()
+		n.global_transform = Transform3D(Basis.looking_at(-vel, Vector3.UP), p)
+		n.visible = true
 
 
 # leises Grundrauschen der Station statt Stadtlärm (selbst erzeugt, nahtlose Schleife)
@@ -20772,6 +21121,8 @@ var tun_l = []
 
 # Im Tunnel: Umgebungslicht, Himmel und Nebel weg; Lichter wandern mit den Magenta-Ringen vorbei
 func _tunnel(dt: float) -> void:
+	if _moon():
+		_moon_fly_step(dt)
 	var g: Dictionary = _focus()
 	var zl = T.lz(g.z)
 	var k = 0.0
