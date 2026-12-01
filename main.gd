@@ -22678,7 +22678,7 @@ func _cine_clear(z0: float, z1: float) -> bool:
 	var z = z0
 	while z <= z1:
 		var lz = T.lz(z)
-		if T.in_tun(lz, 4.0) or T.in_water(lz, 8.0) or T.pipe_k(z) > 0.001:
+		if T.in_tun(lz, 4.0) or T.in_water(lz, 8.0) or T.pipe_k(z) > 0.001 or T.in_fork(lz, 6.0) or T.gap(lz):
 			return false
 		z += 5.0
 	return true
@@ -22787,7 +22787,8 @@ func _cine_start() -> void:
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		l.add_theme_color_override("font_color", Color(0.75, 0.95, 1.0))
 		l.position = Vector2(x0, 170)
-		l.modulate = Color(1, 1, 1, 0)
+		l.modulate = Color(1, 1, 1, 1)
+		l.material = _title_wipe_mat()   # unsichtbar, bis ein Schiff vor der Kamera vorbeizieht und ihn freilegt
 		root.add_child(l)
 		tl.append([l, x0 + w * 0.5])
 		x0 += w
@@ -22817,14 +22818,43 @@ func _cine_start() -> void:
 	ui.root.visible = false
 	_seq_begin("intro")
 	var t0 = float(seqc.t)   # Vorschau ab dem Abspielkopf: Schiffe dorthin vorspulen
+	var z0s = []
+	for o in ships:
+		z0s.append(float(o.z))
 	if t0 > 0.0:
 		for o in ships:
 			o.z = float(o.z) + CINE_V * _cut_int("intro", 0.0, t0)
 	cine = {"tr": t0, "skip": t0, "zc": zc, "outs": outs, "save": save, "cl": cl, "dirt": dirt, "card": card, "tl": tl, "jets": jets, "black": black,
-		"passed": {}, "ev": {}, "wet": 0.0, "fog": 0.0, "sh": 0.0, "oa": 0.0}
+		"passed": {}, "ev": {}, "wet": 0.0, "fog": 0.0, "sh": 0.0, "oa": 0.0, "rx": -200.0, "z0": z0s}
 	for i in range(ships.size()):
 		if float(ships[i].z) > zc - 2.0:
 			cine.passed[i] = true   # vorgespult: schon vorbei, kein Vorbeiflug-Ton
+
+
+const TITLE_WIPE = """
+shader_type canvas_item;
+// Schriftzug wird links von rx sichtbar (Bildschirm-x), an der Kante ein heller Lichtsaum
+uniform float rx=-200.;
+varying vec2 wpos;
+void vertex(){wpos=(MODEL_MATRIX*vec4(VERTEX,0.,1.)).xy;}
+void fragment(){
+	vec4 c=texture(TEXTURE,UV)*COLOR;
+	float m=smoothstep(rx+2.,rx-26.,wpos.x);
+	float edge=exp(-pow((wpos.x-rx+8.)/14.,2.))*step(-200.,rx)*step(rx,1100.);
+	COLOR=vec4(c.rgb*(1.+edge*2.5)+vec3(.6,.9,1.)*edge*c.a,c.a*max(m,edge*.9));
+}"""
+
+
+var title_wipe_sh: Shader
+
+
+func _title_wipe_mat() -> ShaderMaterial:
+	if title_wipe_sh == null:
+		title_wipe_sh = Shader.new()
+		title_wipe_sh.code = TITLE_WIPE
+	var m = ShaderMaterial.new()
+	m.shader = title_wipe_sh
+	return m
 
 
 func _cine_end() -> void:
@@ -22883,10 +22913,16 @@ func _cine_step(dt: float) -> void:
 	var t_ed = float(cuts[0]) if not cuts.is_empty() and float(cuts[0]) < t_dep else t_dep
 	var t_ti = float(M.title)
 	var t_te = maxf(t_ti + 0.1, float(M.tend))
-	# Pulk fährt mit Spielzeit (Zeitlupe bremst ihn mit)
+	# Pulk fährt mit Spielzeit (Zeitlupe bremst ihn mit). Bis zum Abgang direkt aus der Szenenuhr gerechnet –
+	# so bleibt er auch bei Rucklern genau im Takt (Ankunft an der Kamera, Wisch des Titels, Freeze)
+	var t_dep0 = float(cut.intro.m.dep)
+	var zadv = CINE_V * _cut_int("intro", 0.0, tr, 48) if tr < t_dep0 else 0.0
 	for i in range(ships.size()):
 		var o: Dictionary = ships[i]
-		o.z = float(o.z) + CINE_V * dt
+		if tr < t_dep0 and not cine.has("regroup") and i < (cine.z0 as Array).size():
+			o.z = float(cine.z0[i]) + zadv
+		else:
+			o.z = float(o.z) + CINE_V * dt
 		o.lat = float(CINE_LANE[i % 4]) * 0.75 - outs * 0.3 + 0.2 * sin(float(o.z) * 0.05 + i)
 		o.spd = 24.0
 		o.u = -outs * 0.7 if absf(float(o.z) - zc) < 80.0 else 0.0
@@ -22959,6 +22995,30 @@ func _cine_step(dt: float) -> void:
 		var fa2 = T.sframe(zb + 60.0, 0.0)
 		cam.look_at(fa2.c + fa2.uu * 2.2, fb.uu)
 		cam.fov = 66.0
+	# Titel-Wisch (John): die Schiffe ziehen dicht vor der Kamera von links nach rechts durchs Bild und legen dabei den
+	# Schriftzug frei – wie eine Maske hinter ihrem Heck. Der Titel liegt fest auf dem Bildschirm und bleibt danach stehen.
+	var rxt = float(cine.rx)
+	var all_by = true
+	for i in range(ships.size()):
+		if float(ships[i].z) < zc + 4.0:
+			all_by = false
+	if tr < t_frz + 0.05 and not all_by:
+		var vxf: Transform2D = get_viewport().get_final_transform().affine_inverse()
+		var vw = get_viewport().get_visible_rect().size.x * vxf.get_scale().x
+		for i in range(ships.size()):
+			var fsw = T.sframe(float(ships[i].z), float(ships[i].lat))
+			var pc: Vector3 = fsw.c + fsw.uu * 0.35   # aus der Spielposition (die Schiffsknoten hängen im ersten Bild noch hinterher)
+			var rear: Vector3 = pc - fsw.fw * 0.9
+			if tr > 0.2 and cam.global_position.distance_to(pc) < 10.0 and not cam.is_position_behind(rear) and not cam.is_position_behind(pc):
+				var sx = (vxf * cam.unproject_position(rear)).x
+				if sx > -40.0 and sx < vw + 40.0:   # nur, was gerade wirklich im Bild ist
+					rxt = maxf(rxt, sx)
+	else:
+		rxt = 1200.0   # alle vorbei (oder keiner kam nah genug): Rest zügig freilegen
+	# als Wisch: höchstens eine Bildbreite in 0,35 s, nie zurück
+	cine.rx = move_toward(float(cine.rx), maxf(float(cine.rx), rxt), rdt * (2200.0 if rxt < 1100.0 else 1500.0))
+	for e in cine.tl:
+		_sp((e[0] as Label).material, "rx", float(cine.rx))
 	# Titel aus den Plasmastrahlen (eigene Zeiten, darf auch früher beginnen)
 	var tk = clampf((tr - t_ti) / (t_te - t_ti), 0.0, 1.0)
 	if tr >= t_ti and _cut_on("intro", "title"):
@@ -22974,7 +23034,8 @@ func _cine_step(dt: float) -> void:
 		for e in cine.tl:
 			var lb: Label = e[0]
 			var on = smoothstep(float(e[1]) - 20.0, float(e[1]) + 40.0, lead_x)
-			lb.modulate = Color(1.0 + 2.0 * (1.0 - on) * on * 4.0, 1.0 + 1.5 * (1.0 - on) * on * 4.0, 1.0 + 2.5 * (1.0 - on) * on * 4.0, on)
+			# Schriftzug ist schon freigelegt: die Strahlen lassen ihn nur noch einmal aufblitzen
+			lb.modulate = Color(1.0 + 2.0 * (1.0 - on) * on * 4.0, 1.0 + 1.5 * (1.0 - on) * on * 4.0, 1.0 + 2.5 * (1.0 - on) * on * 4.0, 1.0)
 	# Comic-Karte mit Vegas Spruch: vom Spruch bis zur Speed-Ramp
 	var t_ln = float(M.line)
 	var ca = smoothstep(t_ln - 0.1, t_ln + 0.2, tr) * (1.0 - smoothstep(t_ramp - 0.4, t_ramp - 0.1, tr)) * (1.0 if _cut_on("intro", "line") else 0.0)
