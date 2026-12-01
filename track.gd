@@ -32,26 +32,33 @@ const TUN_J := [[605.0, 655.0]]   # Erdtunnel mitten in der Steilkurve
 # Sprung über eine Spalte direkt nach Tunnel 1, eine lange gläserne Röhre mit langgezogener Kurve über einem Krater
 # und eine Gabelung: links breit und sicher, rechts schmal mit Boost-Feldern und bremsendem Mondstaub am Rand.
 static var M := false
-const SEG_M := [[70.0, 120.0, -18.0], [192.0, 98.0, 13.0], [335.0, 110.0, 16.0], [470.0, 130.0, -6.0], [615.0, 100.0, -5.0]]
-const HILL_M := [[1.6, 2.0, 0.0], [0.7, 5.0, 1.0]]
-const DROP_M := [[160.0, 50.0, -3.5], [255.0, 35.0, 3.5], [600.0, 40.0, -4.0], [680.0, 35.0, 4.0]]
-const TUN_M := [[190.0, 290.0]]   # der zweite Tunnel ist jetzt die Station an der Gabelung
-const PIPE_M := [325.0, 445.0]
-const GAP_M := 305.0
-const RINGS_M := [80, 86, 92, 98, 104, 140, 146, 152, 158, 164]
+# Neu verlegt (John: „zu langweilig“): große Steilkurve um die Antenne, Beschleunigungstunnel, Sturz über die
+# Kraterkante mit langem Flug, Glasröhre mit Kurve am Kraterboden, Aufstieg, schnurgerade Gabelung
+const SEG_M := [[72.0, 125.0, -24.0], [207.0, 80.0, 8.0], [392.0, 78.0, 16.0]]
+const HILL_M := [[1.2, 2.0, 0.0], [0.5, 5.0, 1.0]]
+const DROP_M := [[172.0, 30.0, -3.0], [262.0, 26.0, 3.0], [300.0, 34.0, -13.0], [475.0, 38.0, 13.0]]
+const TUN_M := [[205.0, 290.0]]
+const PIPE_M := [390.0, 472.0]
+const GAP_M := -999.0   # keine Spalte mehr – dafür der Kratersturz
+const RINGS_M := [470, 476, 482]
+const BANK_M := [70.0, 202.0]   # große Steilkurve
+const ACC_M := [214.0, 283.0]   # Beschleunigungstunnel
+const PL0 := 300.0              # Kraterkante: hier hebt man ab
+const PL1 := 405.0              # spätestens hier ist man wieder unten (vor der geschlossenen Röhre)
+const CRATER := [370.0, 72.0, 13.0]   # großer Krater: Mitte, Radius, Tiefe
 # Gabelung (lang, beide Wege gleich schnell): links oben über die Mondoberfläche mit Blick auf die Erde,
 # rechts durch eine beleuchtete Station unter dem Fels. Fahrbahn wird breiter (F0…F1, Übergang FT),
 # in der Mitte wächst ein Felsrücken (D0…D1, Übergang DT).
-const F0 := 452.0
+const F0 := 516.0
 const F1 := 702.0
 const FT := 18.0
-const D0 := 464.0
+const D0 := 528.0
 const D1 := 690.0
 const DT := 16.0
 const FXL := 3.3    # so viel breiter wird es links
 const FXR := 3.3    # und rechts
 const DVW := 2.0    # halbe Breite des Felsrückens
-const ST0 := 492.0  # Station (rechter Weg): von hier …
+const ST0 := 552.0  # Station (rechter Weg): von hier …
 const ST1 := 662.0  # … bis hier überdacht
 
 
@@ -71,6 +78,13 @@ static func dvk(z: float) -> float:
 	if l <= D0 or l >= D1:
 		return 0.0
 	return s5((l - D0) / DT) * s5((D1 - l) / DT)
+
+
+static func in_acc(z: float) -> bool:
+	if not M or S:
+		return false
+	var l := lz(z)
+	return l > ACC_M[0] and l < ACC_M[1]
 
 
 static func in_fork(zl: float, m: float = 0.0) -> bool:
@@ -225,8 +239,7 @@ static func rmp(z: float) -> float:
 		return 0.0
 	z = lz(z)
 	if M:
-		var um := clampf((z - (GAP_M - 10.0)) / 10.0, 0.0, 1.0)
-		return 0.45 * um * um if z < GAP_M else 0.0
+		return 0.0
 	var jn := ceilf((z - 60.0) / 350.0) * 350.0 + 60.0
 	if jn < 300.0 or jn > 700.0:
 		return 0.0
@@ -239,7 +252,7 @@ static func gap(z: float) -> bool:
 		return false
 	z = lz(z)
 	if M:
-		return z > GAP_M and z < GAP_M + 7.0
+		return false
 	var j := floorf((z - 60.0) / 350.0) * 350.0 + 60.0
 	if j < 300.0:
 		return false
@@ -260,6 +273,13 @@ static func bank(z: float) -> float:
 		var d := d2px(z)
 		var b := d * 70.0 + signf(d) * 0.65 * clampf((absf(d) - 0.006) / 0.0035, 0.0, 1.0)
 		return clampf(b, -1.05, 1.05)
+	if M:
+		var l := lz(z)
+		if l > BANK_M[0] and l < BANK_M[1]:
+			# Mond: in der großen Kurve bis etwa 55° – man klebt an der Wand
+			var d := d2px(z)
+			var kb := s5((l - BANK_M[0]) / 12.0) * s5((BANK_M[1] - l) / 12.0)
+			return clampf(d * 95.0, -0.95, 0.95) * kb + clampf(d * 45.0, -0.42, 0.42) * (1.0 - kb)
 	return clampf(d2px(z) * 45.0, -0.42, 0.42) * (1.0 - pipe_k(z)) * (1.0 - fk(z))   # in der Röhre (und an der Gabelung) keine Steilkurve
 
 

@@ -3688,8 +3688,13 @@ void fragment(){
 		var zt: float = tu[0] + 1.0 if not _jungle() else 9999.0   # Erdtunnel: keine Leuchtringe
 		var ti = 0
 		while zt < tu[1]:
-			_ring("ringC" if ti % 5 != 4 else "ringM", zt, R - 0.03, 0.4, 0.025, am * 0.98, 30)
-			zt += 2.86   # weniger Ringe, damit man die Tunnelwände sieht
+			if T.in_acc(zt):
+				# Beschleunigungstunnel: dichte, dickere Ringe mit Lauflicht nach vorn
+				_ring("ringA", zt, R - 0.06, 0.4, 0.07, am * 0.99, 30)
+				zt += 1.43
+			else:
+				_ring("ringC" if ti % 5 != 4 else "ringM", zt, R - 0.03, 0.4, 0.025, am * 0.98, 30)
+				zt += 2.86   # weniger Ringe, damit man die Tunnelwände sieht
 			ti += 1
 		if not _jungle():
 			# Lichtleisten jetzt links und rechts der Notluke
@@ -3794,6 +3799,20 @@ void fragment(){
 	mats["postR"] = _neon(MG, 2.2)
 	mats["tlight"] = _neon(Color(0.9, 0.95, 1.0), 4.0)
 	mats["efield"] = _shader_mat(EF_SHADER)
+	mats["ringA"] = _shader_mat("""
+shader_type spatial;
+render_mode unshaded,shadows_disabled;
+uniform vec3 ca=vec3(.35,.85,1.);uniform vec3 cb=vec3(1.,.5,.12);
+varying vec3 wp;
+void vertex(){wp=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;}
+void fragment(){
+	// Lauflicht: helle Wellen rasen in Fahrtrichtung durch die Ringe, kühl mit orangem Kern
+	float w=fract(wp.z*.07-TIME*2.6);
+	float p=pow(w,10.)*4.+pow(fract(wp.z*.07-TIME*2.6+.5),18.)*2.;
+	ALBEDO=mix(ca,cb,pow(w,14.))*(.35+p);
+}""")
+	mats.ringA.set_shader_parameter("ca", _v3(CY))
+	mats.ringA.set_shader_parameter("cb", _v3(MG))
 	mats["board0"] = _neon(Color(0.8, 0.8, 0.85) if _noir() else Color(0.1, 0.4, 1.0), 2.2)
 	mats["board1"] = _neon(OR if _noir() else Color(1.0, 0.2, 0.5), 2.2)
 	mats["board2"] = _neon(Color(0.35, 0.35, 0.37) if _noir() else Color(1.0, 0.7, 0.1), 2.2)
@@ -4179,15 +4198,15 @@ func _moon_noise(freq: float, oct: int, bump: float, sd: int) -> NoiseTexture2D:
 func _moon_craters_make() -> void:
 	moon_craters.clear()
 	# der große Krater, über den die gläserne Röhre auf Stelzen führt
-	var pc = 0.5 * (T.PIPE_M[0] + T.PIPE_M[1])
-	moon_craters.append([T.px(pc), pc, 60.0, 10.0])
+	var pc = float(T.CRATER[0])
+	moon_craters.append([T.px(pc), pc, float(T.CRATER[1]), float(T.CRATER[2])])
 	var rng = RandomNumberGenerator.new()
 	rng.seed = 1969
 	for i in range(48):
 		var zc = rng.randf_range(20.0, 720.0)
 		var R = rng.randf_range(20.0, 42.0) if i % 5 == 0 else rng.randf_range(3.0, 18.0)
 		var off = rng.randf_range(R + 10.0, 210.0) * (1.0 if rng.randf() < 0.5 else -1.0)
-		if absf(zc - pc) < 75.0 and absf(off) < 70.0:
+		if absf(zc - pc) < 85.0 and absf(off) < 80.0:
 			continue
 		moon_craters.append([T.px(zc) + off, zc, R, R * rng.randf_range(0.17, 0.3)])
 
@@ -4592,9 +4611,9 @@ void fragment(){
 			_mmesh(root, pb, panel, Transform3D(Basis(Vector3(0, 0, 1), 0.45), sp))
 			_strut(root, sp + Vector3(0, -0.05, 0), Vector3(sp.x, sp.y - 1.6, sp.z), 0.06, silver)
 	# Station mit riesigem Parabolspiegel, auf die Erde gerichtet (rechts neben dem Krater, gut zu sehen aus der Röhre)
-	var dz0 = 392.0
+	var dz0 = 138.0   # innen in der großen Steilkurve
 	var dcx = _moon_ctx(dz0)
-	var doff = 58.0
+	var doff = -44.0
 	var dg = Vector3(float(dcx.cx) + doff, _moon_ground(dcx, doff), dz0)
 	# 70-Meter-Antenne des Deep Space Network (NASA-Modell, gemeinfrei), daneben das Betriebsgebäude
 	var hb = BoxMesh.new()
@@ -5035,24 +5054,27 @@ func _met_mats() -> void:
 	du.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
 	du.albedo_texture = _soft_dot()
 	met_mm["dust"] = du
-	# Felsbrocken: unregelmäßige Kugel, Mondfels mit glühenden Rissen (frisch aus dem Einschlag, kühlt ab)
+	# Felsbrocken: kantig gebrochen (wenige große Facetten, flach schattiert), Mondfels mit glühenden Rissen
 	var sm = SphereMesh.new()
-	sm.radius = 0.5
-	sm.height = 0.9
-	sm.radial_segments = 10
-	sm.rings = 6
-	var mdt = MeshDataTool.new()
+	sm.radius = 0.55
+	sm.height = 0.95
+	sm.radial_segments = 7
+	sm.rings = 4
 	var am = ArrayMesh.new()
 	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, sm.get_mesh_arrays())
+	var mdt = MeshDataTool.new()
 	mdt.create_from_surface(am, 0)
 	for i in range(mdt.get_vertex_count()):
 		var v = mdt.get_vertex(i)
-		var n = 0.78 + 0.32 * sin(v.x * 7.1 + v.y * 3.3) * cos(v.z * 5.3 - v.y * 2.1) + 0.12 * sin(v.x * 17.0 + v.z * 13.0)
-		mdt.set_vertex(i, v * n)
-	rock_mesh = ArrayMesh.new()
-	mdt.commit_to_surface(rock_mesh)
+		var key = Vector3(snappedf(v.x, 0.01), snappedf(v.y, 0.01), snappedf(v.z, 0.01))
+		var hsh = fposmod(sin(key.x * 127.1 + key.y * 311.7 + key.z * 74.7) * 43758.5453, 1.0)
+		var hs2 = fposmod(sin(key.x * 269.5 + key.y * 183.3 + key.z * 246.1) * 43758.5453, 1.0)
+		mdt.set_vertex(i, v * (0.7 + 0.55 * hsh) + Vector3(0, (hs2 - 0.5) * 0.18, 0))
+	var am2 = ArrayMesh.new()
+	mdt.commit_to_surface(am2)
 	var st = SurfaceTool.new()
-	st.create_from(rock_mesh, 0)
+	st.create_from(am2, 0)
+	st.deindex()
 	st.generate_normals()
 	rock_mesh = st.commit()
 
@@ -5092,7 +5114,9 @@ func _met_spawn(tgt: Vector3, big: bool, hz: Dictionary) -> void:
 	tl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	tl.rotation.x = -PI * 0.5
 	tl.position = Vector3(0, 0, 15.0 * sc)
+	tl.scale = Vector3(0.6, 1.0, 0.6)
 	n.add_child(tl)
+	n.add_child(_met_trail(sc, true))
 	var dirn = Vector3(randf_range(-0.5, 0.5), -1.0, randf_range(0.2, 0.7)).normalized()
 	var p0 = tgt - dirn * (150.0 if big else 120.0)
 	mets.append({"n": n, "p0": p0, "p1": tgt, "t": 0.0, "dur": 1.5 if big else 1.25, "big": big, "hz": hz})
@@ -5123,36 +5147,60 @@ func _met_impact(p: Vector3, big: bool) -> void:
 	var tw2 = create_tween()
 	tw2.tween_property(ol, "light_energy", 0.0, 0.9)
 	tw2.tween_callback(ol.queue_free)
-	# Staub: fliegt in sauberen Bögen (keine Luft), sinkt langsam (Mondschwerkraft)
-	var pt = CPUParticles3D.new()
-	pt.one_shot = true
-	pt.explosiveness = 0.92
-	pt.amount = 90 if big else 55
-	pt.lifetime = 4.5
-	pt.mesh = QuadMesh.new()
-	(pt.mesh as QuadMesh).size = Vector2(1.6, 1.6) * sc
-	pt.material_override = met_mm.dust
-	pt.direction = Vector3.UP
-	pt.spread = 70.0
-	pt.initial_velocity_min = 6.0 * sc
-	pt.initial_velocity_max = 24.0 * sc
-	pt.gravity = Vector3(0, -1.62, 0)
-	pt.scale_amount_min = 1.0
-	pt.scale_amount_max = 3.2
-	var sc_c = Curve.new()
-	sc_c.add_point(Vector2(0, 0.4))
-	sc_c.add_point(Vector2(1, 1.6))
-	pt.scale_amount_curve = sc_c
-	var gr = Gradient.new()
-	gr.set_color(0, Color(1.0, 0.85, 0.6, 0.95))
-	gr.add_point(0.15, Color(0.62, 0.6, 0.57, 0.8))
-	gr.set_color(gr.get_point_count() - 1, Color(0.5, 0.49, 0.47, 0.0))
-	pt.color_ramp = gr
-	pt.position = p + Vector3.UP * 0.5
-	pt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	root.add_child(pt)
-	pt.emitting = true
-	get_tree().create_timer(6.0).timeout.connect(func(): if is_instance_valid(pt): pt.queue_free())
+	# Auswurf: ein Vorhang aus Staub steigt kegelförmig auf und fällt in sauberen Bögen zurück (keine Luft, Mondschwerkraft),
+	# dazu ein flacher, wogender Staubring am Boden und dunkle Gesteinssplitter
+	_fx_res()
+	_met_dust(root, p, sc, 130 if big else 85, 30.0, 10.0, 30.0, 5.0, 10.0, 5.5, Color(0.72, 0.68, 0.62, 0.9))
+	_met_dust(root, p, sc, 40 if big else 26, 88.0, 2.0, 7.0, 5.0, 11.0, 6.5, Color(0.55, 0.53, 0.5, 0.75))
+	var ch = CPUParticles3D.new()
+	ch.one_shot = true
+	ch.explosiveness = 0.95
+	ch.amount = 36 if big else 22
+	ch.lifetime = 4.0
+	var cm2 = rock_mesh
+	ch.mesh = cm2
+	ch.material_override = _moon_rock_mat(0.7)
+	ch.direction = Vector3.UP
+	ch.spread = 55.0
+	ch.initial_velocity_min = 8.0 * sc
+	ch.initial_velocity_max = 26.0 * sc
+	ch.gravity = Vector3(0, -1.62, 0)
+	ch.angular_velocity_min = -300.0
+	ch.angular_velocity_max = 300.0
+	ch.scale_amount_min = 0.25 * sc
+	ch.scale_amount_max = 0.7 * sc
+	ch.position = p + Vector3.UP * 0.4
+	root.add_child(ch)
+	ch.emitting = true
+	get_tree().create_timer(5.0).timeout.connect(func(): if is_instance_valid(ch): ch.queue_free())
+	# helle Strahlen im Boden (wie bei frischen Mondkratern), verblassen langsam
+	var rq = MeshInstance3D.new()
+	var qm = QuadMesh.new()
+	qm.size = Vector2(46, 46) * sc
+	qm.orientation = PlaneMesh.FACE_Y
+	rq.mesh = qm
+	var rmat = _shader_mat("""
+shader_type spatial;
+render_mode unshaded,blend_add,depth_draw_never,shadows_disabled,cull_disabled;
+uniform float fade=1.;uniform float sd=0.;
+float h11(float x){return fract(sin(x*127.1+sd)*43758.5453);}
+void fragment(){
+	vec2 q=UV*2.-1.;float r=length(q);float a=atan(q.y,q.x);
+	float ra=0.;
+	for(int i=0;i<11;i++){float fi=float(i);float aa=h11(fi)*6.2832;float w=.04+.06*h11(fi+3.);
+		float da=abs(mod(a-aa+3.14159,6.28318)-3.14159);ra=max(ra,smoothstep(w,0.,da)*smoothstep(.25+.7*h11(fi+7.),.1,r));}
+	float core=smoothstep(.22,.0,r);
+	ALBEDO=vec3(.5,.48,.45)*(ra*.55+core*.7)*fade*smoothstep(1.,.85,r);
+}""")
+	rmat.set_shader_parameter("sd", randf() * 100.0)
+	rq.material_override = rmat
+	rq.position = p + Vector3.UP * 0.25
+	rq.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(rq)
+	var tw3 = create_tween()
+	tw3.tween_interval(6.0)
+	tw3.tween_method(func(v): rmat.set_shader_parameter("fade", v), 1.0, 0.0, 20.0)
+	tw3.tween_callback(rq.queue_free)
 	# Grollen und ein leichtes Beben – je näher, desto stärker
 	var d = p.distance_to(cam.global_position) if cam != null else 100.0
 	_snd("ko_boom", clampf(6.0 - d * 0.05, -14.0, 4.0) + (3.0 if big else 0.0), randf_range(0.5, 0.62))
@@ -5249,10 +5297,13 @@ func _rocks_throw(from: Vector3, hz: Dictionary) -> void:
 		var rm = _moon_rock_mat(1.0)
 		rm.set_shader_parameter("hot", 1.0)
 		mi.material_override = rm
-		var s = randf_range(0.85, 1.2)
-		mi.scale = Vector3.ONE * s
+		var s = randf_range(1.25, 1.65)
+		mi.scale = Vector3(s, s * randf_range(0.75, 1.0), s * randf_range(0.85, 1.15))
 		mi.global_position = from
 		root.add_child(mi)
+		# Glutspur im Flug: Funken und Rauch, bleiben in der Welt zurück
+		var tr = _met_trail(0.6, false)
+		mi.add_child(tr)
 		rock_seq += 1
 		rocks.append({"id": rock_seq, "z": z, "lat": lat, "n": mi, "m": rm, "p0": from, "p1": land, "t": 0.0, "ft": randf_range(0.9, 1.3), "lie": false, "age": 0.0,
 			"spin": Vector3(randf_range(-6, 6), randf_range(-6, 6), randf_range(-6, 6))})
@@ -5273,6 +5324,9 @@ func _rocks_step(dt: float) -> void:
 			mi.rotation += (r.spin as Vector3) * dt
 			if u >= 1.0:
 				r.lie = true
+				for ch in mi.get_children():
+					if ch is CPUParticles3D:
+						(ch as CPUParticles3D).emitting = false
 				_burst_dust(r.p1)
 				if cam != null and cam.global_position.distance_to(r.p1) < 60.0:
 					_snd("debris", -4.0, randf_range(0.6, 0.8), r.p1)
@@ -5286,9 +5340,71 @@ func _rocks_step(dt: float) -> void:
 				for o in ships:
 					if o.out or float(o.h) > 0.9:
 						continue
-					if absf(float(o.z) - float(r.z)) < 0.85 and absf(float(o.lat) - float(r.lat)) < 0.78:
+					if absf(float(o.z) - float(r.z)) < 1.0 and absf(float(o.lat) - float(r.lat)) < 0.95:
 						_rock_hit(o, r)
 						break
+
+
+# Staubwolke aus weichen, rauschigen Rauchfetzen (keine runden Punkte)
+func _met_dust(root: Node3D, p: Vector3, sc: float, n: int, spread: float, vmin: float, vmax: float, smin: float, smax: float, life: float, col: Color) -> void:
+	var pt = CPUParticles3D.new()
+	pt.one_shot = true
+	pt.explosiveness = 0.9
+	pt.amount = n
+	pt.lifetime = life
+	pt.mesh = fxr.smoke
+	pt.direction = Vector3.UP
+	pt.spread = spread
+	pt.initial_velocity_min = vmin * sc
+	pt.initial_velocity_max = vmax * sc
+	pt.gravity = Vector3(0, -1.62, 0)
+	pt.damping_min = 0.4
+	pt.damping_max = 1.2
+	pt.scale_amount_min = smin * sc
+	pt.scale_amount_max = smax * sc
+	var sc_c = Curve.new()
+	sc_c.add_point(Vector2(0, 0.35))
+	sc_c.add_point(Vector2(0.3, 0.8))
+	sc_c.add_point(Vector2(1, 1.4))
+	pt.scale_amount_curve = sc_c
+	pt.angle_min = 0.0
+	pt.angle_max = 360.0
+	var gr = Gradient.new()
+	gr.set_color(0, Color(1.0, 0.8, 0.55, col.a))
+	gr.add_point(0.08, col)
+	gr.set_color(gr.get_point_count() - 1, Color(col.r * 0.8, col.g * 0.8, col.b * 0.8, 0.0))
+	pt.color_ramp = gr
+	pt.position = p + Vector3.UP * 0.6
+	pt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(pt)
+	pt.emitting = true
+	get_tree().create_timer(life + 1.0).timeout.connect(func(): if is_instance_valid(pt): pt.queue_free())
+
+
+# Feuerschweif (Meteor) bzw. Glutspur (Brocken): Partikel bleiben in der Welt zurück
+func _met_trail(sc: float, fire: bool) -> CPUParticles3D:
+	_fx_res()
+	var pt = CPUParticles3D.new()
+	pt.amount = 60 if fire else 24
+	pt.lifetime = 1.4 if fire else 0.9
+	pt.local_coords = false
+	pt.mesh = fxr.smoke
+	pt.direction = Vector3.UP
+	pt.spread = 180.0
+	pt.initial_velocity_min = 0.2
+	pt.initial_velocity_max = 1.5 * sc
+	pt.gravity = Vector3.ZERO
+	pt.scale_amount_min = 1.2 * sc
+	pt.scale_amount_max = 2.6 * sc
+	var gr = Gradient.new()
+	gr.set_color(0, Color(3.0, 1.6, 0.6, 1.0))
+	gr.add_point(0.18, Color(1.4, 0.5, 0.15, 0.85))
+	gr.add_point(0.45, Color(0.35, 0.32, 0.3, 0.55))
+	gr.set_color(gr.get_point_count() - 1, Color(0.3, 0.3, 0.3, 0.0))
+	pt.color_ramp = gr
+	pt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pt.emitting = true
+	return pt
 
 
 func _burst_dust(p: Vector3) -> void:
@@ -5297,9 +5413,10 @@ func _burst_dust(p: Vector3) -> void:
 	pt.explosiveness = 1.0
 	pt.amount = 16
 	pt.lifetime = 2.0
-	pt.mesh = QuadMesh.new()
-	(pt.mesh as QuadMesh).size = Vector2(0.7, 0.7)
-	pt.material_override = met_mm.dust
+	_fx_res()
+	pt.mesh = fxr.smoke
+	pt.scale_amount_min = 0.8
+	pt.scale_amount_max = 1.8
 	pt.direction = Vector3.UP
 	pt.spread = 80.0
 	pt.initial_velocity_min = 1.0
@@ -5356,24 +5473,24 @@ func _ai_rock_dodge(o: Dictionary, tg: float) -> float:
 		if not r.lie and float(r.t) < float(r.ft) * 0.6:
 			continue
 		var dz = float(r.z) - float(o.z)
-		if dz < -1.0 or dz > spd * 1.3 + 4.0:
+		if dz < -1.2 or dz > spd * 1.3 + 4.0:
 			continue
 		var id = int(r.id)
 		if not (o.rkd as Dictionary).has(id):
 			var early = dz > spd * 0.45
 			var miss = randf() < (0.07 if int(o.idx) == 1 else 0.18)
 			var side = -1.0 if float(r.lat) > float(o.lat) else 1.0
-			var want = float(r.lat) + side * 1.35
+			var want = float(r.lat) + side * 1.6
 			if absf(want) > T.TW - 0.45:
 				side = -side
-				want = float(r.lat) + side * 1.35
+				want = float(r.lat) + side * 1.6
 			var boxed = false
 			for p in ships:
 				if p.idx != o.idx and not p.out and absf(float(p.z) - float(o.z)) < 2.5 and signf(float(p.lat) - float(o.lat)) == side and absf(float(p.lat) - float(o.lat)) < 1.6:
 					boxed = true
 			o.rkd[id] = {"ok": early and not miss and not boxed, "lat": clampf(want, -T.TW + 0.45, T.TW - 0.45)}
 		var dd: Dictionary = o.rkd[id]
-		if dd.ok and absf(tg - float(r.lat)) < 1.2:
+		if dd.ok and absf(tg - float(r.lat)) < 1.45:
 			return float(dd.lat)
 	return tg
 
@@ -19110,6 +19227,8 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 		inp *= 0.35   # nach einem Treffer: Lenkung greift kurz kaum
 	s.u += (inp - s.u) * (1.0 - exp(-dt / (0.03 if is_p else 0.08)))
 	var turn: float = T.kap(z) * s.spd
+	if T.M:
+		turn *= 1.0 - 0.75 * clampf(absf(T.bank(z)) / 0.95, 0.0, 1.0)   # Steilkurve trägt einen durch die Kurve
 	var yk = YAW_P * float(fx.steer.power) if is_p else YAW_AI
 	if is_p:
 		# bei hohem Tempo etwas sanfter (fest eingebaut, war dein Wunsch)
@@ -19138,6 +19257,15 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 		s.slowT = 0.0
 	s.slow += (1.0 - s.slow) * (1.0 - exp(-dt / 1.4))
 	s.boost *= exp(-dt / 1.4)
+	if T.M and T.in_acc(s.z) and not s.out:
+		# Beschleunigungstunnel: die Ringe schießen einen nach vorn
+		s.boost = maxf(s.boost, 1.2)
+		var lpi = int(floor((float(s.z) - 20.0) / 700.0))
+		if is_p and int(s.get("accl", -9)) != lpi and racing:
+			s.accl = lpi
+			_snd("boost", 2.0, 0.8)
+			_vib(120, 0.8)
+			_msg("ACCELERATOR", Color(0.5, 0.95, 1.0))
 	if s.out:
 		s.spd = 0.0
 		return
@@ -19163,6 +19291,18 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 	if absf(kl) > 0.001:
 		s.lat += kl * dt
 		s.kl = kl * exp(-dt * 2.2)
+	# Mond: über die Kraterkante – die Bahn fällt steil weg, man fliegt (Mondschwerkraft) und landet am Kraterboden
+	if T.M:
+		var ryn = T.py(s.z)
+		if s.air and s.get("pl", false):
+			s.h += float(s.get("ry", ryn)) - ryn
+		s.ry = ryn
+		var zl3 = T.lz(s.z)
+		if not s.air and zl3 >= T.PL0 and zl3 < T.PL0 + 3.0 and fwd > 3.0:
+			s.air = true
+			s.h = 0.2
+			s.vy = 1.8
+			s.pl = true
 	# Sprung: über der Lücke fliegt er, Schwerkraft holt ihn zurück (Weite begrenzt)
 	if not s.air and T.gap(s.z):
 		s.air = true
@@ -19193,7 +19333,11 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 			(s.node as Node3D).visible = vis_on
 	if s.air:
 		var drp = int(s.get("drop", 0))
-		s.vy -= (14.0 if drp > 0 else 4.0) * dt
+		var gv = 14.0 if drp > 0 else 4.0
+		if s.get("pl", false):
+			# Kratersturz: erst schwebend leicht, vor der geschlossenen Röhre zieht es einen sicher herunter
+			gv = 4.2 + 26.0 * smoothstep(T.PL0 + 30.0, T.PL1, T.lz(s.z))
+		s.vy -= gv * dt
 		s.h += s.vy * dt
 		if s.h <= 0.0 and not T.gap(s.z):
 			if is_p and s.vy < -1.2:
@@ -19206,6 +19350,12 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 				if is_p:
 					shake = maxf(shake, 0.35 / drp)
 			else:
+				if s.get("pl", false):
+					s.pl = false
+					if is_p:
+						shake = maxf(shake, clampf(-s.vy * 0.12, 0.3, 1.6))
+						_vib(int(clampf(-s.vy * 25.0, 60.0, 260.0)), 1.0)
+						_snd("land", 3.0, 0.8)
 				s.h = 0.0
 				s.air = false
 				s.vy = 0.0
@@ -19519,7 +19669,7 @@ func _ai_inp(o: Dictionary, t: float, dt: float) -> float:
 		# geblendet: schlingert unsicher hin und her und trifft öfter die Bande
 		tg += (sin(race_t * 1.25 + float(o.ai)) * 1.4 + sin(race_t * 2.9 + float(o.ai) * 2.3) * 0.7) * clampf(bk, 0.0, 1.0)
 	o.tl += (tg - o.tl) * (1.0 - exp(-dt / (0.5 if bk > 0.0 else 1.2)))
-	var turn: float = T.kap(zz) * spd
+	var turn: float = T.kap(zz) * spd * ((1.0 - 0.75 * clampf(absf(T.bank(zz)) / 0.95, 0.0, 1.0)) if T.M else 1.0)
 	var vd = clampf((o.tl - o.lat) / 0.9, -3.0, 3.0)
 	var vdes = asin(clampf(vd / spd, -0.3, 0.3))
 	var pdes = vdes - turn / 7.0 + (vdes - o.vpsi) * 0.5
