@@ -49,16 +49,16 @@ const CRATER := [370.0, 72.0, 13.0]   # großer Krater: Mitte, Radius, Tiefe
 # Gabelung (lang, beide Wege gleich schnell): links oben über die Mondoberfläche mit Blick auf die Erde,
 # rechts durch eine beleuchtete Station unter dem Fels. Fahrbahn wird breiter (F0…F1, Übergang FT),
 # in der Mitte wächst ein Felsrücken (D0…D1, Übergang DT).
-const F0 := 516.0
+const F0 := 548.0   # davor eine lange Gerade: man sieht früh, wohin es geht
 const F1 := 702.0
 const FT := 18.0
-const D0 := 528.0
+const D0 := 560.0
 const D1 := 690.0
 const DT := 16.0
 const FXL := 3.3    # so viel breiter wird es links
 const FXR := 3.3    # und rechts
 const DVW := 2.0    # halbe Breite des Felsrückens
-const ST0 := 552.0  # Station (rechter Weg): von hier …
+const ST0 := 584.0  # Station (rechter Weg): von hier …
 const ST1 := 662.0  # … bis hier überdacht
 
 

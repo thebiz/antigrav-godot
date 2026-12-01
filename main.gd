@@ -2238,6 +2238,7 @@ func _post_update(dt: float) -> void:
 		# normale Fahrt: dezentes Grundmaß (0,32); Boost, Speedpads und Turbo legen deutlich bis 1 drauf; wer ausgebremst wird, verliert es
 		var sv: float = g.spd / BASE_DEF
 		sp = clampf(clampf((sv - 0.35) / 0.65, 0.0, 1.0) * 0.32 + maxf(0.0, sv - 1.0) * 0.5 + float(g.boost) * 0.3 + (0.25 if float(g.get("turbo", 0.0)) > 0.0 else 0.0), 0.0, 1.0)
+	sp = maxf(sp, acc_v)   # Beschleuniger: volle Tempolinien
 	if _ev("SPDK") != "":
 		sp *= float(_ev("SPDK"))   # nur zum Testen: Tempo-Effekte stärker/schwächer/aus
 	if _ev("VMODE") != "":
@@ -2348,6 +2349,7 @@ func _post_update(dt: float) -> void:
 
 
 var post_spd = 0.0
+var acc_v = 0.0
 var post_bst = 0.0
 
 
@@ -4631,8 +4633,9 @@ void fragment(){
 	var d2 = Vector3(float(d2c.cx) - 34.0, _moon_ground(d2c, -34.0), d2z)
 	_moon_glb(root, "res://moon/dish70.glb", d2 + Vector3(0, 16.42 * 0.13 - 0.3, 0), 0.13, 0.7)
 	# Schilder vor der Gabelung: links sicher, rechts schnell
-	for sd in [-1.0, 1.0]:
-		var zl = T.D0 - 7.0
+	for sp2 in [[-1.0, 7.0], [1.0, 7.0], [-1.0, 45.0], [1.0, 45.0]]:
+		var sd = float(sp2[0])
+		var zl = T.D0 - float(sp2[1])
 		var lat = T.lane_l(T.D0 + 30.0) if sd < 0 else T.lane_r(T.D0 + 30.0)
 		var f = T.frame(zl)
 		var lb = Label3D.new()
@@ -4647,12 +4650,13 @@ void fragment(){
 		lb.shaded = false
 		lb.double_sided = false
 		lb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		lb.font_size = 72
-		lb.transform = Transform3D(Basis(Vector3.UP, PI), f.c + f.uu * 2.35 + f.rr * lat * 0.62)
+		var far = float(sp2[1]) > 20.0
+		lb.font_size = 110 if far else 72
+		lb.transform = Transform3D(Basis(Vector3.UP, PI), f.c + f.uu * (3.0 if far else 2.35) + f.rr * lat * 0.62)
 		root.add_child(lb)
-	# Neonleiste über den Schildern: Brücke quer über die Fahrbahn
 	_moon_scenery(root)
 	_moon_fly_make()
+	_moon_air_make()
 	moon_props = root
 	for n in laps:
 		n.add_child(root.duplicate())
@@ -4975,7 +4979,62 @@ func _moon_fly_make() -> void:
 		moon_fly.append({"n": n, "t": -3.0 - k * 9.0, "dur": 26.0 if k == 0 else 48.0, "k": k})
 
 
+var moon_keep: OmniLight3D
+var moon_motes: CPUParticles3D
+
+
+# Ständiges, unsichtbar schwaches Punktlicht an der Kamera: so müssen die Materialien nicht bei jeder Explosion auf
+# „mit Punktlicht“ umschalten (das ließ das Handy auf dem Mond bei jeder Explosion ruckeln – in der Stadt brennen
+# immer Lampen); dazu schwebender, golden glitzernder Staub in der Luft
+func _moon_air_make() -> void:
+	moon_keep = OmniLight3D.new()
+	moon_keep.light_energy = 0.001
+	moon_keep.omni_range = 400.0
+	moon_keep.light_specular = 0.0
+	moon_keep.shadow_enabled = false
+	moon_keep.set_meta("keep", true)
+	add_child(moon_keep)
+	var pt = CPUParticles3D.new()
+	pt.amount = 150
+	pt.lifetime = 5.0
+	pt.preprocess = 5.0
+	pt.local_coords = false
+	pt.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	pt.emission_box_extents = Vector3(9.0, 4.0, 16.0)
+	pt.direction = Vector3(0, 1, 0)
+	pt.spread = 180.0
+	pt.initial_velocity_min = 0.05
+	pt.initial_velocity_max = 0.35
+	pt.gravity = Vector3(0, -0.04, 0)
+	var qm = QuadMesh.new()
+	qm.size = Vector2(0.07, 0.07)
+	pt.mesh = qm
+	var m = StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.vertex_color_use_as_albedo = true
+	m.albedo_texture = _soft_dot()
+	pt.material_override = m
+	pt.scale_amount_min = 0.6
+	pt.scale_amount_max = 2.2
+	var gr = Gradient.new()
+	gr.set_color(0, Color(1.0, 0.85, 0.6, 0.0))
+	gr.add_point(0.2, Color(1.0, 0.85, 0.6, 0.85))
+	gr.add_point(0.8, Color(0.9, 0.9, 1.0, 0.6))
+	gr.set_color(gr.get_point_count() - 1, Color(0.9, 0.9, 1.0, 0.0))
+	pt.color_ramp = gr
+	pt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pt.set_meta("keep", true)
+	add_child(pt)
+	moon_motes = pt
+
+
 func _moon_fly_step(dt: float) -> void:
+	if cam != null and is_instance_valid(moon_keep):
+		moon_keep.global_position = cam.global_position + Vector3.UP * 3.0
+		moon_motes.global_position = cam.global_position - cam.global_transform.basis.z * 12.0
 	if moon_fly.is_empty() or cam == null:
 		return
 	for fs in moon_fly:
@@ -5010,6 +5069,7 @@ var met_bg_t = 5.0
 var met_hz_t = 22.0
 var met_warn = 0.0
 var met_sky = 0.0
+var met_lap = -99
 var mets = []
 var rocks = []
 var rock_seq = 0
@@ -5025,8 +5085,9 @@ func _met_clear() -> void:
 	mets.clear()
 	rocks.clear()
 	met_warn = 0.0
-	met_bg_t = 5.0
+	met_bg_t = 3.0
 	met_hz_t = randf_range(20.0, 30.0)
+	met_lap = -99
 	if sky_m != null:
 		sky_m.set_shader_parameter("warn", 0.0)
 
@@ -5217,18 +5278,23 @@ func _met_step(dt: float) -> void:
 	# Hintergrund-Einschläge (auch im Menü und im Neon Cruise)
 	met_bg_t -= dt
 	if met_bg_t <= 0.0:
-		met_bg_t = randf_range(7.0, 16.0)
+		met_bg_t = randf_range(5.0, 11.0)
 		var fw: Vector3 = -cam.global_transform.basis.z
 		fw.y = 0.0
 		fw = fw.normalized() if fw.length() > 0.01 else Vector3(0, 0, 1)
 		var rt = fw.cross(Vector3.UP)
-		var dist = randf_range(90.0, 240.0)
+		var dist = randf_range(65.0, 190.0)
 		var t = cam.global_position + fw * dist + rt * dist * randf_range(-0.65, 0.65)
 		t.y = _met_ground(t)
 		_met_spawn(t, randf() < 0.25, {})
 	# Gefahr auf der Strecke: nur im Rennen
-	if state == "race" and not g.is_empty() and not g.out and race_t > 12.0:
+	if state == "race" and not g.is_empty() and not g.out and race_t > 4.0:
 		met_hz_t -= dt
+		# jede Runde garantiert ein Einschlag mit Brocken – kurz nach der Ziellinie, in der großen Steilkurve
+		var lapm = int(floor((float(g.z) - 20.0) / 700.0))
+		if lapm != met_lap:
+			met_lap = lapm
+			met_hz_t = 0.0
 		var gl = T.lz(float(g.z))
 		var open_sky = not T.in_tun(gl, 2.0) and not (gl > T.ST0 - 2.0 and gl < T.ST1 + 2.0)   # man soll den Einschlag sehen
 		if met_hz_t <= 0.0 and open_sky:
@@ -5242,7 +5308,7 @@ func _met_step(dt: float) -> void:
 			if zt < 0.0:
 				met_hz_t = 5.0
 			else:
-				met_hz_t = randf_range(32.0, 55.0)
+				met_hz_t = randf_range(45.0, 70.0)
 				var sd = -1.0 if randf() < 0.5 else 1.0
 				var f = T.frame(zt)
 				var ip: Vector3 = f.c + f.rr * sd * randf_range(15.0, 22.0)
@@ -19258,14 +19324,18 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 	s.slow += (1.0 - s.slow) * (1.0 - exp(-dt / 1.4))
 	s.boost *= exp(-dt / 1.4)
 	if T.M and T.in_acc(s.z) and not s.out:
-		# Beschleunigungstunnel: die Ringe schießen einen nach vorn
-		s.boost = maxf(s.boost, 1.2)
+		# Beschleunigungstunnel: die Ringe schießen einen nach vorn – deutlich mehr als ein Boost-Feld
+		s.boost = maxf(s.boost, 2.0)
 		var lpi = int(floor((float(s.z) - 20.0) / 700.0))
 		if is_p and int(s.get("accl", -9)) != lpi and racing:
 			s.accl = lpi
-			_snd("boost", 2.0, 0.8)
-			_vib(120, 0.8)
+			_snd("ignite", 4.0, 0.7)
+			_snd("boost", 3.0, 0.75)
+			_vib(260, 1.0)
+			shake = maxf(shake, 1.2)
 			_msg("ACCELERATOR", Color(0.5, 0.95, 1.0))
+		if is_p and racing and fposmod(race_t, 0.16) < dt:
+			_vib(25, 0.5)   # Rumpeln, solange man drin ist
 	if s.out:
 		s.spd = 0.0
 		return
@@ -24676,6 +24746,10 @@ func _camera_main(dt: float) -> void:
 	cam.look_at(ta, uc)
 	# Sichtfeld weitet sich mit dem Tempo: Stand 52°, normale Fahrt ~57°, Boost bis ~74°
 	cam.fov = 52.0 * minf(1.42, 1.0 + 0.1 * minf(1.5, g.boost) + 0.3 * post_spd)
+	# Mond-Beschleuniger: das Bild zieht sich zusätzlich in die Länge
+	acc_v = move_toward(acc_v, 1.0 if (T.M and state == "race" and T.in_acc(g.z)) else 0.0, get_process_delta_time() * (3.0 if T.in_acc(g.z) else 1.2))
+	if acc_v > 0.001:
+		cam.fov = minf(cam.fov * (1.0 + 0.2 * smoothstep(0.0, 1.0, acc_v)), 100.0)
 	if ckm:
 		cam.fov = CK_FOV * minf(1.35, 1.0 + 0.08 * minf(1.5, g.boost) + 0.25 * post_spd)
 		return
