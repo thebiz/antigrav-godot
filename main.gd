@@ -1096,6 +1096,8 @@ func _chrome_apply(k: float) -> void:
 	# (früher Chrom; jetzt nach Johns Wunsch: Stadt bleibt wie im Rennen, nur die Fahrbahn wird zum Spiegel)
 	if not mats.has("road"):
 		return
+	if _moon():
+		k = 0.0   # Mond: keine Spiegelfahrbahn (sie zeigte die Erde ein zweites Mal kopfüber)
 	_sp(mats.road, "chr", k)
 	var rm: ShaderMaterial = mats.road
 	if k > 0.001:
@@ -3608,7 +3610,7 @@ void fragment(){
 		var zc = gk * 28.0 + 7.0
 		if zc > 20.0 and _jungle():
 			lights.append([zc, _neo(gk * 0.29)])   # Dschungel: nur die schwebenden Irrlichter
-		elif zc > 20.0 and not T.in_tun(zc, 2.0) and not T.in_water(zc, 1.0) and not T.in_pipe(zc, 2.0):
+		elif zc > 20.0 and not T.in_tun(zc, 2.0) and not T.in_water(zc, 1.0) and not T.in_pipe(zc, 2.0) and not T.in_fork(zc, 2.0):
 			for sd in [-1.0, 1.0]:
 				_box("metal", zc, sd * (TW + 0.25), 0.6, 0.07, 0.72, 0.07)
 			_box("metal", zc, 0.0, 1.34, TW + 0.32, 0.08, 0.09)
@@ -3621,7 +3623,7 @@ void fragment(){
 		gk += 1
 	for k in range(1, 36):
 		var zc = k * 20.0 + 10.0
-		if zc > 715.0 or T.in_tun(zc, 2.0) or _jungle() or zc < 56.0 or zc > 684.0 or T.in_pipe(zc, 2.0):
+		if zc > 715.0 or T.in_tun(zc, 2.0) or _jungle() or zc < 56.0 or zc > 684.0 or T.in_pipe(zc, 2.0) or T.in_fork(zc, 2.0):
 			continue
 		var sd = 1.0 if k % 2 == 0 else -1.0
 		if _noir():
@@ -3866,7 +3868,7 @@ void fragment(){vec3 c=texture(tx,vec2(UV.y*2.,UV.x)).rgb;ALBEDO=mix(c,vec3(dot(
 			om.light_energy = 2.2
 			om.omni_range = 7.0
 			om.omni_attenuation = 1.6
-			om.position = T.world(l[0], 0.0, 1.1)
+			om.position = T.world(l[0], float(l[2]) if l.size() > 2 else 0.0, float(l[3]) if l.size() > 3 else 1.1)
 			n.add_child(om)
 			if _jungle():
 				var orb = MeshInstance3D.new()
@@ -4008,7 +4010,7 @@ void sky(){
 			vec3 SL=normalize(S*.45-EA+vec3(0.,.12,0.));
 			float dl=dot(n,SL);
 			// Blick auf Europa und Afrika, die Nordhalbkugel leicht zugeneigt
-			vec3 nl=vec3(dot(n,ex),dot(n,ey),-dot(n,EA));
+			vec3 nl=vec3(-dot(n,ex),dot(n,ey),-dot(n,EA));   // x gespiegelt: sonst lag Arabien links von Afrika
 			nl=vec3(nl.x,nl.y*cos(etl)+nl.z*sin(etl),-nl.y*sin(etl)+nl.z*cos(etl));
 			float lon=atan(nl.x,nl.z)+lon0;float lat=asin(clamp(nl.y,-1.,1.));
 			vec2 uv=vec2(fract(lon/6.2832+.5),.5-lat/3.14159);
@@ -4064,6 +4066,7 @@ void fragment(){
 	base+=vec3(.07)*smoothstep(.72,.9,vn(vec2(q.x*.05+q.y*.012,q.y*.05-q.x*.012)*1.7));
 	base*=1.-.22*smoothstep(.8,.95,vn(q*.7+3.));
 	ALBEDO=base;ROUGHNESS=.96;METALLIC=0.;SPECULAR=.22;
+	EMISSION=base*.05;
 	vec2 a=texture(gn,u1).xy*2.-1.;vec2 b=texture(gn,u2).xy*2.-1.;
 	NORMAL_MAP=normalize(vec3(a+b*.7,1.))*.5+.5;NORMAL_MAP_DEPTH=1.3;
 }
@@ -4090,6 +4093,7 @@ void fragment(){
 	vec3 c=vec3(mix(.55,.8,m))*t*k*vec3(1.,.985,.96);
 	c=mix(c,vec3(.42,.41,.4),smoothstep(.6,.9,wn.y)*.45);   // Staub auf den Oberseiten
 	ALBEDO=c;ROUGHNESS=.93;METALLIC=0.;SPECULAR=.25;
+	EMISSION=c*.35;   // Aufhellung der Schattenseiten (Erdschein, Licht vom hellen Boden) – vor allem an den Tunnelportalen
 	// Normalen aus der Textur je Achse, an der Flächennormale ausgerichtet (whiteout)
 	vec3 nx=nrm(ux),ny=nrm(uy),nz=nrm(uz);
 	nx=vec3(nx.xy+wn.zy,abs(nx.z)*wn.x);
@@ -4599,10 +4603,10 @@ void fragment(){
 	# Schilder vor der Gabelung: links sicher, rechts schnell
 	for sd in [-1.0, 1.0]:
 		var zl = T.D0 - 7.0
-		var lat = T.lane_l(T.D0 + 20.0) if sd < 0 else T.lane_r(T.D0 + 20.0)
+		var lat = T.lane_l(T.D0 + 30.0) if sd < 0 else T.lane_r(T.D0 + 30.0)
 		var f = T.frame(zl)
 		var lb = Label3D.new()
-		lb.text = "◄  SAFE" if sd < 0 else "FAST  ►"
+		lb.text = "◄  SURFACE" if sd < 0 else "STATION  ►"
 		lb.font = ThemeDB.fallback_font
 		lb.font_size = 110
 		lb.pixel_size = 0.008
@@ -4613,7 +4617,8 @@ void fragment(){
 		lb.shaded = false
 		lb.double_sided = false
 		lb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		lb.transform = Transform3D(Basis(Vector3.UP, PI), f.c + f.uu * 2.35 + f.rr * lat * 0.75)
+		lb.font_size = 72
+		lb.transform = Transform3D(Basis(Vector3.UP, PI), f.c + f.uu * 2.35 + f.rr * lat * 0.62)
 		root.add_child(lb)
 	# Neonleiste über den Schildern: Brücke quer über die Fahrbahn
 	moon_props = root
@@ -11789,11 +11794,19 @@ func _pads_gen() -> void:
 
 
 func _bpx(k: int) -> float:
-	return _lane_snap(_bpx0(k))
+	return _fork_lat(_lane_snap(_bpx0(k)), _bzp(k) + 1.5, k)
 
 
 func _wpx(k: int) -> float:
-	return _lane_snap(_wpx0(k))
+	return _fork_lat(_lane_snap(_wpx0(k)), _wzp(k) + 1.0, k)
+
+
+# Mond-Gabelung: Felder liegen mitten auf einem der beiden Wege (abwechselnd, wenn das Feld mittig wäre)
+func _fork_lat(v: float, z: float, k: int) -> float:
+	if not T.M or T.dvk(z) < 0.999:
+		return v
+	var right = v > 0.01 or (absf(v) <= 0.01 and posmod(k, 2) == 0)
+	return T.lane_r(z) if right else T.lane_l(z)
 
 
 # Felder und Säulen liegen immer genau auf einer der drei Spuren
@@ -11816,7 +11829,8 @@ func _wzp(k: int) -> float:
 # gibt es das Feld auf der Strecke wirklich? (nicht am Start, nicht über der Sprunglücke)
 func _pad_ok(z: float) -> bool:
 	var zl = fposmod(z - 20.0, 700.0) + 20.0
-	return zl >= 25.0 and zl <= 715.0 and not T.gap(zl + 1.0) and not T.in_fork(zl, 4.0) and not T.gap(zl + 3.0) and not T.gap(zl)
+	var fk_ok = not T.in_fork(zl, 4.0) or (T.dvk(zl - 1.0) > 0.999 and T.dvk(zl + 4.0) > 0.999)   # Gabelung: nur wo sie ganz geteilt ist
+	return zl >= 25.0 and zl <= 715.0 and not T.gap(zl + 1.0) and fk_ok and not T.gap(zl + 3.0) and not T.gap(zl)
 
 
 func _wpx0(k: int) -> float:
@@ -18467,8 +18481,6 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 			_snd("boost", -3.0)
 			_vib(55, 1.0)
 			get_tree().create_timer(0.09).timeout.connect(func(): _vib(140, 0.6))
-	if T.M:
-		_fork_fx(s, dt, racing, is_p)
 
 
 # ---------------------------------------------------------------- Mond: Gabelung
@@ -18517,31 +18529,6 @@ func _fork_clamp(s: Dictionary, dt: float, racing: bool, is_p: bool) -> void:
 				_vib(45, 0.6)
 
 
-# schneller Weg (rechts): Boost-Felder auf der Ideallinie, Mondstaub links und rechts davon bremst
-func _fork_fx(s: Dictionary, dt: float, racing: bool, is_p: bool) -> void:
-	var zl = T.lz(s.z)
-	if not racing or s.air or zl < T.F0 or zl > T.F1:
-		return
-	var lr = T.lane_r(s.z)
-	if s.lat > T.dv(s.z) and zl >= FDUST[0] and zl <= FDUST[1]:
-		if absf(s.lat - lr) > T.DUST:
-			s.slow = minf(s.slow, 0.8)
-			if is_p:
-				shake = maxf(shake, 0.12)
-				if fposmod(race_t, 0.22) < dt:
-					_vib(18, 0.35)
-	for i in range(T.FBZ.size()):
-		var fz = (zl - float(T.FBZ[i])) / 35.0
-		if fz >= 0.0 and fz < 0.08 and absf(s.lat - lr) < FPAD_HW and int(s.get("fbK", -1)) != i + int(floor((s.z - 20.0) / 700.0)) * 10:
-			s.fbK = i + int(floor((s.z - 20.0) / 700.0)) * 10
-			s.boost = 1.0
-			if is_p:
-				_snd("boost", -3.0)
-				_vib(55, 1.0)
-
-
-const FDUST = [492.0, 568.0]
-const FPAD_HW = 0.55
 
 
 func _fork_build() -> void:
@@ -18549,7 +18536,9 @@ func _fork_build() -> void:
 	var hf = func(zq, o):
 		# Felsrücken: niedrig an der Spitze, dann hoch und unregelmäßig
 		var k = clampf(T.dvk(zq) * 1.6, 0.0, 1.0)
-		return o + (0.45 + 2.9 * k + (0.5 * sin(zq * 0.61) + 0.35 * sin(zq * 1.73 + 1.0)) * k) * (1.0 if o >= 0.0 else 0.0)
+		var hh = (0.45 + 2.9 * k + (0.5 * sin(zq * 0.61) + 0.35 * sin(zq * 1.73 + 1.0)) * k)
+		var sk = clampf(minf(zq - (T.ST0 - 6.0), (T.ST1 + 6.0) - zq) / 6.0, 0.0, 1.0)
+		return maxf(hh, lerpf(hh, STN_H + 0.9, sk))   # an der Station mindestens so hoch wie deren Decke
 	var dvn = func(zq, o): return -T.dv(zq) - o
 	var dvp = func(zq, o): return T.dv(zq) + o
 	out_n = true
@@ -18561,33 +18550,10 @@ func _fork_build() -> void:
 		_strip("neonL" if sd < 0 else "neonR", T.D0, T.D1, fn, fn, 0.30, 0.36)
 	out_n = false
 	_strip("mrock", T.D0, T.D1, dvn.bind(0.0), dvp.bind(0.0), hf.bind(0.0), hf.bind(0.0))
-	# Mondstaub am schnellen Weg (links und rechts der Ideallinie)
-	var lr = func(zq, o): return T.lane_r(zq) + o
-	_strip("mdust", FDUST[0], FDUST[1], dvp.bind(0.0), lr.bind(-T.DUST), 0.012, 0.012)
-	_strip("mdust", FDUST[0], FDUST[1], lr.bind(T.DUST), func(zq): return T.edge_r(zq), 0.012, 0.012)
-	# Boost-Felder auf der Ideallinie
-	for fz in T.FBZ:
-		var lc = T.lane_r(fz + 1.5)
-		_strip("pad", fz, fz + 3.0, lc - FPAD_HW, lc + FPAD_HW, 0.013, 0.013)
-	# Leitpfeile vor der Spitze: links „sicher“, rechts „schnell“
+	_station_build()
+	# Leitpfeile vor der Spitze: links „oben“, rechts „Station“
 	_uvstrip("fchev", T.D0 - 16.0, T.D0 + 2.0, -1.9, 1.9, 0.011)
 	mats["mrock"] = _moon_rock_mat(1.0)
-	mats["mdust"] = _shader_mat("""
-shader_type spatial;
-render_mode cull_disabled;
-float h21(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
-float vn(vec2 p){vec2 i=floor(p);vec2 f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h21(i),h21(i+vec2(1.,0.)),f.x),mix(h21(i+vec2(0.,1.)),h21(i+vec2(1.)),f.x),f.y);}
-varying vec3 wp;
-void vertex(){wp=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;}
-void fragment(){
-	// feiner grauer Mondstaub, körnig, mit Riffeln quer zur Fahrtrichtung
-	float n=vn(wp.xz*3.)*.6+vn(wp.xz*11.)*.4;
-	float rp=.5+.5*sin(wp.z*7.+vn(wp.xz*.8)*6.);
-	vec3 c=mix(vec3(.32,.31,.3),vec3(.55,.54,.52),n*.7+rp*.3);
-	c*=.85+.3*step(.985,h21(floor(wp.xz*40.)));
-	ALBEDO=c;ROUGHNESS=1.;METALLIC=0.;SPECULAR=.2;
-	EMISSION=vec3(1.,.5,.12)*.12*(1.-smoothstep(.0,.12,abs(fract(wp.z*.25)-.5)-.38));
-}""")
 	mats["fchev"] = _shader_mat("""
 shader_type spatial;
 render_mode unshaded,cull_disabled,blend_add,depth_draw_never,shadows_disabled;
@@ -18602,6 +18568,106 @@ void fragment(){
 }""")
 	mats.fchev.set_shader_parameter("ca", _v3(CY))
 	mats.fchev.set_shader_parameter("cb", _v3(MG))
+
+
+const STN_H = 3.3   # Deckenhöhe der Station
+
+
+# Station über dem rechten Weg: Halle mit Wandpaneelen, Lichtbändern an der Decke, Neonrippen, Lampen;
+# außen ein Felshügel, an den Enden Portale mit Neonrahmen
+func _station_build() -> void:
+	var H = STN_H
+	var dvp = func(zq, o): return T.dv(zq) + o
+	var erf = func(zq, o): return T.edge_r(zq) + o
+	var z0 = T.ST0
+	var z1 = T.ST1
+	_strip("stwall", z0, z1, erf.bind(0.0), erf.bind(0.0), 0.46, H)
+	out_n = true
+	_strip("stwall", z0, z1, dvp.bind(0.01), dvp.bind(0.01), 0.46, H)
+	out_n = false
+	_strip("stceil", z0, z1, dvp.bind(0.0), erf.bind(0.0), H, H)
+	var lc = T.lane_r(0.5 * (z0 + z1))
+	for o in [-1.0, 1.0]:
+		_strip("tlight", z0, z1, lc + o * 0.9 - 0.07, lc + o * 0.9 + 0.07, H - 0.02, H - 0.02)
+	var zr = z0 + 3.0
+	var ri = 0
+	while zr < z1 - 1.0:
+		_strip("neonR" if ri % 3 != 2 else "neonL", zr, zr + 0.3, dvp.bind(0.02), erf.bind(-0.02), H - 0.04, H - 0.04)
+		_strip("neonR" if ri % 3 != 2 else "neonL", zr, zr + 0.3, erf.bind(-0.02), erf.bind(-0.02), 0.5, H - 0.04)
+		_strip("neonR" if ri % 3 != 2 else "neonL", zr, zr + 0.3, dvp.bind(0.03), dvp.bind(0.03), 0.5, H - 0.04)
+		if ri % 2 == 0:
+			lights.append([zr + 0.15, Color(0.85, 0.92, 1.0), lc, H - 0.6])
+		zr += 7.0
+		ri += 1
+	# Felshügel über der Halle
+	var Q = []
+	var zs = []
+	var zq = z0
+	while zq <= z1 + 0.001:
+		var f = T.frame(zq)
+		var dv = T.dv(zq)
+		var er = T.edge_r(zq)
+		var nz = 0.6 * sin(zq * 0.37) + 0.4 * sin(zq * 0.11 + 2.0)
+		var row = []
+		for pt in [[dv, H + 0.45], [dv + 1.2, H + 1.6 + nz * 0.5], [0.5 * (dv + er), H + 2.4 + nz], [er - 0.4, H + 1.9 + nz * 0.6], [er + 2.5, H + 0.6], [er + 7.0, -1.5], [er + 12.0, -4.5]]:
+			row.append(f.c + f.rr * float(pt[0]) + Vector3.UP * float(pt[1]))
+		Q.append(row)
+		zs.append(zq)
+		zq += 1.0
+	_grid_mesh("mrock", Q, zs, func(i, j): return Vector3.UP + T.frame(float(zs[i])).rr * 0.3, 0.2)
+	# Portale: Stirnflächen zwischen Halle und Fels, Neonrahmen um die Öffnung
+	for e in [0, 1]:
+		var ze = z0 if e == 0 else z1
+		var f = T.frame(ze)
+		var outer: Array = Q[0 if e == 0 else Q.size() - 1]
+		var dv = T.dv(ze)
+		var er = T.edge_r(ze)
+		var inner = [[dv, H], [dv + 1.2, H], [0.5 * (dv + er), H], [er - 0.4, H], [er, H], [er, 0.46], [er, -0.5]]
+		st_z = ze
+		var st = _st("pmetal")
+		for k in range(outer.size() - 1):
+			var ia: Vector3 = f.c + f.rr * float(inner[k][0]) + f.uu * float(inner[k][1])
+			var ib: Vector3 = f.c + f.rr * float(inner[k + 1][0]) + f.uu * float(inner[k + 1][1])
+			_quad(st, ia, outer[k], outer[k + 1], ib, f.fw * (-1.0 if e == 0 else 1.0))
+		var zf = ze - 0.3 if e == 0 else ze
+		_strip("neonR", zf, zf + 0.3, dvp.bind(0.0), erf.bind(0.0), H, H + 0.18)
+		_strip("neonR", zf, zf + 0.3, erf.bind(-0.05), erf.bind(-0.05), 0.46, H + 0.18)
+		_strip("neonR", zf, zf + 0.3, dvp.bind(0.05), dvp.bind(0.05), 0.46, H + 0.18)
+	mats["stwall"] = _shader_mat(STWALL_CODE)
+	mats["stceil"] = _shader_mat(STWALL_CODE.replace("uniform float ce=0.;", "uniform float ce=1.;"))
+
+
+const STWALL_CODE = """
+shader_type spatial;
+render_mode cull_disabled;
+// Stationswand: helle Metallpaneele mit Fugen, ein durchgehendes Fensterband mit Licht dahinter, kleine Statuslampen
+uniform float ce=0.;
+varying vec3 wp;
+float h21(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+void vertex(){wp=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;}
+void fragment(){
+	float u=wp.z;float v=ce>.5?wp.x:wp.y;
+	vec2 pg=vec2(u/2.4,v/1.1);vec2 f=fract(pg);
+	float seam=1.-smoothstep(0.,.03,f.x)*smoothstep(1.,.97,f.x)*smoothstep(0.,.05,f.y)*smoothstep(1.,.95,f.y);
+	float id=h21(floor(pg));
+	vec3 c=vec3(.42,.44,.47)*(.85+.25*id);
+	c*=1.-seam*.6;
+	vec3 em=vec3(0.);
+	if(ce<.5){
+		// Fensterband: hinter Glas leuchtet die Station (warm/kalt im Wechsel)
+		float wb=step(.25,f.y)*step(f.y,.7)*step(.12,f.x)*step(f.x,.88)*step(.55,fract(floor(pg.y)*.5+.3));
+		vec3 wc=mix(vec3(.35,.75,1.),vec3(1.,.7,.4),step(.6,h21(floor(pg)+3.)));
+		em+=wc*wb*(.6+.4*h21(floor(pg)+7.))*1.4;
+		c=mix(c,vec3(.02,.03,.05),wb);
+		float lamp=step(.94,h21(floor(pg)+11.))*smoothstep(.08,.02,length(f-vec2(.5,.85)));
+		em+=vec3(1.,.25,.15)*lamp*3.;
+	}else{
+		em+=vec3(.6,.7,.8)*.05;
+	}
+	ALBEDO=c;METALLIC=.55;ROUGHNESS=.4;
+	EMISSION=em+c*.12;
+}
+"""
 
 
 # Streifen mit Texturkoordinaten: u quer (0…1), v längs (0…1)
@@ -18626,11 +18692,11 @@ func _uvstrip(key: String, z0: float, z1: float, la: float, lb: float, h: float)
 var pv = 0.0
 
 
-# Gegner an der Gabelung: gerade Nummern nehmen den schnellen Weg (genau auf der Ideallinie), ungerade den sicheren
+# Gegner an der Gabelung: gerade Nummern fahren durch die Station, ungerade oben über die Oberfläche
 func _ai_fork_lane(o: Dictionary, zq: float) -> float:
 	if int(o.get("ai", 0)) % 2 == 0:
-		return T.lane_r(zq)
-	return T.lane_l(zq) + clampf(float(o.lane), -0.8, 0.8)
+		return T.lane_r(zq) + clampf(float(o.lane), -0.7, 0.7)
+	return T.lane_l(zq) + clampf(float(o.lane), -0.7, 0.7)
 
 
 # Gegner fahren ruhig: eigene Spur, sanft zur Kurvenaußenseite (Boost-Felder), Regler auf Wunsch-Querbewegung statt Pendeln

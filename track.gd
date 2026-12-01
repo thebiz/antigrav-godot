@@ -35,22 +35,24 @@ static var M := false
 const SEG_M := [[70.0, 120.0, -18.0], [192.0, 98.0, 13.0], [335.0, 110.0, 16.0], [470.0, 130.0, -6.0], [615.0, 100.0, -5.0]]
 const HILL_M := [[1.6, 2.0, 0.0], [0.7, 5.0, 1.0]]
 const DROP_M := [[160.0, 50.0, -3.5], [255.0, 35.0, 3.5], [600.0, 40.0, -4.0], [680.0, 35.0, 4.0]]
-const TUN_M := [[190.0, 290.0], [612.0, 712.0]]
+const TUN_M := [[190.0, 290.0]]   # der zweite Tunnel ist jetzt die Station an der Gabelung
 const PIPE_M := [325.0, 445.0]
 const GAP_M := 305.0
 const RINGS_M := [80, 86, 92, 98, 104, 140, 146, 152, 158, 164]
-# Gabelung: Fahrbahn wird breiter (F0…F1, Übergang FT), in der Mitte wächst ein Felsrücken (D0…D1, Übergang DT)
-const F0 := 462.0
-const F1 := 598.0
+# Gabelung (lang, beide Wege gleich schnell): links oben über die Mondoberfläche mit Blick auf die Erde,
+# rechts durch eine beleuchtete Station unter dem Fels. Fahrbahn wird breiter (F0…F1, Übergang FT),
+# in der Mitte wächst ein Felsrücken (D0…D1, Übergang DT).
+const F0 := 452.0
+const F1 := 702.0
 const FT := 18.0
-const D0 := 474.0
-const D1 := 586.0
+const D0 := 464.0
+const D1 := 690.0
 const DT := 16.0
-const FXL := 3.2    # so viel breiter wird es links (sicherer Weg)
-const FXR := 1.5    # so viel breiter wird es rechts (schneller, schmaler Weg)
-const DVW := 1.5    # halbe Breite des Felsrückens
-const FBZ := [500.0, 522.0, 544.0]   # Boost-Felder auf dem schnellen Weg
-const DUST := 0.62  # schneller Weg: so weit darf man von der Ideallinie, dann bremst der Staub
+const FXL := 3.3    # so viel breiter wird es links
+const FXR := 3.3    # und rechts
+const DVW := 2.0    # halbe Breite des Felsrückens
+const ST0 := 492.0  # Station (rechter Weg): von hier …
+const ST1 := 662.0  # … bis hier überdacht
 
 
 static func fk(z: float) -> float:
