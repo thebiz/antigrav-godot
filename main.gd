@@ -18362,7 +18362,7 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 	if ap:
 		# Autopilot wie im alten Spiel: ruhig auf die Mittellinie gleiten, dann schnurgerade, nichts bremst ihn
 		s.u = 0.0
-		var dl = (0.0 - s.lat) * (1.0 - exp(-dt / 1.4))
+		var dl = (_ap_target(s) - s.lat) * (1.0 - exp(-dt / (0.7 if T.M and T.fk(s.z + 18.0) > 0.0 else 1.4)))
 		s.vpsi = atan2(dl / maxf(dt, 1e-4), maxf(1.0, s.spd))
 		s.psi += (s.vpsi - s.psi) * (1.0 - exp(-dt / 0.15))
 		s.slow = 1.0
@@ -18486,6 +18486,22 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 # ---------------------------------------------------------------- Mond: Gabelung
 # Fahrbahnränder und Felsrücken in der Mitte. Der Rücken wächst als flacher Keil aus der Fahrbahn: wer mittig fährt,
 # wird sanft auf die Seite geschoben, auf der er gerade ist – nie frontal dagegen.
+# Ziel-Querlage des Autopiloten (Neon Cruise, Auto-Fahrt): Streckenmitte; an der Mond-Gabelung die Mitte
+# eines der beiden Wege – bei jeder Durchfahrt der andere
+func _ap_target(s: Dictionary) -> float:
+	if not T.M:
+		return 0.0
+	var zq = float(s.z) + 18.0
+	if T.fk(zq) <= 0.0 and T.fk(s.z) <= 0.0:
+		return 0.0
+	var lapi = int(floor((float(s.z) - 20.0) / 700.0))
+	if int(s.get("fklap", -99)) != lapi:
+		s.fklap = lapi
+		s.fkside = -float(s.get("fkside", 1.0))
+	var zz = zq if T.fk(zq) > 0.0 else float(s.z)
+	return T.lane_r(zz) if float(s.fkside) > 0.0 else T.lane_l(zz)
+
+
 func _fork_clamp(s: Dictionary, dt: float, racing: bool, is_p: bool) -> void:
 	var el = T.edge_l(s.z) + 0.3
 	var er = T.edge_r(s.z) - 0.3
@@ -19436,7 +19452,7 @@ func _process(delta: float) -> void:
 		_stt_update(dt)
 	_steer_glow(dt, steer)
 	if state == "done":
-		steer = clampf(-g.lat * 0.6 - g.vpsi * 2.0, -1.0, 1.0)
+		steer = clampf((_ap_target(g) - g.lat) * 0.6 - g.vpsi * 2.0, -1.0, 1.0)
 	var n = maxi(1, int(ceil(dt / 0.0125)))
 	var hdt = dt / n
 	var tt = Time.get_ticks_msec() / 1000.0
@@ -22771,6 +22787,16 @@ func _cine_start() -> void:
 	line.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	line.position = Vector2(322, 210)
 	card.add_child(line)
+	# „Kaputtes Display“ (John): liegt über der 3D-Szene, unter dem Schriftzug – die Schiffe reißen es beim Abflug auf
+	var brk = ColorRect.new()
+	brk.position = Vector2.ZERO
+	brk.size = Vector2(720, 2400)
+	brk.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var bm = ShaderMaterial.new()
+	bm.shader = Shader.new()
+	bm.shader.code = BROKEN_CODE
+	brk.material = bm
+	root.add_child(brk)
 	# Titel: dieselbe Stelle und Größe wie im Menü, Buchstaben einzeln – die Plasmastrahlen schreiben sie
 	var tl = []
 	var word = LOGO_TXT
@@ -22825,10 +22851,87 @@ func _cine_start() -> void:
 		for o in ships:
 			o.z = float(o.z) + CINE_V * _cut_int("intro", 0.0, t0)
 	cine = {"tr": t0, "skip": t0, "zc": zc, "outs": outs, "save": save, "cl": cl, "dirt": dirt, "card": card, "tl": tl, "jets": jets, "black": black,
-		"passed": {}, "ev": {}, "wet": 0.0, "fog": 0.0, "sh": 0.0, "oa": 0.0, "rx": -200.0, "z0": z0s}
+		"passed": {}, "ev": {}, "wet": 0.0, "fog": 0.0, "sh": 0.0, "oa": 0.0, "rx": -200.0, "z0": z0s, "brk": brk, "ckt": -1.0}
 	for i in range(ships.size()):
 		if float(ships[i].z) > zc - 2.0:
 			cine.passed[i] = true   # vorgespult: schon vorbei, kein Vorbeiflug-Ton
+
+
+# Kaputtes Display: tote, schwarze Fläche um den Schriftzug (gezackt, nur dort, wo die Schiffe schon durch sind),
+# hängende Subpixel, farbige Pixelspalten, flackernde Ränder; Glassprünge vom Einschlag nach oben und zu den Seiten;
+# ein Hauch Rauch, als wäre im Handy etwas durchgebrannt
+const BROKEN_CODE = """
+shader_type canvas_item;
+uniform float rx=-200.;
+uniform float ck=0.;
+uniform float tt=0.;
+uniform vec2 ic=vec2(372.,236.);
+varying vec2 wpos;
+float h11(float x){return fract(sin(x*127.1)*43758.5453);}
+float h21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float vn(vec2 p){vec2 i=floor(p);vec2 f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h21(i),h21(i+vec2(1.,0.)),f.x),mix(h21(i+vec2(0.,1.)),h21(i+vec2(1.)),f.x),f.y);}
+float fbm(vec2 p){float a=.5,s=0.;for(int i=0;i<4;i++){s+=a*vn(p);p=p*2.07+vec2(3.1,1.7);a*=.5;}return s;}
+void vertex(){wpos=(MODEL_MATRIX*vec4(VERTEX,0.,1.)).xy;}
+void fragment(){
+	vec2 p=wpos;
+	vec4 col=vec4(0.);
+	// --- tote Fläche
+	float top=150.-vn(vec2(p.x*.018,3.))*38.-vn(vec2(p.x*.1,7.))*12.-70.*exp(-pow((p.x-ic.x)/170.,2.))*ck;
+	float bot=300.+vn(vec2(p.x*.016,11.))*40.+vn(vec2(p.x*.09,5.))*12.+40.*exp(-pow((p.x-ic.x)/120.,2.))*ck;
+	float inb=step(top,p.y)*step(p.y,bot);
+	float rxe=rx-14.+vn(vec2(p.y*.045,2.))*34.;
+	float dead=inb*step(p.x,rxe);
+	float bd=min(min(p.y-top,bot-p.y),rxe-p.x);
+	vec2 px=floor(p/2.);
+	float stuck=step(.9965,h21(px));
+	vec3 sc=vec3(step(.5,h21(px+1.)),step(.6,h21(px+2.)),step(.6,h21(px+3.)));
+	float cx=floor(p.x/1.5);
+	float vl=step(.988,h11(cx))*(.4+.6*h11(floor(tt*14.)+cx));
+	vec3 vc=mix(vec3(1.,.15,.9),vec3(.15,.95,1.),h11(cx+4.));
+	float fl=step(.45,h11(floor(tt*22.)+floor(p.y/3.)*.37));
+	vec3 dc=sc*stuck*.85+vc*vl*.55+vec3(.55,.75,1.)*smoothstep(9.,0.,bd)*fl*.7;
+	// am Rand „läuft“ das Flüssigkristall aus: dunkle, fleckige Schatten außerhalb der toten Fläche
+	float near=min(abs(p.y-top),abs(p.y-bot));
+	float blot=(1.-inb)*step(p.x,rxe+25.)*smoothstep(26.,0.,near)*smoothstep(.35,.7,fbm(p*.03));
+	col=vec4(0.,0.,0.,blot*.75);
+	col=mix(col,vec4(dc,1.),dead);
+	// --- Glassprünge
+	vec2 d=p-ic;float r=length(d);float an=atan(d.y,d.x);
+	float cr=0.;
+	for(int i=0;i<15;i++){
+		float fi=float(i);
+		float a0=i<2?mix(.35,2.7,h11(fi*3.1)):mix(-3.25,.1,h11(fi*3.1+.5));
+		float len=(i<2?mix(60.,150.,h11(fi*5.7)):mix(160.,720.,h11(fi*5.7)))*ck;
+		// gerade Stücke mit Knicken (wie echtes Glas), dazu ein Hauch Unruhe
+		float kk=r/48.;float sg=floor(kk);
+		float aw=a0+(mix(h11(sg+fi*17.),h11(sg+1.+fi*17.),fract(kk))-.5)*.22+(vn(vec2(r*.004,fi*9.))-.5)*.25+(vn(vec2(r*.09,fi*4.))-.5)*.025;
+		float da=abs(mod(an-aw+3.14159,6.28318)-3.14159)*r;
+		float w=mix(1.5,.45,clamp(r/max(len,1.),0.,1.));
+		cr=max(cr,smoothstep(w+.9,w*.2,da)*step(r,len)*step(10.,r));
+		// Seitenäste
+		float bra=aw+(h11(fi*7.3)-.5)*1.4;float br0=len*mix(.25,.6,h11(fi*2.9));
+		vec2 bo=ic+vec2(cos(aw),sin(aw))*br0;vec2 bd2=p-bo;float rb=length(bd2);float ab=atan(bd2.y,bd2.x);
+		float db=abs(mod(ab-bra-(vn(vec2(rb*.01,fi))-.5)*.2+3.14159,6.28318)-3.14159)*rb;
+		cr=max(cr,smoothstep(1.2,.1,db)*step(rb,len*.35*h11(fi*8.1)));
+	}
+	float rings=0.;
+	for(int k=0;k<3;k++){
+		float rr=(26.+float(k)*26.)*(1.+(vn(vec2(an*2.,float(k)))-.5)*.25)*min(ck*1.4,1.);
+		rings=max(rings,smoothstep(1.4,.2,abs(r-rr))*step(.42,vn(vec2(an*3.,float(k)*5.))));
+	}
+	float crush=smoothstep(24.,4.,r)*step(.45,vn(p*.45))*ck;
+	float crk=max(cr,max(rings,crush*.8));
+	// Lichtkante mit dunklem Versatz – wirkt wie echtes, gebrochenes Glas
+	vec2 o=normalize(d+.001)*1.6;
+	col.rgb=mix(col.rgb,vec3(.88,.93,1.),crk*.9);col.a=max(col.a,crk*.85);
+	// --- Rauch: steigt über dem Einschlag auf, verweht und verschwindet
+	float sa=smoothstep(.2,1.,tt)*(1.-smoothstep(3.,7.5,tt));
+	vec2 q=vec2((p.x-ic.x)/(90.+tt*45.),(ic.y-60.-p.y)/(80.+tt*70.));
+	float plume=exp(-q.x*q.x*1.6)*smoothstep(-.3,.4,q.y)*smoothstep(3.2,.6,q.y);
+	float smk=smoothstep(.42,.78,fbm(vec2(p.x*.012+sin(p.y*.01+tt)*.2,p.y*.011+tt*.45)))*plume*sa;
+	col.rgb=mix(col.rgb,vec3(.6,.62,.65),smk*.55*(1.-dead));col.a=max(col.a,smk*.45);
+	COLOR=col;
+}"""
 
 
 const TITLE_WIPE = """
@@ -22840,7 +22943,7 @@ void vertex(){wpos=(MODEL_MATRIX*vec4(VERTEX,0.,1.)).xy;}
 void fragment(){
 	vec4 c=texture(TEXTURE,UV)*COLOR;
 	float m=smoothstep(rx+2.,rx-26.,wpos.x);
-	float edge=exp(-pow((wpos.x-rx+8.)/14.,2.))*step(-200.,rx)*step(rx,1100.);
+	float edge=exp(-pow((wpos.x-rx+8.)/14.,2.))*step(-200.,rx)*step(rx,1100.)*.5;
 	COLOR=vec4(c.rgb*(1.+edge*2.5)+vec3(.6,.9,1.)*edge*c.a,c.a*max(m,edge*.9));
 }"""
 
@@ -22951,16 +23054,13 @@ func _cine_step(dt: float) -> void:
 		cam.rotate_object_local(Vector3(0, 0, 1), deg_to_rad(-7.0 * outs))
 		cam.fov = 74.0
 	elif tr < t_ramp:
-		# 3: Freeze – Vega schräg in der Kurve, die Kamera schleicht in Echtzeit um sie herum
-		var oq = clampf((tr - t_frz) / maxf(0.3, t_ramp - t_frz), 0.0, 1.0)
-		var P: Vector3 = (lead.node as Node3D).global_position
-		var fl = T.sframe(float(lead.z), float(lead.lat))
-		var a = lerpf(-0.9, 0.5, oq) * outs
-		var cp2: Vector3 = P + fl.fw * cos(a) * 2.9 + fl.rr * sin(a) * 2.9 + fl.uu * (0.35 + 0.15 * oq)
-		cam.global_position = cp2
-		cam.look_at(P + fl.uu * 0.15, fl.uu)
-		cam.rotate_object_local(Vector3(0, 0, 1), deg_to_rad(9.0 * outs))
-		cam.fov = 62.0
+		# 3: Zeitlupe (John) – die Kamera bleibt komplett stehen, wo sie den Pulk zuletzt in der Bildmitte hatte;
+		# die Schiffe lösen sich langsam aus der Zeitlupe und ziehen aus dem Bild – und reißen dabei das Display auf
+		if not cine.has("fxf"):
+			cine.fxf = cam.global_transform
+			cine.ffov = cam.fov
+		cam.global_transform = cine.fxf
+		cam.fov = float(cine.ffov)
 	elif tr < t_ed:
 		# 4: Speed-Ramp – Kamera vorn an der Schiffsspitze von Vega, die Welt schießt los
 		var P2: Vector3 = (lead.node as Node3D).global_position
@@ -22998,25 +23098,36 @@ func _cine_step(dt: float) -> void:
 	# Titel-Wisch (John): die Schiffe ziehen dicht vor der Kamera von links nach rechts durchs Bild und legen dabei den
 	# Schriftzug frei – wie eine Maske hinter ihrem Heck. Der Titel liegt fest auf dem Bildschirm und bleibt danach stehen.
 	var rxt = float(cine.rx)
-	var all_by = true
-	for i in range(ships.size()):
-		if float(ships[i].z) < zc + 4.0:
-			all_by = false
-	if tr < t_frz + 0.05 and not all_by:
+	var seen = false
+	if tr >= t_frz - 0.05 and tr < t_ramp:
 		var vxf: Transform2D = get_viewport().get_final_transform().affine_inverse()
 		var vw = get_viewport().get_visible_rect().size.x * vxf.get_scale().x
 		for i in range(ships.size()):
 			var fsw = T.sframe(float(ships[i].z), float(ships[i].lat))
 			var pc: Vector3 = fsw.c + fsw.uu * 0.35   # aus der Spielposition (die Schiffsknoten hängen im ersten Bild noch hinterher)
 			var rear: Vector3 = pc - fsw.fw * 0.9
-			if tr > 0.2 and cam.global_position.distance_to(pc) < 10.0 and not cam.is_position_behind(rear) and not cam.is_position_behind(pc):
+			if cam.global_position.distance_to(pc) < 18.0 and not cam.is_position_behind(rear) and not cam.is_position_behind(pc):
 				var sx = (vxf * cam.unproject_position(rear)).x
-				if sx > -40.0 and sx < vw + 40.0:   # nur, was gerade wirklich im Bild ist
+				if sx > -60.0 and sx < vw + 60.0:   # nur, was gerade wirklich im Bild ist
 					rxt = maxf(rxt, sx)
-	else:
-		rxt = 1200.0   # alle vorbei (oder keiner kam nah genug): Rest zügig freilegen
-	# als Wisch: höchstens eine Bildbreite in 0,35 s, nie zurück
-	cine.rx = move_toward(float(cine.rx), maxf(float(cine.rx), rxt), rdt * (2200.0 if rxt < 1100.0 else 1500.0))
+					seen = true
+	if tr >= t_ramp or (tr > t_frz + 0.6 and not seen):
+		rxt = 1200.0   # alle aus dem Bild (oder keins kam nah genug): Rest zügig freilegen
+	# als Wisch: nie zurück, höchstens eine Bildbreite in 0,3 s
+	cine.rx = move_toward(float(cine.rx), maxf(float(cine.rx), rxt), rdt * (2400.0 if rxt < 1100.0 else 1200.0))
+	# Glas springt, sobald das erste Schiff die Bildmitte hinter sich lässt: Stoß in der Hand, Knacken, Elektronik zischt
+	if float(cine.ckt) < 0.0 and float(cine.rx) > 300.0:
+		cine.ckt = 0.0
+		_vib(220, 1.0)
+		get_tree().create_timer(0.14, true, false, true).timeout.connect(func(): _vib(60, 0.5))
+		_snd("shieldbreak", 3.0, 0.75)
+		_snd("zap", -4.0, 0.6)
+	if float(cine.ckt) >= 0.0:
+		cine.ckt = float(cine.ckt) + rdt
+	var bmat: ShaderMaterial = (cine.brk as ColorRect).material
+	bmat.set_shader_parameter("rx", float(cine.rx))
+	bmat.set_shader_parameter("tt", maxf(float(cine.ckt), 0.0))
+	bmat.set_shader_parameter("ck", smoothstep(0.0, 0.22, float(cine.ckt)) if float(cine.ckt) >= 0.0 else 0.0)
 	for e in cine.tl:
 		_sp((e[0] as Label).material, "rx", float(cine.rx))
 	# Titel aus den Plasmastrahlen (eigene Zeiten, darf auch früher beginnen)
