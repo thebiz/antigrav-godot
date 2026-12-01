@@ -2855,8 +2855,8 @@ void sky(){
 	add_child(we)
 	# Mondlicht mit echten Schatten
 	moon = DirectionalLight3D.new()
-	moon.light_color = Color(0.85, 0.87, 0.9) if _noir() else (Color(0.55, 0.8, 0.85) if _jungle() else (Color(1.0, 0.96, 0.9) if _moon() else Color(0.6, 0.66, 1.0)))
-	moon.light_energy = 1.5 if _moon() else 0.45
+	moon.light_color = Color(0.85, 0.87, 0.9) if _noir() else (Color(0.55, 0.8, 0.85) if _jungle() else (Color(1.0, 0.74, 0.45) if _moon() else Color(0.6, 0.66, 1.0)))
+	moon.light_energy = 1.75 if _moon() else 0.45
 	moon.shadow_enabled = true
 	moon.directional_shadow_max_distance = 35.0
 	moon.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
@@ -3217,7 +3217,7 @@ func _strip(key: String, z0: float, z1: float, la, lb, ha, hb) -> void:
 
 
 # Ring um die Strecke (Röhre mit Radius rt), Bogen von -am bis am (Winkel 0 = oben)
-func _ring(key: String, z: float, rad: float, cy: float, rt: float, am: float = PI, ns: int = 40) -> void:
+func _ring(key: String, z: float, rad: float, cy: float, rt: float, am: float = PI, ns: int = 40, lo: float = 0.0) -> void:
 	st_z = z
 	var f = T.frame(z)
 	var st = _st(key)
@@ -3225,7 +3225,7 @@ func _ring(key: String, z: float, rad: float, cy: float, rt: float, am: float = 
 	for i in range(ns + 1):
 		var th = -am + 2.0 * am * i / ns
 		var rn: Vector3 = f.rr * sin(th) + f.uu * cos(th)
-		var cen: Vector3 = f.c + f.uu * cy + rn * rad
+		var cen: Vector3 = f.c + f.rr * lo + f.uu * cy + rn * rad
 		var ring = []
 		for j in range(6):
 			var an = j * PI / 3.0
@@ -3956,12 +3956,13 @@ func _fix_uv(st: SurfaceTool, key: String) -> SurfaceTool:
 # Himmel: schwarz, gestochen scharfe Sterne (keine Luft = kein Funkeln), Milchstraße, eine große Erde voraus
 # und die Sonne tief links. Alles statisch – dann rechnet Godot die Spiegelungen des Himmels nur einmal.
 const MOON_EARTH = Vector3(0.1453, 0.2034, 0.9684)
-const MOON_SUN = Vector3(-0.1504, 0.2756, 0.9494)   # vorn rechts über dem Horizont, neben der Erde
+const MOON_SUN = Vector3(-0.1544, 0.1219, 0.9803)   # Golden Hour (John): tief vorn rechts, lange Schatten
 const MSKY_CODE = """
 shader_type sky;
 uniform float sb=1.;uniform float st=1.;uniform float sl=1.;uniform float mn=1.;uniform float hu=0.;uniform float hz=1.;uniform float sk=0.;uniform vec3 fgc=vec3(.06,.058,.14);
 uniform float bk=0.;uniform float wsky=0.;uniform float cdy=0.;uniform float gold=0.;uniform vec3 sdir=vec3(0.,.05,1.);
 uniform vec3 edir=vec3(.24,.27,.93);uniform vec3 sdir0=vec3(-.86,.31,.4);
+uniform float warn=0.;
 uniform float er=.15;    // Winkelradius der Erde (bewusst viel größer als in echt – sie soll groß und deutlich sein)
 // Erde: Tag, Wolken, Lichter der Nacht (Solar System Scope, CC BY 4.0)
 uniform sampler2D etex:source_color,filter_linear_mipmap,repeat_enable;
@@ -3997,8 +3998,13 @@ void sky(){
 	vec3 S=normalize(sdir0);float sd=dot(d,S);
 	// in den Spiegelungen (Fahrbahn, Schiffe) nur schwach – sonst überstrahlt sie die Bahn
 	float sk2=AT_CUBEMAP_PASS?.04:1.;
-	c+=vec3(1.,.97,.92)*smoothstep(.99982,.99992,sd)*12.*sk2;
-	c+=vec3(1.,.9,.75)*(pow(max(sd,0.),1500.)*2.5+pow(max(sd,0.),90.)*.18+pow(max(sd,0.),8.)*.03)*sk2;
+	c+=vec3(1.,.86,.62)*smoothstep(.99982,.99992,sd)*12.*sk2;
+	c+=vec3(1.,.72,.4)*(pow(max(sd,0.),1500.)*2.5+pow(max(sd,0.),90.)*.22+pow(max(sd,0.),8.)*.05)*sk2;
+	// goldener Schein über dem Horizont rund um die tief stehende Sonne (künstlerisch – auf dem Mond gäbe es ihn nicht)
+	vec2 hz2=normalize(d.xz+vec2(.0001));float az=max(dot(hz2,normalize(S.xz)),0.);
+	c+=vec3(1.,.5,.18)*exp(-max(h,0.)*9.)*pow(az,6.)*.22*step(-.02,h);
+	// Warnung vor Meteoriten: der Himmel glüht rot
+	c+=vec3(1.,.12,.04)*warn*(.06+.25*exp(-max(h,0.)*3.));
 	// Erde
 	vec3 EA=normalize(edir);float ce=dot(d,EA);
 	if(ce>cos(er*1.4)){
@@ -4038,7 +4044,7 @@ void sky(){
 		}
 	}
 	// Saturn mit Ringen (klein, oben zwischen Erde und Sonne)
-	vec3 SA=normalize(vec3(.065,.36,.93));float cs=dot(d,SA);float sr=.028;
+	vec3 SA=normalize(vec3(-.42,.5,.76));float cs=dot(d,SA);float sr=.011;
 	if(cs>cos(sr*2.6)){
 		vec3 sx=normalize(cross(vec3(0.,1.,0.),SA));vec3 sy=cross(SA,sx);
 		vec2 q=vec2(dot(d,sx),dot(d,sy))/sin(sr);
@@ -4058,7 +4064,7 @@ void sky(){
 		if(z<0.){c=mix(c,rc,ring*.9);c=mix(c,pc,pl);}else{c=mix(c,pc,pl);c=mix(c,rc,ring*.9);}
 	}
 	// Komet: heller Kopf, langer Schweif von der Sonne weg
-	vec3 KO=normalize(vec3(-.42,.5,.76));float ck=dot(d,KO);
+	vec3 KO=normalize(vec3(.55,.62,.56));float ck=dot(d,KO);
 	if(ck>.93){
 		vec3 kx=normalize(cross(vec3(0.,1.,0.),KO));vec3 ky=cross(KO,kx);
 		vec2 q=vec2(dot(d,kx),dot(d,ky))*60.;
@@ -4109,6 +4115,7 @@ const MROCK_CODE = """
 shader_type spatial;
 // Mondfels: Textur „Rock026“ (ambientCG, CC0), dreiachsig projiziert (keine verzerrten Stellen an steilen Hängen)
 uniform float k=1.;
+uniform float hot=0.;
 uniform sampler2D rt:source_color,filter_linear_mipmap,repeat_enable;
 uniform sampler2D rn:hint_normal,filter_linear_mipmap,repeat_enable;
 varying vec3 wp;varying vec3 wn;
@@ -4125,7 +4132,7 @@ void fragment(){
 	vec3 c=vec3(mix(.55,.8,m))*t*k*vec3(1.,.985,.96);
 	c=mix(c,vec3(.42,.41,.4),smoothstep(.6,.9,wn.y)*.45);   // Staub auf den Oberseiten
 	ALBEDO=c;ROUGHNESS=.93;METALLIC=0.;SPECULAR=.25;
-	EMISSION=c*.35;   // Aufhellung der Schattenseiten (Erdschein, Licht vom hellen Boden) – vor allem an den Tunnelportalen
+	EMISSION=c*.35+vec3(1.,.38,.08)*hot*hot*smoothstep(.45,.15,t)*2.5;   // Aufhellung; frische Brocken glühen in den Rissen der Schattenseiten (Erdschein, Licht vom hellen Boden) – vor allem an den Tunnelportalen
 	// Normalen aus der Textur je Achse, an der Flächennormale ausgerichtet (whiteout)
 	vec3 nx=nrm(ux),ny=nrm(uy),nz=nrm(uz);
 	nx=vec3(nx.xy+wn.zy,abs(nx.z)*wn.x);
@@ -4974,6 +4981,401 @@ func _moon_fly_step(dt: float) -> void:
 		var vel = Vector3(sd, 0.02, 0.15).normalized()
 		n.global_transform = Transform3D(Basis.looking_at(-vel, Vector3.UP), p)
 		n.visible = true
+
+
+# ---------------------------------------------------------------- Mond: Meteoriten (John)
+# Im Hintergrund schlagen immer wieder Meteoriten ein (Feuerstreif, Blitz, Staub in Bögen – keine Luft, wenig Schwerkraft).
+# Im Rennen schlägt ab und zu einer neben der Strecke ein und wirft Felsbrocken auf die Fahrbahn – vorher glüht der
+# Himmel rot und es piept. Brocken: ohne Schutz 50 % Schaden, mit Orbs 25 %, Schild: nichts; Raketen sprengen sie weg.
+var met_bg_t = 5.0
+var met_hz_t = 22.0
+var met_warn = 0.0
+var met_sky = 0.0
+var mets = []
+var rocks = []
+var rock_seq = 0
+var met_root: Node3D
+var rock_mesh: ArrayMesh
+var met_mm = {}
+
+
+func _met_clear() -> void:
+	if is_instance_valid(met_root):
+		met_root.queue_free()
+	met_root = null
+	mets.clear()
+	rocks.clear()
+	met_warn = 0.0
+	met_bg_t = 5.0
+	met_hz_t = randf_range(20.0, 30.0)
+	if sky_m != null:
+		sky_m.set_shader_parameter("warn", 0.0)
+
+
+func _met_mats() -> void:
+	if not met_mm.is_empty():
+		return
+	var hot = StandardMaterial3D.new()
+	hot.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	hot.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	hot.albedo_color = Color(1.0, 0.72, 0.4)
+	hot.cull_mode = BaseMaterial3D.CULL_DISABLED
+	met_mm["head"] = hot
+	var tr = StandardMaterial3D.new()
+	tr.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	tr.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	tr.albedo_color = Color(1.0, 0.45, 0.15, 0.7)
+	tr.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	tr.cull_mode = BaseMaterial3D.CULL_DISABLED
+	met_mm["trail"] = tr
+	var du = StandardMaterial3D.new()
+	du.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	du.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	du.vertex_color_use_as_albedo = true
+	du.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	du.albedo_texture = _soft_dot()
+	met_mm["dust"] = du
+	# Felsbrocken: unregelmäßige Kugel, Mondfels mit glühenden Rissen (frisch aus dem Einschlag, kühlt ab)
+	var sm = SphereMesh.new()
+	sm.radius = 0.5
+	sm.height = 0.9
+	sm.radial_segments = 10
+	sm.rings = 6
+	var mdt = MeshDataTool.new()
+	var am = ArrayMesh.new()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, sm.get_mesh_arrays())
+	mdt.create_from_surface(am, 0)
+	for i in range(mdt.get_vertex_count()):
+		var v = mdt.get_vertex(i)
+		var n = 0.78 + 0.32 * sin(v.x * 7.1 + v.y * 3.3) * cos(v.z * 5.3 - v.y * 2.1) + 0.12 * sin(v.x * 17.0 + v.z * 13.0)
+		mdt.set_vertex(i, v * n)
+	rock_mesh = ArrayMesh.new()
+	mdt.commit_to_surface(rock_mesh)
+	var st = SurfaceTool.new()
+	st.create_from(rock_mesh, 0)
+	st.generate_normals()
+	rock_mesh = st.commit()
+
+
+func _met_root() -> Node3D:
+	if not is_instance_valid(met_root):
+		met_root = Node3D.new()
+		met_root.set_meta("keep", true)
+		add_child(met_root)
+	return met_root
+
+
+# Bodenhöhe an einer Weltposition (Mond-Kulisse liegt je Runde gleich)
+func _met_ground(p: Vector3) -> float:
+	return _moon_ground_at(p.x, T.lz(p.z))
+
+
+func _met_spawn(tgt: Vector3, big: bool, hz: Dictionary) -> void:
+	_met_mats()
+	var root = _met_root()
+	var n = Node3D.new()
+	root.add_child(n)
+	var sc = 2.2 if big else 1.4
+	var hd = MeshInstance3D.new()
+	hd.mesh = _lowsphere(0.55 * sc, 10, 6)
+	hd.material_override = met_mm.head
+	hd.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	n.add_child(hd)
+	var tl = MeshInstance3D.new()
+	var cm = CylinderMesh.new()
+	cm.top_radius = 0.5 * sc
+	cm.bottom_radius = 0.02
+	cm.height = 30.0 * sc
+	cm.radial_segments = 8
+	tl.mesh = cm
+	tl.material_override = met_mm.trail
+	tl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	tl.rotation.x = -PI * 0.5
+	tl.position = Vector3(0, 0, 15.0 * sc)
+	n.add_child(tl)
+	var dirn = Vector3(randf_range(-0.5, 0.5), -1.0, randf_range(0.2, 0.7)).normalized()
+	var p0 = tgt - dirn * (150.0 if big else 120.0)
+	mets.append({"n": n, "p0": p0, "p1": tgt, "t": 0.0, "dur": 1.5 if big else 1.25, "big": big, "hz": hz})
+
+
+func _met_impact(p: Vector3, big: bool) -> void:
+	_met_mats()
+	var root = _met_root()
+	var sc = 2.0 if big else 1.0
+	# Blitz: weiße Kugel bläht sich auf und verlischt, dazu ein Lichtblitz
+	var fl = MeshInstance3D.new()
+	fl.mesh = _lowsphere(1.0, 12, 8)
+	var fm = met_mm.head.duplicate()
+	fl.material_override = fm
+	fl.position = p + Vector3.UP * 1.0
+	fl.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(fl)
+	var tw = create_tween()
+	tw.tween_property(fl, "scale", Vector3.ONE * 9.0 * sc, 0.45)
+	tw.parallel().tween_property(fm, "albedo_color", Color(0, 0, 0), 0.6)
+	tw.tween_callback(fl.queue_free)
+	var ol = OmniLight3D.new()
+	ol.light_color = Color(1.0, 0.75, 0.45)
+	ol.light_energy = 10.0 * sc
+	ol.omni_range = 70.0 * sc
+	ol.position = p + Vector3.UP * 4.0
+	root.add_child(ol)
+	var tw2 = create_tween()
+	tw2.tween_property(ol, "light_energy", 0.0, 0.9)
+	tw2.tween_callback(ol.queue_free)
+	# Staub: fliegt in sauberen Bögen (keine Luft), sinkt langsam (Mondschwerkraft)
+	var pt = CPUParticles3D.new()
+	pt.one_shot = true
+	pt.explosiveness = 0.92
+	pt.amount = 90 if big else 55
+	pt.lifetime = 4.5
+	pt.mesh = QuadMesh.new()
+	(pt.mesh as QuadMesh).size = Vector2(1.6, 1.6) * sc
+	pt.material_override = met_mm.dust
+	pt.direction = Vector3.UP
+	pt.spread = 70.0
+	pt.initial_velocity_min = 6.0 * sc
+	pt.initial_velocity_max = 24.0 * sc
+	pt.gravity = Vector3(0, -1.62, 0)
+	pt.scale_amount_min = 1.0
+	pt.scale_amount_max = 3.2
+	var sc_c = Curve.new()
+	sc_c.add_point(Vector2(0, 0.4))
+	sc_c.add_point(Vector2(1, 1.6))
+	pt.scale_amount_curve = sc_c
+	var gr = Gradient.new()
+	gr.set_color(0, Color(1.0, 0.85, 0.6, 0.95))
+	gr.add_point(0.15, Color(0.62, 0.6, 0.57, 0.8))
+	gr.set_color(gr.get_point_count() - 1, Color(0.5, 0.49, 0.47, 0.0))
+	pt.color_ramp = gr
+	pt.position = p + Vector3.UP * 0.5
+	pt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(pt)
+	pt.emitting = true
+	get_tree().create_timer(6.0).timeout.connect(func(): if is_instance_valid(pt): pt.queue_free())
+	# Grollen und ein leichtes Beben – je näher, desto stärker
+	var d = p.distance_to(cam.global_position) if cam != null else 100.0
+	_snd("ko_boom", clampf(6.0 - d * 0.05, -14.0, 4.0) + (3.0 if big else 0.0), randf_range(0.5, 0.62))
+	get_tree().create_timer(0.25).timeout.connect(func(): _snd("quake", clampf(-2.0 - d * 0.05, -18.0, 0.0), 0.7))
+	if d < 220.0 and state != "menu":
+		_vib(int(clampf(160.0 - d * 0.6, 30.0, 140.0)), clampf(1.0 - d / 260.0, 0.2, 0.9))
+		shake = maxf(shake, clampf(1.4 - d / 140.0, 0.0, 1.0) * (1.6 if big else 0.8))
+
+
+func _met_step(dt: float) -> void:
+	if cam == null or state == "lab":
+		return
+	var g: Dictionary = ships[0] if not ships.is_empty() else {}
+	# Hintergrund-Einschläge (auch im Menü und im Neon Cruise)
+	met_bg_t -= dt
+	if met_bg_t <= 0.0:
+		met_bg_t = randf_range(7.0, 16.0)
+		var fw: Vector3 = -cam.global_transform.basis.z
+		fw.y = 0.0
+		fw = fw.normalized() if fw.length() > 0.01 else Vector3(0, 0, 1)
+		var rt = fw.cross(Vector3.UP)
+		var dist = randf_range(90.0, 240.0)
+		var t = cam.global_position + fw * dist + rt * dist * randf_range(-0.65, 0.65)
+		t.y = _met_ground(t)
+		_met_spawn(t, randf() < 0.25, {})
+	# Gefahr auf der Strecke: nur im Rennen
+	if state == "race" and not g.is_empty() and not g.out and race_t > 12.0:
+		met_hz_t -= dt
+		var gl = T.lz(float(g.z))
+		var open_sky = not T.in_tun(gl, 2.0) and not (gl > T.ST0 - 2.0 and gl < T.ST1 + 2.0)   # man soll den Einschlag sehen
+		if met_hz_t <= 0.0 and open_sky:
+			var zt = -1.0
+			for tr in range(6):
+				var zc = float(g.z) + randf_range(80.0, 105.0) + tr * 15.0
+				var zl = T.lz(zc)
+				if not T.in_tun(zl, 10.0) and not T.in_pipe(zl, 8.0) and not T.in_fork(zl, 8.0) and not T.gap(zl) and not T.gap(zl + 8.0) and not T.gap(zl - 8.0) and zl > 30.0 and zl < 700.0:
+					zt = zc
+					break
+			if zt < 0.0:
+				met_hz_t = 5.0
+			else:
+				met_hz_t = randf_range(32.0, 55.0)
+				var sd = -1.0 if randf() < 0.5 else 1.0
+				var f = T.frame(zt)
+				var ip: Vector3 = f.c + f.rr * sd * randf_range(15.0, 22.0)
+				ip.y = _met_ground(ip)
+				met_warn = 2.2
+				_msg("⚠  METEOR STRIKE", Color(1.0, 0.3, 0.2))
+				_snd("incoming", 2.0, 0.8)
+				_vib(40, 0.5)
+				var hz = {"zt": zt, "sd": sd}
+				get_tree().create_timer(1.1, false).timeout.connect(func(): if state == "race": _met_spawn(ip, true, hz))
+	# Warnung: Himmel glüht rot und klingt ab
+	if met_warn > 0.0 or met_sky > 0.0:
+		met_warn = maxf(0.0, met_warn - dt)
+		met_sky = clampf(met_warn / 2.2, 0.0, 1.0) * (0.6 + 0.4 * sin(race_t * 14.0))
+		if sky_m != null:
+			sky_m.set_shader_parameter("warn", met_sky)
+	# fliegende Meteoriten
+	for m in mets.duplicate():
+		m.t = float(m.t) + dt
+		var n: Node3D = m.n
+		if not is_instance_valid(n):
+			mets.erase(m)
+			continue
+		var u = float(m.t) / float(m.dur)
+		var p0: Vector3 = m.p0
+		var p1: Vector3 = m.p1
+		if u >= 1.0:
+			n.queue_free()
+			mets.erase(m)
+			_met_impact(p1, bool(m.big))
+			if not (m.hz as Dictionary).is_empty():
+				_rocks_throw(p1, m.hz)
+			continue
+		var p = p0.lerp(p1, u)
+		n.global_transform = Transform3D(Basis.looking_at(p1 - p0, Vector3.UP), p)
+	_rocks_step(dt)
+
+
+# Brocken in Bögen vom Einschlag auf die Fahrbahn – jeder auf seiner eigenen Höhe der Strecke, es bleibt immer eine Lücke
+func _rocks_throw(from: Vector3, hz: Dictionary) -> void:
+	_met_mats()
+	var root = _met_root()
+	var zt = float(hz.zt)
+	var n = randi_range(3, 5)
+	for i in range(n):
+		var z = zt - 2.0 + i * 4.5 + randf_range(-0.8, 0.8)
+		var lat = randf_range(-1.8, 1.8)
+		var f = T.sframe(z, lat)
+		var land: Vector3 = f.c + f.uu * 0.42
+		var mi = MeshInstance3D.new()
+		mi.mesh = rock_mesh
+		var rm = _moon_rock_mat(1.0)
+		rm.set_shader_parameter("hot", 1.0)
+		mi.material_override = rm
+		var s = randf_range(0.85, 1.2)
+		mi.scale = Vector3.ONE * s
+		mi.global_position = from
+		root.add_child(mi)
+		rock_seq += 1
+		rocks.append({"id": rock_seq, "z": z, "lat": lat, "n": mi, "m": rm, "p0": from, "p1": land, "t": 0.0, "ft": randf_range(0.9, 1.3), "lie": false, "age": 0.0,
+			"spin": Vector3(randf_range(-6, 6), randf_range(-6, 6), randf_range(-6, 6))})
+
+
+func _rocks_step(dt: float) -> void:
+	for r in rocks.duplicate():
+		var mi: MeshInstance3D = r.n
+		if not is_instance_valid(mi):
+			rocks.erase(r)
+			continue
+		r.age = float(r.age) + dt
+		if not r.lie:
+			r.t = float(r.t) + dt
+			var u = clampf(float(r.t) / float(r.ft), 0.0, 1.0)
+			var p: Vector3 = (r.p0 as Vector3).lerp(r.p1, u) + Vector3.UP * sin(u * PI) * 9.0
+			mi.global_position = p
+			mi.rotation += (r.spin as Vector3) * dt
+			if u >= 1.0:
+				r.lie = true
+				_burst_dust(r.p1)
+				if cam != null and cam.global_position.distance_to(r.p1) < 60.0:
+					_snd("debris", -4.0, randf_range(0.6, 0.8), r.p1)
+		else:
+			(r.m as ShaderMaterial).set_shader_parameter("hot", maxf(0.0, 1.0 - float(r.age) / 25.0))
+			if float(r.age) > 50.0:
+				mi.queue_free()
+				rocks.erase(r)
+				continue
+			if state == "race":
+				for o in ships:
+					if o.out or float(o.h) > 0.9:
+						continue
+					if absf(float(o.z) - float(r.z)) < 0.85 and absf(float(o.lat) - float(r.lat)) < 0.78:
+						_rock_hit(o, r)
+						break
+
+
+func _burst_dust(p: Vector3) -> void:
+	var pt = CPUParticles3D.new()
+	pt.one_shot = true
+	pt.explosiveness = 1.0
+	pt.amount = 16
+	pt.lifetime = 2.0
+	pt.mesh = QuadMesh.new()
+	(pt.mesh as QuadMesh).size = Vector2(0.7, 0.7)
+	pt.material_override = met_mm.dust
+	pt.direction = Vector3.UP
+	pt.spread = 80.0
+	pt.initial_velocity_min = 1.0
+	pt.initial_velocity_max = 4.0
+	pt.gravity = Vector3(0, -1.62, 0)
+	var gr = Gradient.new()
+	gr.set_color(0, Color(0.6, 0.58, 0.55, 0.8))
+	gr.set_color(1, Color(0.5, 0.49, 0.47, 0.0))
+	pt.color_ramp = gr
+	pt.position = p
+	pt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_met_root().add_child(pt)
+	pt.emitting = true
+	get_tree().create_timer(2.5).timeout.connect(func(): if is_instance_valid(pt): pt.queue_free())
+
+
+func _rock_break(r: Dictionary) -> void:
+	_explode(float(r.z), float(r.lat), false, 0.7)
+	_burst_dust((r.n as Node3D).global_position)
+	_snd("debris", 0.0, randf_range(0.85, 1.05), (r.n as Node3D).global_position)
+	_qf(r.n)
+	rocks.erase(r)
+
+
+func _rock_hit(o: Dictionary, r: Dictionary) -> void:
+	_rock_break(r)
+	var me = int(o.idx) == 0
+	if float(o.shield) > 0.0:
+		_shield_ping(o)   # Schild: einfach durch
+		if me:
+			_msg("SHIELD", Color(0.5, 0.9, 1.0))
+		return
+	o.slow = minf(float(o.slow), 0.55)
+	if float(o.orbs) > 0.0:
+		var ob = float(o.orbs)
+		o.orbs = 0.0
+		_dmg(o, 0.25, -1, "rock")   # Orbs fangen die Hälfte ab
+		o.orbs = ob
+	else:
+		_dmg(o, 0.5, -1, "rock")
+	if me:
+		shake = maxf(shake, 1.6)
+
+
+# Gegner weichen aus – aber wie Menschen: sie sehen den Brocken erst spät, reagieren mit kurzer Verzögerung,
+# machen ab und zu einen Fehler (Vega selten) und kommen nicht vorbei, wenn neben ihnen ein Schiff fährt
+func _ai_rock_dodge(o: Dictionary, tg: float) -> float:
+	if rocks.is_empty():
+		return tg
+	var spd = maxf(float(o.spd), 5.0)
+	if not o.has("rkd"):
+		o.rkd = {}
+	for r in rocks:
+		if not r.lie and float(r.t) < float(r.ft) * 0.6:
+			continue
+		var dz = float(r.z) - float(o.z)
+		if dz < -1.0 or dz > spd * 1.3 + 4.0:
+			continue
+		var id = int(r.id)
+		if not (o.rkd as Dictionary).has(id):
+			var early = dz > spd * 0.45
+			var miss = randf() < (0.07 if int(o.idx) == 1 else 0.18)
+			var side = -1.0 if float(r.lat) > float(o.lat) else 1.0
+			var want = float(r.lat) + side * 1.35
+			if absf(want) > T.TW - 0.45:
+				side = -side
+				want = float(r.lat) + side * 1.35
+			var boxed = false
+			for p in ships:
+				if p.idx != o.idx and not p.out and absf(float(p.z) - float(o.z)) < 2.5 and signf(float(p.lat) - float(o.lat)) == side and absf(float(p.lat) - float(o.lat)) < 1.6:
+					boxed = true
+			o.rkd[id] = {"ok": early and not miss and not boxed, "lat": clampf(want, -T.TW + 0.45, T.TW - 0.45)}
+		var dd: Dictionary = o.rkd[id]
+		if dd.ok and absf(tg - float(r.lat)) < 1.2:
+			return float(dd.lat)
+	return tg
 
 
 # leises Grundrauschen der Station statt Stadtlärm (selbst erzeugt, nahtlose Schleife)
@@ -11821,6 +12223,8 @@ var free_ride = false   # freies Fahren: keine Gegner, kein Schaden, keine Runde
 
 func _start() -> void:
 	_bc("start race")
+	if _moon():
+		_met_clear()
 	_dg_flush()
 	race_kids = get_children()
 	if free_ride:
@@ -16395,6 +16799,22 @@ func _weapons(dt: float, racing: bool) -> void:
 			sh.lat = signf(sh.lat) * slim
 			if not sh.hm and not sh.pl:
 				sh.dl = 0.0
+		# Mond: Raketen sprengen Felsbrocken auf der Fahrbahn weg
+		var rocked = false
+		if not rocks.is_empty() and not sh.pl:
+			for rk in rocks:
+				if rk.lie and minf(z0, float(sh.z)) - 0.8 < float(rk.z) and maxf(z0, float(sh.z)) + 0.8 > float(rk.z) and absf(float(sh.lat) - float(rk.lat)) < 0.85:
+					_rock_break(rk)
+					if int(sh.own) == 0:
+						_msg("ROCK DESTROYED", Color(1.0, 0.8, 0.4))
+					rocked = true
+					break
+		if rocked:
+			_qf(sh.n)
+			for e in sh.get("ex", []):
+				_qf(e)
+			shots.remove_at(i)
+			continue
 		# Kraftfeldwand hält fremde Raketen auf: wer durch seine eigene Wand gefahren ist, hat sie als Schild im Rücken
 		var walled = false
 		for w in walls:
@@ -18935,36 +19355,57 @@ void fragment(){
 	mats.fchev.set_shader_parameter("cb", _v3(MG))
 
 
-const STN_H = 3.3   # Deckenhöhe der Station
+const STN_H = 3.3   # Höhe des Felshügels über der Station
 
 
-# Station über dem rechten Weg: Halle mit Wandpaneelen, Lichtbändern an der Decke, Neonrippen, Lampen;
-# außen ein Felshügel, an den Enden Portale mit Neonrahmen
+# Station über dem rechten Weg (John): runde Wabenröhre mit Neonringen wie in den anderen Tunneln – warm und organisch
+# statt kühler Halle; außen ein Felshügel, an den Enden Portale mit Metallring und Neon
 func _station_build() -> void:
 	var H = STN_H
-	var dvp = func(zq, o): return T.dv(zq) + o
-	var erf = func(zq, o): return T.edge_r(zq) + o
 	var z0 = T.ST0
 	var z1 = T.ST1
-	_strip("stwall", z0, z1, erf.bind(0.0), erf.bind(0.0), 0.46, H)
-	out_n = true
-	_strip("stwall", z0, z1, dvp.bind(0.01), dvp.bind(0.01), 0.46, H)
-	out_n = false
-	_strip("stceil", z0, z1, dvp.bind(0.0), erf.bind(0.0), H, H)
-	var lc = T.lane_r(0.5 * (z0 + z1))
-	for o in [-1.0, 1.0]:
-		_strip("tlight", z0, z1, lc + o * 0.9 - 0.07, lc + o * 0.9 + 0.07, H - 0.02, H - 0.02)
-	var zr = z0 + 3.0
-	var ri = 0
-	while zr < z1 - 1.0:
-		_strip("neonR" if ri % 3 != 2 else "neonL", zr, zr + 0.3, dvp.bind(0.02), erf.bind(-0.02), H - 0.04, H - 0.04)
-		_strip("neonR" if ri % 3 != 2 else "neonL", zr, zr + 0.3, erf.bind(-0.02), erf.bind(-0.02), 0.5, H - 0.04)
-		_strip("neonR" if ri % 3 != 2 else "neonL", zr, zr + 0.3, dvp.bind(0.03), dvp.bind(0.03), 0.5, H - 0.04)
-		if ri % 2 == 0:
-			lights.append([zr + 0.15, Color(0.85, 0.92, 1.0), lc, H - 0.6])
-		zr += 7.0
-		ri += 1
-	# Felshügel über der Halle
+	var zm = 0.5 * (z0 + z1)
+	var lc = T.lane_r(zm)
+	var R = 0.5 * (T.edge_r(zm) - T.dv(zm)) + 0.3
+	var am = acos(maxf(-1.0, -0.56 / R))
+	var na = 22
+	var pr = []
+	var z2 = z0
+	while z2 <= z1 + 0.001:
+		st_z = z2 - 0.5
+		var f = T.frame(z2)
+		var cc: Vector3 = f.c + f.rr * lc + f.uu * 0.4
+		var ring = []
+		for i in range(na + 1):
+			var ph = -am + 2.0 * am * i / na
+			ring.append([cc + (f.rr * sin(ph) + f.uu * cos(ph)) * R, -(f.rr * sin(ph) + f.uu * cos(ph))])
+		if pr.size() > 0:
+			for i in range(na):
+				var sg = 1.0 if i < na / 2 else -1.0
+				var ua = (z2 - 1.0) * sg
+				var ub = z2 * sg
+				var v0 = absf(-am + 2.0 * am * i / na) / am
+				var v1 = absf(-am + 2.0 * am * (i + 1) / na) / am
+				if i == na / 2 - 1 or i == na / 2:
+					var e0 = R * (-am + 2.0 * am * i / na)
+					var e1 = R * (-am + 2.0 * am * (i + 1) / na)
+					_quad(_st("efield"), pr[i][0], ring[i][0], ring[i + 1][0], pr[i + 1][0], ring[i][1], Vector2(e0, z2 - 1.0), Vector2(e0, z2), Vector2(e1, z2), Vector2(e1, z2 - 1.0))
+					continue
+				_quad(_st("tube"), pr[i][0], ring[i][0], ring[i + 1][0], pr[i + 1][0], ring[i][1], Vector2(ua, v0), Vector2(ub, v0), Vector2(ub, v1), Vector2(ua, v1))
+		pr = ring
+		z2 += 1.0
+	var zt = z0 + 1.0
+	var ti = 0
+	while zt < z1:
+		_ring("ringC" if ti % 5 != 4 else "ringM", zt, R - 0.03, 0.4, 0.025, am * 0.98, 30, lc)
+		if ti % 5 == 2:
+			lights.append([zt, Color(1.0, 0.8, 0.55), lc, 1.6])
+		zt += 2.86
+		ti += 1
+	var ea = 2.0 * am / na
+	for sd in [-1.0, 1.0]:
+		_strip("tlight", z0, z1, lc + sd * R * sin(ea * 1.02), lc + sd * R * sin(ea * 1.12), 0.4 + R * cos(ea * 1.02) - 0.03, 0.4 + R * cos(ea * 1.12) - 0.03)
+	# Felshügel über der Röhre
 	var Q = []
 	var zs = []
 	var zq = z0
@@ -18974,32 +19415,29 @@ func _station_build() -> void:
 		var er = T.edge_r(zq)
 		var nz = 0.6 * sin(zq * 0.37) + 0.4 * sin(zq * 0.11 + 2.0)
 		var row = []
-		for pt in [[dv, H + 0.45], [dv + 1.2, H + 1.6 + nz * 0.5], [0.5 * (dv + er), H + 2.4 + nz], [er - 0.4, H + 1.9 + nz * 0.6], [er + 2.5, H + 0.6], [er + 7.0, -1.5], [er + 12.0, -4.5]]:
+		for pt in [[dv, H + 0.45], [dv + 1.2, H + 1.0 + nz * 0.5], [0.5 * (dv + er), H + 1.6 + nz], [er - 0.4, H + 1.0 + nz * 0.6], [er + 2.5, H - 0.4], [er + 7.0, -1.5], [er + 12.0, -4.5]]:
 			row.append(f.c + f.rr * float(pt[0]) + Vector3.UP * float(pt[1]))
 		Q.append(row)
 		zs.append(zq)
 		zq += 1.0
 	_grid_mesh("mrock", Q, zs, func(i, j): return Vector3.UP + T.frame(float(zs[i])).rr * 0.3, 0.2)
-	# Portale: Stirnflächen zwischen Halle und Fels, Neonrahmen um die Öffnung
+	# Portale: Stirnflächen zwischen Röhre und Fels, Metallring und Neonring
 	for e in [0, 1]:
 		var ze = z0 if e == 0 else z1
 		var f = T.frame(ze)
 		var outer: Array = Q[0 if e == 0 else Q.size() - 1]
-		var dv = T.dv(ze)
-		var er = T.edge_r(ze)
-		var inner = [[dv, H], [dv + 1.2, H], [0.5 * (dv + er), H], [er - 0.4, H], [er, H], [er, 0.46], [er, -0.5]]
+		var cc: Vector3 = f.c + f.rr * lc + f.uu * 0.4
 		st_z = ze
 		var st = _st("pmetal")
+		var inner = []
+		for k in range(outer.size()):
+			var rel: Vector3 = (outer[k] as Vector3) - cc
+			var a = clampf(atan2(rel.dot(f.rr), rel.dot(f.uu)), -am, am)
+			inner.append(cc + (f.rr * sin(a) + f.uu * cos(a)) * R)
 		for k in range(outer.size() - 1):
-			var ia: Vector3 = f.c + f.rr * float(inner[k][0]) + f.uu * float(inner[k][1])
-			var ib: Vector3 = f.c + f.rr * float(inner[k + 1][0]) + f.uu * float(inner[k + 1][1])
-			_quad(st, ia, outer[k], outer[k + 1], ib, f.fw * (-1.0 if e == 0 else 1.0))
-		var zf = ze - 0.3 if e == 0 else ze
-		_strip("neonR", zf, zf + 0.3, dvp.bind(0.0), erf.bind(0.0), H, H + 0.18)
-		_strip("neonR", zf, zf + 0.3, erf.bind(-0.05), erf.bind(-0.05), 0.46, H + 0.18)
-		_strip("neonR", zf, zf + 0.3, dvp.bind(0.05), dvp.bind(0.05), 0.46, H + 0.18)
-	mats["stwall"] = _shader_mat(STWALL_CODE)
-	mats["stceil"] = _shader_mat(STWALL_CODE.replace("uniform float ce=0.;", "uniform float ce=1.;"))
+			_quad(st, inner[k], outer[k], outer[k + 1], inner[k + 1], f.fw * (-1.0 if e == 0 else 1.0))
+		_ring("pmetal", ze + (0.3 if e == 0 else -0.3), R + 0.12, 0.4, 0.28, am, 30, lc)
+		_ring("neonR", ze + (-0.08 if e == 0 else 0.08), R + 0.02, 0.4, 0.07, am, 40, lc)
 
 
 const STWALL_CODE = """
@@ -19074,6 +19512,8 @@ func _ai_inp(o: Dictionary, t: float, dt: float) -> float:
 		tg = 0.75 * PI * T.PR * sin(zz * 0.03 + float(o.ai) * 1.7)   # in der Röhre: Gegner kreisen an Wände und Decke
 	if T.M and (T.fk(zz + 14.0) > 0.0 or T.fk(zz) > 0.0):
 		tg = _ai_fork_lane(o, zz + 14.0) if T.fk(zz + 14.0) > 0.0 else _ai_fork_lane(o, zz)
+	if T.M:
+		tg = _ai_rock_dodge(o, tg)
 	var bk = float(o.get("blk", 0.0))
 	if bk > 0.0:
 		# geblendet: schlingert unsicher hin und her und trifft öfter die Bande
@@ -21123,6 +21563,7 @@ var tun_l = []
 func _tunnel(dt: float) -> void:
 	if _moon():
 		_moon_fly_step(dt)
+		_met_step(dt)
 	var g: Dictionary = _focus()
 	var zl = T.lz(g.z)
 	var k = 0.0
@@ -21154,7 +21595,7 @@ func _tunnel(dt: float) -> void:
 	var be = lerpf(1.0, 0.05, tg)
 	if absf(wenv.background_energy_multiplier - be) > 0.0005:
 		wenv.background_energy_multiplier = be
-	var me = lerpf(lerpf((1.5 if _moon() else 0.45) * float(fx.env.moon) * _newr("moon", 1.0), 1.7, chill_gold), 0.0, tg)
+	var me = lerpf(lerpf((1.75 if _moon() else 0.45) * float(fx.env.moon) * _newr("moon", 1.0), 1.7, chill_gold), 0.0, tg)
 	if absf(moon.light_energy - me) > 0.0005:
 		moon.light_energy = me
 	_lamps_cull()
