@@ -34,3 +34,7 @@ limits/forward_renderer/max_lights_per_object=24
 [debug]
 
 settings/gdscript/always_track_call_stacks=true
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/antigrav_track_editor/plugin.cfg")
