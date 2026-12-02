@@ -36,11 +36,11 @@ static var M := false
 # Kraterkante mit langem Flug, Glasröhre mit Kurve am Kraterboden, Aufstieg, schnurgerade Gabelung
 const SEG_M := [[72.0, 125.0, -24.0], [207.0, 80.0, 8.0], [392.0, 78.0, 16.0]]
 const HILL_M := [[1.2, 2.0, 0.0], [0.5, 5.0, 1.0]]
-const DROP_M := [[172.0, 30.0, -3.0], [262.0, 26.0, 3.0], [300.0, 34.0, -13.0], [475.0, 38.0, 13.0]]
+const DROP_M := [[172.0, 30.0, -3.0], [262.0, 26.0, 3.0], [300.0, 34.0, -13.0], [418.0, 50.0, 13.0]]   # Ausfahrt aus dem Krater früher: danach flach, man sieht die Gabelung
 const TUN_M := [[205.0, 290.0]]
 const PIPE_M := [390.0, 472.0]
 const GAP_M := -999.0   # keine Spalte mehr – dafür der Kratersturz
-const RINGS_M := [470, 476, 482]
+const RINGS_M := []
 const BANK_M := [70.0, 202.0]   # große Steilkurve
 const ACC_M := [214.0, 283.0]   # Beschleunigungstunnel
 const PL0 := 300.0              # Kraterkante: hier hebt man ab
@@ -58,7 +58,8 @@ const DT := 16.0
 const FXL := 3.3    # so viel breiter wird es links
 const FXR := 3.3    # und rechts
 const DVW := 2.0    # halbe Breite des Felsrückens
-const ST0 := 584.0  # Station (rechter Weg): von hier …
+const ST0 := 584.0
+const JR := [318.0, 1.5, 1.15]   # Sprungring über dem Krater: z, seitlich, Radius  # Station (rechter Weg): von hier …
 const ST1 := 662.0  # … bis hier überdacht
 
 
@@ -120,7 +121,7 @@ static func pipe_r() -> Array:
 
 
 static func has_pipe() -> bool:
-	return (X or M) and not J and not S
+	return X and not J and not S and not M   # Mond: keine geschlossene Röhre mehr – nach dem Krater Ruhe zum Durchatmen
 
 
 static func tuns() -> Array:

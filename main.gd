@@ -4651,9 +4651,48 @@ void fragment(){
 		lb.double_sided = false
 		lb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var far = float(sp2[1]) > 20.0
-		lb.font_size = 110 if far else 72
-		lb.transform = Transform3D(Basis(Vector3.UP, PI), f.c + f.uu * (3.0 if far else 2.35) + f.rr * lat * 0.62)
+		lb.font_size = 84 if far else 72
+		if far:
+			lb.text = "◄ SURFACE" if sd < 0 else "STATION ►"
+		lb.transform = Transform3D(Basis(Vector3.UP, PI), f.c + f.uu * (3.3 if far else 2.35) + f.rr * (sd * 2.05 if far else lat * 0.62))
 		root.add_child(lb)
+	# Sprungring: hängt über dem Krater, etwas rechts – wer genau durchfliegt, bekommt einen kräftigen Schub
+	var jf = T.frame(float(T.JR[0]))
+	var jp: Vector3 = T.world(float(T.JR[0]), float(T.JR[1]), 0.0)
+	jp.y = T.frame(T.PL0).c.y + 0.16 + JR_H
+	var jr = MeshInstance3D.new()
+	var tm = TorusMesh.new()
+	tm.inner_radius = float(T.JR[2]) - 0.12
+	tm.outer_radius = float(T.JR[2]) + 0.12
+	tm.rings = 48
+	tm.ring_segments = 10
+	jr.mesh = tm
+	var jmt = StandardMaterial3D.new()
+	jmt.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	jmt.albedo_color = Color(2.6, 1.7, 0.5)
+	jr.material_override = jmt
+	jr.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var jfw: Vector3 = jf.fw
+	jr.transform = Transform3D(Basis(jf.rr, jfw, -jf.rr.cross(jfw)).orthonormalized(), jp)
+	root.add_child(jr)
+	# zarte Energiefläche im Ring
+	var jd = MeshInstance3D.new()
+	var dm = CylinderMesh.new()
+	dm.top_radius = float(T.JR[2]) - 0.1
+	dm.bottom_radius = dm.top_radius
+	dm.height = 0.01
+	dm.radial_segments = 32
+	jd.mesh = dm
+	var dmt = StandardMaterial3D.new()
+	dmt.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dmt.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dmt.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	dmt.cull_mode = BaseMaterial3D.CULL_DISABLED
+	dmt.albedo_color = Color(1.0, 0.65, 0.2, 0.22)
+	jd.material_override = dmt
+	jd.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	jd.transform = jr.transform
+	root.add_child(jd)
 	_moon_scenery(root)
 	_moon_fly_make()
 	_moon_air_make()
@@ -4979,6 +5018,7 @@ func _moon_fly_make() -> void:
 		moon_fly.append({"n": n, "t": -3.0 - k * 9.0, "dur": 26.0 if k == 0 else 48.0, "k": k})
 
 
+const JR_H = 0.25   # Höhe des Sprungrings über der Absprungebene (passt zur Flugbahn bei üblichem Tempo)
 var moon_keep: OmniLight3D
 var moon_motes: CPUParticles3D
 
@@ -19373,6 +19413,27 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 			s.h = 0.2
 			s.vy = 1.8
 			s.pl = true
+			s.ply = ryn
+			s.jzl = zl3
+		# Sprungring über dem Krater: genau getroffen → kräftiger Schub
+		if s.air and s.get("pl", false):
+			var jz0 = float(s.get("jzl", 0.0))
+			s.jzl = zl3
+			if jz0 < float(T.JR[0]) and zl3 >= float(T.JR[0]):
+				var hab = s.h + ryn - float(s.get("ply", ryn))
+				var dl = s.lat - float(T.JR[1])
+				if sqrt(dl * dl + (hab - JR_H) * (hab - JR_H)) < float(T.JR[2]) - 0.1:
+					s.boost = maxf(s.boost, 2.4)
+					s.jrb = 1.6
+					if is_p:
+						_snd("ignite", 4.0, 0.9)
+						_snd("boost", 2.0, 1.1)
+						_vib(220, 1.0)
+						shake = maxf(shake, 0.9)
+						_msg("RING BOOST", Color(1.0, 0.75, 0.3))
+		if float(s.get("jrb", 0.0)) > 0.0:
+			s.jrb = float(s.jrb) - dt
+			s.boost = maxf(s.boost, 1.8)
 	# Sprung: über der Lücke fliegt er, Schwerkraft holt ihn zurück (Weite begrenzt)
 	if not s.air and T.gap(s.z):
 		s.air = true
@@ -19558,6 +19619,51 @@ func _fork_build() -> void:
 	_station_build()
 	# Leitpfeile vor der Spitze: links „oben“, rechts „Station“
 	_uvstrip("fchev", T.D0 - 16.0, T.D0 + 2.0, -1.9, 1.9, 0.011)
+	# Schon lange vorher teilt sich die Fahrbahn farbig: links kühl (Oberfläche), rechts magenta (Station),
+	# in der Mitte eine helle Trennlinie – man sieht von Weitem, dass sich der Weg gleich gabelt
+	_uvstrip("fsplit", T.D0 - 78.0, T.D0 - 1.0, -T.TW + 0.2, T.TW - 0.2, 0.008)
+	# Großes Tor über der Fahrbahn (dort hängen auch die großen Schilder): linke Hälfte cyan, rechte magenta
+	var zg = T.D0 - 45.0
+	var GW = 4.3   # halbe Torbreite: breiter als die Fahrbahn, damit die Schilder hineinpassen
+	for sd in [-1.0, 1.0]:
+		var nk = "neonL" if sd < 0 else "neonR"
+		_box("pmetal", zg, sd * GW, 2.0, 0.24, 2.6, 0.24)
+		_box(nk, zg, sd * (GW - 0.26), 2.2, 0.03, 2.2, 0.12)
+		_box("pmetal", zg, sd * (GW + 0.24) * 0.5, 4.5, (GW + 0.24) * 0.5, 0.18, 0.22)
+		_box(nk, zg, sd * (GW - 0.1) * 0.5, 4.29, (GW - 0.1) * 0.5, 0.04, 0.12)
+	# Leuchtsäule an der Spitze des Felsrückens: von weit her zu sehen, halb cyan, halb magenta
+	_box("neonL", T.D0 + 5.0, -0.1, 4.6, 0.1, 4.6, 0.1)
+	_box("neonR", T.D0 + 5.0, 0.1, 4.6, 0.1, 4.6, 0.1)
+	_box("pmetal", T.D0 + 5.0, 0.0, 9.3, 0.3, 0.12, 0.3)
+	# Sprungring über dem Krater: goldene Leitlinie auf der Fahrbahn bis zur Kante zeigt, wohin man zielen muss
+	var jz = T.PL0 - 22.0
+	while jz < T.PL0 - 0.6:
+		_mark("jguide", jz, jz + 1.1, float(T.JR[1]) - 0.07, float(T.JR[1]) + 0.07, 0.007, 0.007)
+		jz += 2.0
+	var jm = StandardMaterial3D.new()
+	jm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	jm.albedo_color = Color(2.2, 1.5, 0.45)
+	mats["jguide"] = jm
+	mats["fsplit"] = _shader_mat("""
+shader_type spatial;
+render_mode unshaded,cull_disabled,blend_add,depth_draw_never,shadows_disabled;
+uniform vec3 ca=vec3(.35,.85,1.);uniform vec3 cb=vec3(1.,.3,.8);
+void fragment(){
+	float x=UV.x*2.-1.;float ax=abs(x);
+	vec3 c=x<0.?ca:cb;
+	// wird zur Gabelung hin kräftiger
+	float k=smoothstep(0.,.35,UV.y)*(.35+.65*UV.y);
+	float tint=.13*smoothstep(.04,.2,ax)*smoothstep(1.,.8,ax);
+	// helle, gestrichelte Mittellinie
+	float mid=(1.-smoothstep(.012,.03,ax))*step(.4,fract(UV.y*26.-TIME*1.2));
+	// Pfeile pro Spur, die nach vorn und leicht nach außen laufen
+	float lx=(ax-.55)/.3;
+	float q=fract(UV.y*13.-TIME*1.4+abs(lx)*.35*0.);
+	float ch=(1.-smoothstep(.0,.06,abs(q-.5-abs(lx)*.28)-.05))*(1.-smoothstep(.8,1.,abs(lx)));
+	ALBEDO=(c*(tint+ch*.75)+vec3(1.)*mid*1.2)*k;
+}""")
+	mats.fsplit.set_shader_parameter("ca", _v3(CY))
+	mats.fsplit.set_shader_parameter("cb", _v3(MG))
 	mats["mrock"] = _moon_rock_mat(1.0)
 	mats["fchev"] = _shader_mat("""
 shader_type spatial;
