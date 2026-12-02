@@ -3297,7 +3297,9 @@ func _build_track() -> void:
 			# Leuchtkante auf der Fahrbahn
 			_strip("neonL" if sd < 0 else "neonR", dz[0], dz[1], eg.bind(0.16) if T.M else sd * (TW - 0.16), eg.bind(0.11) if T.M else sd * (TW - 0.11), 0.006, 0.006)
 	if T.M:
-		_fork_build()
+		if T.FORK:
+			_fork_build()
+		_jring_guide()
 		_moon_track()
 	# Mittellinie, gestrichelt (im Dschungel nicht)
 	var zz = 20.0 if not _jungle() else 9999.0
@@ -3612,7 +3614,8 @@ void fragment(){
 		var zc = gk * 28.0 + 7.0
 		if zc > 20.0 and _jungle():
 			lights.append([zc, _neo(gk * 0.29)])   # Dschungel: nur die schwebenden Irrlichter
-		elif zc > 20.0 and not T.in_tun(zc, 2.0) and not T.in_water(zc, 1.0) and not T.in_pipe(zc, 2.0) and not T.in_fork(zc, 2.0):
+		elif zc > 20.0 and not T.M and not T.in_tun(zc, 2.0) and not T.in_water(zc, 1.0) and not T.in_pipe(zc, 2.0) and not T.in_fork(zc, 2.0):
+			# (Mond: keine Stadt-Tore – in der Steilkurve standen sie schräg als schwarze Rahmen im Bild, John)
 			for sd in [-1.0, 1.0]:
 				_box("metal", zc, sd * (TW + 0.25), 0.6, 0.07, 0.72, 0.07)
 			_box("metal", zc, 0.0, 1.34, TW + 0.32, 0.08, 0.09)
@@ -3642,6 +3645,8 @@ void fragment(){
 		var zc = k * 14.0 + 7.0
 		if zc > 715.0 or T.in_tun(zc, 1.0) or T.gap(zc) or _jungle() or T.in_water(zc, 1.0) or T.in_pipe(zc, 6.0):
 			continue
+		if T.M and absf(T.bank(zc)) > 0.25:
+			continue   # Mond-Steilkurve: schräge Stütze ragte als schwarze Fläche seitlich heraus
 		_box("metal", zc, 0.0, -3.3, 0.16, 3.1, 0.16)
 	# Neonringe in Gruppen (im Dschungel stattdessen Baumwurzeln über der Strecke)
 	if _jungle():
@@ -4633,7 +4638,7 @@ void fragment(){
 	var d2 = Vector3(float(d2c.cx) - 34.0, _moon_ground(d2c, -34.0), d2z)
 	_moon_glb(root, "res://moon/dish70.glb", d2 + Vector3(0, 16.42 * 0.13 - 0.3, 0), 0.13, 0.7)
 	# Schilder vor der Gabelung: links sicher, rechts schnell
-	for sp2 in [[-1.0, 7.0], [1.0, 7.0], [-1.0, 45.0], [1.0, 45.0]]:
+	for sp2 in ([[-1.0, 7.0], [1.0, 7.0], [-1.0, 45.0], [1.0, 45.0]] if T.FORK else []):
 		var sd = float(sp2[0])
 		var zl = T.D0 - float(sp2[1])
 		var lat = T.lane_l(T.D0 + 30.0) if sd < 0 else T.lane_r(T.D0 + 30.0)
@@ -4662,8 +4667,8 @@ void fragment(){
 	jp.y = T.frame(T.PL0).c.y + 0.16 + JR_H
 	var jr = MeshInstance3D.new()
 	var tm = TorusMesh.new()
-	tm.inner_radius = float(T.JR[2]) - 0.12
-	tm.outer_radius = float(T.JR[2]) + 0.12
+	tm.inner_radius = float(T.JR[2]) - 0.2
+	tm.outer_radius = float(T.JR[2]) + 0.2
 	tm.rings = 48
 	tm.ring_segments = 10
 	jr.mesh = tm
@@ -4671,6 +4676,7 @@ void fragment(){
 	jmt.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	jmt.albedo_color = Color(2.6, 1.7, 0.5)
 	jr.material_override = jmt
+	jr_mat = jmt
 	jr.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var jfw: Vector3 = jf.fw
 	jr.transform = Transform3D(Basis(jf.rr, jfw, -jf.rr.cross(jfw)).orthonormalized(), jp)
@@ -4688,8 +4694,9 @@ void fragment(){
 	dmt.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	dmt.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	dmt.cull_mode = BaseMaterial3D.CULL_DISABLED
-	dmt.albedo_color = Color(1.0, 0.65, 0.2, 0.22)
+	dmt.albedo_color = Color(1.0, 0.65, 0.2, 0.3)
 	jd.material_override = dmt
+	jr_disc = dmt
 	jd.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	jd.transform = jr.transform
 	root.add_child(jd)
@@ -4811,6 +4818,73 @@ void fragment(){
 	return moon_mm
 
 
+func _moon_fans(root: Node3D, z0: float, z1: float) -> void:
+	if crowd_mat == null:
+		crowd_mat = _shader_mat(CROWD_CODE)
+		crowd_mat.set_shader_parameter("tx", load("res://art/crowd.png"))
+		crowd_mat.set_shader_parameter("k", 0.7 if _noir() else 0.9)
+	crowd_mat.set_shader_parameter("k", 1.05)   # unter der Kuppel etwas heller, sonst gehen sie im Dunkel unter
+	var q = QuadMesh.new()
+	q.size = Vector2(0.3, 0.45)
+	q.center_offset = Vector3(0, 0.225, 0)
+	var rng = RandomNumberGenerator.new()
+	rng.seed = 4711
+	var pts = []
+	for i in range(7):
+		for row in [0, 1]:
+			var z = z0 + 0.3
+			while true:
+				z += rng.randf_range(0.3, 0.75)
+				if z > z1 - 0.3:
+					break
+				if rng.randf() < 0.12:
+					continue
+				var c = _moon_ctx(z)
+				var by = float(c.yr) - 0.9
+				var off0 = -(7.5 + 1.25 * i)
+				var x = float(c.cx) + off0 - 0.3 - 0.6 * row + rng.randf_range(-0.05, 0.05)
+				pts.append(Vector3(x, by + 0.55 * (i + 1) - 0.01, z))
+	var mm = MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.mesh = q
+	mm.instance_count = pts.size()
+	for k in range(pts.size()):
+		var sc = rng.randf_range(1.05, 1.25)
+		mm.set_instance_transform(k, Transform3D(Basis().scaled(Vector3.ONE * sc), pts[k]))
+		mm.set_instance_custom_data(k, Color((rng.randi() % 16) / 16.0 + 0.01, rng.randf(), rng.randf() * 0.999, 0))
+	var mi = MultiMeshInstance3D.new()
+	mi.multimesh = mm
+	mi.material_override = crowd_mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(mi)
+	# Leuchtstäbe: etwa jeder Fünfte hält einen hoch
+	if stick_mat == null:
+		stick_mat = _shader_mat(STICK_CODE)
+	var sq = QuadMesh.new()
+	sq.size = Vector2(0.02, 0.1)
+	sq.center_offset = Vector3(0, 0.05, 0)
+	var sel = []
+	for k in range(pts.size()):
+		if rng.randf() < 0.2:
+			sel.append(pts[k])
+	var sm = MultiMesh.new()
+	sm.transform_format = MultiMesh.TRANSFORM_3D
+	sm.use_custom_data = true
+	sm.mesh = sq
+	sm.instance_count = sel.size()
+	var cols = [Color(0.4, 0.9, 1.0), Color(1.0, 0.4, 0.85), Color(1.0, 0.8, 0.3)]
+	for k in range(sel.size()):
+		sm.set_instance_transform(k, Transform3D(Basis().scaled(Vector3.ONE * 1.15), (sel[k] as Vector3) + Vector3(0, 0.5, 0)))
+		var cc: Color = cols[rng.randi() % cols.size()]
+		sm.set_instance_custom_data(k, Color(cc.r, cc.g, cc.b, rng.randf()))
+	var smi = MultiMeshInstance3D.new()
+	smi.multimesh = sm
+	smi.material_override = stick_mat
+	smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(smi)
+
+
 # Kulisse rund um die Strecke (John: „wie durch die Wüste“ → jetzt Tribüne, Zieleinfahrt, Startrampe, Stationen, Funktürme)
 func _moon_scenery(root: Node3D) -> void:
 	var mm = _moon_mats()
@@ -4845,7 +4919,6 @@ func _moon_scenery(root: Node3D) -> void:
 			var off0 = -(7.5 + 1.25 * i)
 			var hh = 0.55 * (i + 1)
 			_mb_box(mb, "conc", Vector3(x0 + off0 - 0.625, by + hh * 0.5 - 0.6, zm), Vector3(1.25, hh + 1.2, zn - zq))
-			_mb_box(mb, "crowd", Vector3(x0 + off0 - 0.28, by + hh + 0.28, zm), Vector3(0.62, 0.55, zn - zq - 0.05))
 		_mb_box(mb, "conc", Vector3(x0 - 16.9, by + 2.0, zm), Vector3(1.5, 5.2, zn - zq))
 		_mb_box(mb, "glow_w", Vector3(x0 - 7.45, by - 0.3, zm), Vector3(0.05, 0.25, zn - zq))
 		# Kuppel: Viertelröhre aus Glas, alle 5 m eine leuchtende Rippe
@@ -4862,6 +4935,8 @@ func _moon_scenery(root: Node3D) -> void:
 			_mb_box(mb, "glass", Vector3(mid.x, mid.y, zm), Vector3(L + 0.02, 0.04, zn - zq), bs)
 			_mb_box(mb, "glow_c", Vector3(mid.x, mid.y, zq + 0.1), Vector3(L, 0.1, 0.12), bs)
 		zq = zn
+	# Zuschauer: dieselben Fans wie in der Stadt (unter der Kuppel ist Luft – keine Raumanzüge), zwei Reihen je Stufe
+	_moon_fans(root, z0, z1)
 	# Großbildwand über der Tribüne
 	var cs = _moon_ctx(45.0)
 	var sp = Vector3(float(cs.cx) - 17.0, float(cs.yr) + 12.5, 45.0)
@@ -5018,6 +5093,8 @@ func _moon_fly_make() -> void:
 		moon_fly.append({"n": n, "t": -3.0 - k * 9.0, "dur": 26.0 if k == 0 else 48.0, "k": k})
 
 
+var jr_mat: StandardMaterial3D
+var jr_disc: StandardMaterial3D
 const JR_H = 0.25   # Höhe des Sprungrings über der Absprungebene (passt zur Flugbahn bei üblichem Tempo)
 var moon_keep: OmniLight3D
 var moon_motes: CPUParticles3D
@@ -5029,13 +5106,13 @@ var moon_motes: CPUParticles3D
 func _moon_air_make() -> void:
 	moon_keep = OmniLight3D.new()
 	moon_keep.light_energy = 0.001
-	moon_keep.omni_range = 400.0
+	moon_keep.omni_range = 90.0   # nur das Nahe – ein riesiger Radius kostet auf dem Handy in jedem Bildpunkt Leistung
 	moon_keep.light_specular = 0.0
 	moon_keep.shadow_enabled = false
 	moon_keep.set_meta("keep", true)
 	add_child(moon_keep)
 	var pt = CPUParticles3D.new()
-	pt.amount = 150
+	pt.amount = 90
 	pt.lifetime = 5.0
 	pt.preprocess = 5.0
 	pt.local_coords = false
@@ -5072,6 +5149,11 @@ func _moon_air_make() -> void:
 
 
 func _moon_fly_step(dt: float) -> void:
+	if jr_mat != null:
+		# Sprungring pulsiert, damit man ihn schon vor der Kante bemerkt
+		var pu = 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.006)
+		jr_mat.albedo_color = Color(2.2, 1.45, 0.4).lerp(Color(3.6, 2.6, 1.0), pu)
+		jr_disc.albedo_color.a = 0.18 + 0.22 * pu
 	if cam != null and is_instance_valid(moon_keep):
 		moon_keep.global_position = cam.global_position + Vector3.UP * 3.0
 		moon_motes.global_position = cam.global_position - cam.global_transform.basis.z * 12.0
@@ -5336,7 +5418,7 @@ func _met_step(dt: float) -> void:
 			met_lap = lapm
 			met_hz_t = 0.0
 		var gl = T.lz(float(g.z))
-		var open_sky = not T.in_tun(gl, 2.0) and not (gl > T.ST0 - 2.0 and gl < T.ST1 + 2.0)   # man soll den Einschlag sehen
+		var open_sky = not T.in_tun(gl, 2.0) and not (T.FORK and gl > T.ST0 - 2.0 and gl < T.ST1 + 2.0)   # man soll den Einschlag sehen
 		if met_hz_t <= 0.0 and open_sky:
 			var zt = -1.0
 			for tr in range(6):
@@ -11047,7 +11129,21 @@ func _edge_btn(txt: String, right: bool, pri := false) -> Button:
 
 
 func _skip_btn() -> Button:
-	return _edge_btn("SKIP\n▶▶", false)
+	var b = _edge_btn("SKIP\n▶▶", false)
+	b.add_to_group("skipb")
+	return b
+
+
+# übrig gebliebene SKIP-Knöpfe wegräumen (z. B. wenn man während der Zielfahrt übers Pausenmenü ins Menü geht –
+# dann blieb der Knopf am linken Rand hängen, im Menü und im nächsten Rennen)
+func _skip_clear() -> void:
+	for b in get_tree().get_nodes_in_group("skipb"):
+		if is_instance_valid(b):
+			var p = b.get_parent()
+			if p is CanvasLayer and p.get_child_count() == 1:
+				p.queue_free()
+			else:
+				b.queue_free()
 
 
 var kco = {}
@@ -11758,6 +11854,7 @@ func _lbl(txt: String, sz: int) -> Label:
 
 
 func _menu() -> void:
+	_skip_clear()
 	var cl = CanvasLayer.new()
 	cl.layer = 5
 	add_child(cl)
@@ -12445,6 +12542,7 @@ var free_ride = false   # freies Fahren: keine Gegner, kein Schaden, keine Runde
 
 
 func _start() -> void:
+	_skip_clear()
 	_bc("start race")
 	if _moon():
 		_met_clear()
@@ -19597,6 +19695,23 @@ func _fork_clamp(s: Dictionary, dt: float, racing: bool, is_p: bool) -> void:
 
 
 
+# Sprungring über dem Krater: goldene Pfeile auf der Fahrbahn bis zur Kante zeigen, wohin man zielen muss
+func _jring_guide() -> void:
+	var jz = T.PL0 - 40.0
+	var L = float(T.JR[1])
+	while jz < T.PL0 - 0.6:
+		# Pfeilspitze (zwei schräge Striche) mittig auf der Ringlinie
+		_mark("jguide", jz, jz + 0.9, L - 0.55, L - 0.4, 0.007, 0.007)
+		_mark("jguide", jz + 0.9, jz + 1.5, L - 0.4, L - 0.05, 0.007, 0.007)
+		_mark("jguide", jz + 0.9, jz + 1.5, L + 0.05, L + 0.4, 0.007, 0.007)
+		_mark("jguide", jz, jz + 0.9, L + 0.4, L + 0.55, 0.007, 0.007)
+		jz += 3.0
+	var jm = StandardMaterial3D.new()
+	jm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	jm.albedo_color = Color(1.7, 1.15, 0.35)
+	mats["jguide"] = jm
+
+
 func _fork_build() -> void:
 	var TW = T.TW
 	var hf = func(zq, o):
@@ -19635,15 +19750,6 @@ func _fork_build() -> void:
 	_box("neonL", T.D0 + 5.0, -0.1, 4.6, 0.1, 4.6, 0.1)
 	_box("neonR", T.D0 + 5.0, 0.1, 4.6, 0.1, 4.6, 0.1)
 	_box("pmetal", T.D0 + 5.0, 0.0, 9.3, 0.3, 0.12, 0.3)
-	# Sprungring über dem Krater: goldene Leitlinie auf der Fahrbahn bis zur Kante zeigt, wohin man zielen muss
-	var jz = T.PL0 - 22.0
-	while jz < T.PL0 - 0.6:
-		_mark("jguide", jz, jz + 1.1, float(T.JR[1]) - 0.07, float(T.JR[1]) + 0.07, 0.007, 0.007)
-		jz += 2.0
-	var jm = StandardMaterial3D.new()
-	jm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	jm.albedo_color = Color(2.2, 1.5, 0.45)
-	mats["jguide"] = jm
 	mats["fsplit"] = _shader_mat("""
 shader_type spatial;
 render_mode unshaded,cull_disabled,blend_add,depth_draw_never,shadows_disabled;
@@ -22892,8 +22998,12 @@ func _ej_pose(f: Dictionary, t: float, own: bool) -> void:
 	var ph = float(f.ph) + t
 	for sd in [1.0, -1.0]:
 		var L = "Left" if sd > 0.0 else "Right"
-		var a = 0.42   # Beine ruhig angewinkelt – kein Strampeln mehr (John)
-		_ej_aim(f, L + "UpLeg", L + "Leg", Vector3(0.36 * sd, -0.25, 1.0))
+		# Beine folgen der Trägheit (John): kein Strampeln, aber auch nicht starr – beim Hochschießen nach unten
+		# gedrückt, beim Abbremsen schwingen sie hoch und pendeln aus; dazu ein ganz leichtes Eigenpendeln
+		var lo = float(f.get("lo", 0.0))
+		var sw = 0.05 * sin(ph * 1.9 + (0.0 if sd > 0.0 else 2.2))
+		var a = clampf(0.42 + 0.75 * lo + sw, -0.15, 1.35)
+		_ej_aim(f, L + "UpLeg", L + "Leg", Vector3(0.36 * sd, -0.25 + 0.4 * lo + 0.4 * sw, 1.0))
 		_ej_aim(f, L + "Leg", L + "Foot", Vector3(0.05 * sd, -cos(a), sin(a)))
 		_ej_aim(f, L + "Foot", L + "ToeBase", Vector3(0.0, -0.35, 1.0))
 		if own:
@@ -23150,6 +23260,21 @@ func _ej_update(dt: float) -> void:
 		var bz = Basis.looking_at(-fwd, up) if absf(fwd.dot(up)) < 0.98 else Basis()
 		var spin = 0.0 if e.own else t * 1.1 + sin(t * 2.0) * 0.3
 		n.global_transform.basis = bz.rotated(up, spin + sin(t * 2.6) * 0.12)
+		# Trägheit für die Beine: senkrechte Beschleunigung der Kapsel
+		var vy = (p.y - pv.y) / maxf(dt, 0.0001)
+		var ay = (vy - float(e.get("pvy", vy))) / maxf(dt, 0.0001) if e.has("pvy") else 0.0
+		e.pvy = vy
+		if not (e.fig as Dictionary).is_empty():
+			var f2: Dictionary = e.fig
+			var tg = clampf(-ay * 0.05, -0.55, 0.6)   # hoch beschleunigen → Beine nach unten, abbremsen → Beine schwingen hoch
+			if not f2.has("lo"):
+				f2.lo = -0.6   # Abschuss: der Ruck drückt die Beine erst ganz nach unten
+			var lo = float(f2.get("lo", 0.0))
+			var lw = float(f2.get("lw", 0.0))
+			lw += (-38.0 * (lo - tg) - 4.2 * lw) * dt
+			lo = clampf(lo + lw * dt, -0.7, 0.8)
+			f2.lo = lo
+			f2.lw = lw
 		_ej_pose(e.fig, t, e.own)
 		# Absprengring
 		var ring = e.ring
@@ -25832,6 +25957,8 @@ func _comic_update(dt: float) -> void:
 			_comic_build(cm.pending)
 		return
 	if not cm.has("c") or not is_instance_valid(cm.c):
+		if cm.has("layer") and is_instance_valid(cm.layer):
+			(cm.layer as CanvasLayer).queue_free()   # sonst bliebe der SKIP-Knopf allein stehen
 		cm = {}
 		return
 	cm.t += dt

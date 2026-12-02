@@ -49,6 +49,7 @@ const CRATER := [370.0, 72.0, 13.0]   # großer Krater: Mitte, Radius, Tiefe
 # Gabelung (lang, beide Wege gleich schnell): links oben über die Mondoberfläche mit Blick auf die Erde,
 # rechts durch eine beleuchtete Station unter dem Fels. Fahrbahn wird breiter (F0…F1, Übergang FT),
 # in der Mitte wächst ein Felsrücken (D0…D1, Übergang DT).
+const FORK := false   # John: Gabelung macht keinen Spaß – abgeschaltet (Code bleibt, falls sie zurückkommt)
 const F0 := 548.0   # davor eine lange Gerade: man sieht früh, wohin es geht
 const F1 := 702.0
 const FT := 18.0
@@ -59,12 +60,12 @@ const FXL := 3.3    # so viel breiter wird es links
 const FXR := 3.3    # und rechts
 const DVW := 2.0    # halbe Breite des Felsrückens
 const ST0 := 584.0
-const JR := [318.0, 1.5, 1.15]   # Sprungring über dem Krater: z, seitlich, Radius  # Station (rechter Weg): von hier …
+const JR := [316.0, 0.7, 1.7]   # Sprungring über dem Krater: z, seitlich, Radius  # Station (rechter Weg): von hier …
 const ST1 := 662.0  # … bis hier überdacht
 
 
 static func fk(z: float) -> float:
-	if not M or S:
+	if not M or S or not FORK:
 		return 0.0
 	var l := lz(z)
 	if l <= F0 or l >= F1:
@@ -73,7 +74,7 @@ static func fk(z: float) -> float:
 
 
 static func dvk(z: float) -> float:
-	if not M or S:
+	if not M or S or not FORK:
 		return 0.0
 	var l := lz(z)
 	if l <= D0 or l >= D1:
@@ -89,7 +90,7 @@ static func in_acc(z: float) -> bool:
 
 
 static func in_fork(zl: float, m: float = 0.0) -> bool:
-	return M and not S and zl >= F0 - m and zl <= F1 + m
+	return M and not S and FORK and zl >= F0 - m and zl <= F1 + m
 
 
 static func edge_l(z: float) -> float:
