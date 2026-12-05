@@ -330,10 +330,10 @@ func _make_data() -> AGTrackData:
 		ws.append(p.w)
 	var d := AGTrackData.new()
 	d.track_name = "Baukasten-Strecke"
-	d.widths = ws
+	d.default_width = W
 	d.closed = closed
 	d.curve = c
-	d.default_width = W
+	d.widths = ws   # erst nach Kurve und „closed“ setzen – sonst gleicht die Kurve die Breiten weg (Engstelle war sonst so breit wie eine Gerade)
 	d.mesh_step = 2.0
 	d.texture_length = 16.0
 	var objs: Array[AGTrackObject] = []
