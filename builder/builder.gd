@@ -63,6 +63,12 @@ var mode3d := false
 var cam_center := Vector3.ZERO
 var cam_size := 400.0
 var cam_yaw := 0.6
+var cam_pitch := 0.69         # Blickwinkel von oben in der 3D-Ansicht
+var _ang := 0.0               # Winkel zwischen zwei Fingern (Drehen)
+var _mid := Vector2.ZERO      # Mitte zwischen zwei Fingern (Kippen)
+var start_piece := 0          # an welchem Teil Start und Ziel liegen (nur beim Rundkurs verschiebbar)
+var _last_tap_t := -10.0
+var _last_tap_p := Vector2.ZERO
 var preview := {}             # Vorschau beim Ziehen: {"at": Index, "id": Teil, "ok": bool}
 var drive: Node = null
 var music: AudioStreamPlayer
@@ -275,13 +281,20 @@ func _make_data() -> AGTrackData:
 	var pts: Array = []
 	var g0: Dictionary = geo[0]
 	pts.append({"pos": g0.E, "tan": g0.tan0, "tilt": float(g0.get("tilt0", 0.0)), "w": W, "hin": 0.0, "hout": 0.0})
-	for g in geo:
+	var first_pt := {}
+	for gi in geo.size():
+		var g: Dictionary = geo[gi]
+		first_pt[gi] = pts.size() - 1
 		for s in g.segs:
 			pts[pts.size() - 1].hout = s.h
 			pts.append({"pos": s.pos, "tan": s.tan, "tilt": s.tilt, "w": s.w, "hin": s.h, "hout": 0.0})
 	if closed:
 		var last: Dictionary = pts.pop_back()
 		pts[0].hin = last.hin
+		# Start/Ziel verschoben: Kurve beginnt am gewählten Teil (dort liegt dann das Schachbrett)
+		if start_piece > 0 and first_pt.has(start_piece):
+			var k: int = first_pt[start_piece]
+			pts = pts.slice(k) + pts.slice(0, k)
 	var c := Curve3D.new()
 	c.bake_interval = 0.5
 	var ws := PackedFloat32Array()
@@ -313,7 +326,7 @@ func _make_data() -> AGTrackData:
 # ================================================================== Bearbeiten
 
 func _push_undo() -> void:
-	undo_stack.append([pieces.duplicate(), cursor, sel_a, mods_h.duplicate(), mods_t.duplicate(), decos.duplicate(true), sky.duplicate()])
+	undo_stack.append([pieces.duplicate(), cursor, sel_a, mods_h.duplicate(), mods_t.duplicate(), decos.duplicate(true), sky.duplicate(), start_piece])
 	if undo_stack.size() > 100:
 		undo_stack.pop_front()
 
@@ -329,6 +342,7 @@ func _undo() -> void:
 	mods_h = u[3]
 	mods_t = u[4]
 	decos = u[5]
+	start_piece = u[7]
 	if (u[6] as Dictionary).get("world", "") != sky.get("world", ""):
 		sky = u[6]
 		_apply_sky()
@@ -356,6 +370,8 @@ func add_piece(id: String, at: int = -1) -> void:
 	_sync_mods()
 	mods_h.insert(at, mods_h[at - 1] if at - 1 < mods_h.size() else 0.0)
 	mods_t.insert(at, 0.0)
+	if start_piece > 0 and at <= start_piece:
+		start_piece += 1
 	cursor = at if at < pieces.size() - 1 else -1
 	sel_a = cursor
 	_rebuild()
@@ -385,6 +401,8 @@ func delete_piece() -> void:
 		pieces.remove_at(i)
 		mods_h.remove_at(i)
 		mods_t.remove_at(i)
+	if start_piece >= pieces.size() or (start_piece > 0 and start_piece >= i):
+		start_piece = 0
 	cursor = i - 1 if i - 1 > 0 and i - 1 < pieces.size() else -1
 	sel_a = cursor
 	_rebuild()
@@ -395,6 +413,7 @@ func delete_piece() -> void:
 func new_track() -> void:
 	_push_undo()
 	pieces = ["ziel"]
+	start_piece = 0
 	mods_h = [0.0]
 	mods_t = [0.0]
 	cursor = -1
@@ -440,6 +459,32 @@ func reset_sel() -> void:
 		mods_t[k] = 0.0
 	_rebuild()
 	_save()
+
+
+# Start/Ziel an das markierte Teil legen (nur Rundkurs). Deko an der Strecke bleibt, wo sie war;
+# ein Zielbogen am alten Start wandert mit.
+func set_finish() -> void:
+	if cursor < 0:
+		_say("Erst ein Teil antippen")
+		return
+	if not closed:
+		_say("Start und Ziel lassen sich nur beim geschlossenen Rundkurs verschieben")
+		return
+	_push_undo()
+	var L0 := track.get_length()
+	var keep: Array = []
+	for e in decos:
+		var near_start: bool = str(e.get("mode", "")) == "track" and (float(e.off) < 25.0 or float(e.off) > L0 - 25.0)
+		keep.append([DecoLib.resolve(track, e).origin, near_start and e.id == "zielbogen"])
+	start_piece = sel_a
+	_rebuild()
+	for k in decos.size():
+		var e: Dictionary = decos[k]
+		if str(e.get("mode", "")) == "track":
+			e.off = 6.0 if keep[k][1] else track.closest_offset(keep[k][0])
+	_rebuild_decos()
+	_save()
+	_say("Start und Ziel liegen jetzt hier (Schachbrett)")
 
 
 func grow_sel(back: bool) -> void:
@@ -639,7 +684,7 @@ func _update_cam(dt: float) -> void:
 		cam.projection = Camera3D.PROJECTION_PERSPECTIVE
 		cam.fov = 55.0
 		var dist := cam_size * 0.9
-		var off := Vector3(sin(cam_yaw), 0.0, cos(cam_yaw)) * dist * 0.75 + Vector3.UP * dist * 0.62
+		var off := Vector3(sin(cam_yaw) * cos(cam_pitch), sin(cam_pitch), cos(cam_yaw) * cos(cam_pitch)) * dist
 		cam.global_transform = Transform3D(Basis.looking_at(-off, Vector3.UP), cam_center + off)
 	else:
 		cam.projection = Camera3D.PROJECTION_ORTHOGONAL
@@ -661,9 +706,18 @@ func _pan(delta: Vector2) -> void:
 	var vs := get_viewport().get_visible_rect().size
 	var k := cam_size / maxf(1.0, vs.y)
 	if mode3d:
-		cam_yaw -= delta.x * 0.006
+		# Boden verschieben, passend zur Blickrichtung der Kamera
+		var fwd := Vector3(-sin(cam_yaw), 0.0, -cos(cam_yaw))
+		var right := Vector3(cos(cam_yaw), 0.0, -sin(cam_yaw))
+		k *= 1.3
+		cam_center += -right * delta.x * k + fwd * delta.y * k
 	else:
 		cam_center -= Vector3(delta.x * k, 0, delta.y * k)
+
+
+func _rotate_cam(dyaw: float, dpitch: float) -> void:
+	cam_yaw += dyaw
+	cam_pitch = clampf(cam_pitch + dpitch, 0.25, 1.45)
 
 
 func _zoom(f: float) -> void:
@@ -679,6 +733,10 @@ func _stage_input(e: InputEvent) -> void:
 		elif e.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			_zoom(1.14)
 		return
+	# PC: rechte Maustaste gedrückt halten = Kamera drehen und kippen
+	if e is InputEventMouseMotion and (e.button_mask & MOUSE_BUTTON_MASK_RIGHT) and mode3d and tab != "himmel":
+		_rotate_cam(-e.relative.x * 0.006, e.relative.y * 0.004)
+		return
 	if e is InputEventScreenTouch:
 		if e.pressed:
 			_touch[e.index] = e.position
@@ -686,11 +744,25 @@ func _stage_input(e: InputEvent) -> void:
 				_press_pos = e.position
 				_moved = false
 			elif _touch.size() == 2:
-				_pinch = (_touch.values()[0] as Vector2).distance_to(_touch.values()[1])
+				var a: Vector2 = _touch.values()[0]
+				var b: Vector2 = _touch.values()[1]
+				_pinch = a.distance_to(b)
+				_ang = (b - a).angle()
+				_mid = (a + b) * 0.5
 				_moved = true
 		else:
 			_touch.erase(e.index)
 			if _touch.is_empty() and not _moved:
+				# Doppeltipp: Stelle in die Mitte holen und näher ran
+				var now := Time.get_ticks_msec() / 1000.0
+				if now - _last_tap_t < 0.35 and e.position.distance_to(_last_tap_p) < 50.0 and tab != "himmel":
+					var p := _screen_to_ground(e.position)
+					cam_center = Vector3(p.x, 0.0, p.z)
+					_zoom(0.6)
+					_last_tap_t = -10.0
+					return
+				_last_tap_t = now
+				_last_tap_p = e.position
 				if tab == "deko":
 					_tap_deco(e.position)
 				elif tab == "strecke":
@@ -699,10 +771,19 @@ func _stage_input(e: InputEvent) -> void:
 		var last: Vector2 = _touch.get(e.index, e.position)
 		_touch[e.index] = e.position
 		if _touch.size() >= 2:
-			var dnow := (_touch.values()[0] as Vector2).distance_to(_touch.values()[1])
+			var a: Vector2 = _touch.values()[0]
+			var b: Vector2 = _touch.values()[1]
+			var dnow := a.distance_to(b)
 			if _pinch > 1.0 and dnow > 1.0:
 				_zoom(_pinch / dnow)
 			_pinch = dnow
+			# zwei Finger drehen = Kamera um die Strecke drehen, zusammen hoch/runter schieben = kippen
+			var an := (b - a).angle()
+			var mid := (a + b) * 0.5
+			if mode3d and tab != "himmel":
+				_rotate_cam(-wrapf(an - _ang, -PI, PI), (mid.y - _mid.y) * 0.004)
+			_ang = an
+			_mid = mid
 		else:
 			if e.position.distance_to(_press_pos) > 14.0:
 				_moved = true
@@ -913,7 +994,8 @@ func _build_ui() -> void:
 		["⟲", func() -> void: shift_sel(0.0, -STEP_T), "nach links neigen"],
 		["⟳", func() -> void: shift_sel(0.0, STEP_T), "nach rechts neigen"],
 		["0", reset_sel, "Höhe und Neigung zurücksetzen"],
-		["+▸", func() -> void: grow_sel(false), "Markierung nach vorn erweitern"]]
+		["+▸", func() -> void: grow_sel(false), "Markierung nach vorn erweitern"],
+		["⚑", set_finish, "Start und Ziel an dieses Teil legen"]]
 	for d in cdefs:
 		var b := _btn(d[0])
 		b.add_theme_font_size_override("font_size", 30)
@@ -1282,7 +1364,7 @@ func _say(t: String) -> void:
 func _toggle_3d() -> void:
 	mode3d = not mode3d
 	btn_3d.text = "2D" if mode3d else "3D"
-	_say("3D-Ansicht – wischen dreht die Kamera" if mode3d else "Draufsicht")
+	_say("3D: ein Finger schiebt · zwei Finger drehen, kippen, zoomen · Doppeltipp holt ran" if mode3d else "Draufsicht")
 
 
 func _ask_new() -> void:
@@ -1354,6 +1436,10 @@ func _unhandled_input(e: InputEvent) -> void:
 			shift_sel(0.0, -STEP_T)
 		elif e.keycode == KEY_RIGHT and cursor >= 0:
 			shift_sel(0.0, STEP_T)
+		elif e.keycode == KEY_Q and mode3d:
+			_rotate_cam(0.15, 0.0)
+		elif e.keycode == KEY_E and mode3d:
+			_rotate_cam(-0.15, 0.0)
 		elif e.keycode in [KEY_DELETE, KEY_BACKSPACE]:
 			if tab == "deko":
 				deco_delete()
@@ -1369,7 +1455,7 @@ func _save() -> void:
 	DirAccess.make_dir_recursive_absolute(SAVE_DIR)
 	var f := FileAccess.open(SAVE_FILE, FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"v": 3, "pieces": pieces, "h": mods_h, "t": mods_t, "decos": decos, "sky": sky}))
+		f.store_string(JSON.stringify({"v": 3, "pieces": pieces, "h": mods_h, "t": mods_t, "decos": decos, "sky": sky, "start": start_piece}))
 		f.close()
 	if not geo.is_empty():
 		ResourceSaver.save(_make_data(), TRACK_FILE)
@@ -1386,6 +1472,8 @@ func _load() -> void:
 		var j = JSON.parse_string(FileAccess.get_file_as_string(SAVE_FILE))
 		if j is Dictionary and j.get("decos") is Array:
 			decos = (j.decos as Array).duplicate(true)
+		if j is Dictionary and j.has("start"):
+			start_piece = int(j.start)
 		if j is Dictionary and j.get("sky") is Dictionary:
 			sky = (j.sky as Dictionary).duplicate()
 		if j is Dictionary and j.get("pieces") is Array:
