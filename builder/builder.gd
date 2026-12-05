@@ -9,6 +9,7 @@ const W := 16.0          # Fahrbahnbreite
 const SAVE_DIR := "user://builder"
 const SAVE_FILE := "user://builder/strecke1.json"
 const TRACK_FILE := "user://builder/strecke1.tres"
+const RACE_FILE := "user://builder/rennen.dat"   # fertig umgerechnet fürs echte Rennen (main.gd liest das)
 const DIRS := [Vector2i(0, -1), Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0)]
 const DecoLib := preload("res://builder/deco.gd")
 const SkyLib := preload("res://builder/sky.gd")
@@ -1041,14 +1042,11 @@ func _build_ui() -> void:
 	bm.custom_minimum_size.x = 170
 	bm.pressed.connect(_to_menu)
 	row.add_child(bm)
-	var title := Label.new()
-	title.text = "STRECKEN-BAUKASTEN"
-	title.add_theme_font_size_override("font_size", 26)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title.modulate = Color(1, 0.75, 0.55)
-	row.add_child(title)
+	# echtes Rennen auf der eigenen Strecke: mit Gegnern, Waffen und Runden
+	var br := _btn("⚑ Rennen")
+	br.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	br.pressed.connect(_start_race)
+	row.add_child(br)
 	var bt := _btn("▶ Testfahrt", true)
 	bt.custom_minimum_size.x = 220
 	bt.pressed.connect(_test_drive)
@@ -1804,6 +1802,22 @@ func _clear_stop_mark() -> void:
 	stop_mark = null
 
 
+func _start_race() -> void:
+	if drive != null:
+		return
+	if not closed:
+		_say("Für ein Rennen muss die Strecke ein geschlossener Rundkurs sein")
+		return
+	if not bad.is_empty():
+		_say("Erst die rot markierten Überschneidungen lösen")
+		return
+	_save()
+	var M: GDScript = load("res://main.gd")
+	M.set("custom_on", true)
+	M.set("restart", true)   # im Spiel gleich losfahren
+	get_tree().change_scene_to_file("res://main.tscn")
+
+
 func _to_menu() -> void:
 	_save()
 	get_tree().change_scene_to_file("res://main.tscn")
@@ -1851,6 +1865,95 @@ func _save() -> void:
 		f.close()
 	if not geo.is_empty():
 		ResourceSaver.save(_make_data(), TRACK_FILE)
+	_export_race()
+
+
+# Rennversion: eine Runde wird auf 700 Rennmeter umgerechnet (so rechnet das Spiel). Fahrbahn im Rennen ist 4,8 breit,
+# im Baukasten 16 – Abstände werden mit k = 700/Länge verkleinert, Modelle mit MS = 4,8/16 (passend zum Gleiter).
+func _export_race() -> void:
+	var L := track.get_length()
+	var out := {"v": 1, "closed": closed and bad.is_empty() and L > 100.0}
+	if not out.closed:
+		var f0 := FileAccess.open(RACE_FILE, FileAccess.WRITE)
+		if f0:
+			f0.store_var(out)
+			f0.close()
+		return
+	var k := 700.0 / L
+	var CSZ := 0.5
+	var n := int(700.0 / CSZ)
+	var cc := PackedVector3Array()
+	var cf := PackedVector3Array()
+	var cr := PackedVector3Array()
+	var cu := PackedVector3Array()
+	var cb := PackedFloat32Array()
+	var cw := PackedFloat32Array()
+	for i in n:
+		var o := float(i) * CSZ / k
+		var f := track.frame_at(o)
+		cc.append(f.origin * k)
+		cf.append(-f.basis.z.normalized())
+		cr.append(f.basis.x.normalized())
+		cu.append(f.basis.y.normalized())
+		cb.append(asin(clampf(f.basis.x.normalized().y, -1.0, 1.0)))
+		cw.append(track.width_at(o) / W)
+	# Krümmung in Rennmetern (+ = nach links), leicht geglättet
+	var ck := PackedFloat32Array()
+	ck.resize(n)
+	for i in n:
+		var a := cf[posmod(i - 4, n)]
+		var b := cf[posmod(i + 4, n)]
+		var ah := Vector2(a.x, a.z).normalized()
+		var bh := Vector2(b.x, b.z).normalized()
+		var ang := ah.angle_to(bh)   # Godot 2D: + = im Uhrzeigersinn in (x,z) = nach rechts gesehen von oben? → unten geprüft
+		ck[i] = ang / (8.0 * CSZ)
+	# Vorzeichen prüfen: zeigt die Kurve zur linken Seite (-rr), muss ck positiv sein
+	var votes := 0.0
+	for i in range(0, n, 10):
+		var d := cf[posmod(i + 4, n)] - cf[posmod(i - 4, n)]
+		votes += signf(ck[i]) * signf(-d.dot(cr[i])) * absf(ck[i])
+	if votes < 0.0:
+		for i in n:
+			ck[i] = -ck[i]
+	var tun: Array = []
+	for i in pieces.size():
+		if _is_tunnel(i):
+			var g: Dictionary = geo[i]
+			var o0 := track.closest_offset(g.E) * k + 20.0
+			var o1 := track.closest_offset(g.segs[g.segs.size() - 1].pos) * k + 20.0
+			if o1 < o0:
+				o1 = 720.0
+			tun.append([o0, o1])
+	# zusammenhängende Tunnelstücke zusammenfassen
+	tun.sort_custom(func(x, y): return float(x[0]) < float(y[0]))
+	var tm: Array = []
+	for t in tun:
+		if not tm.is_empty() and float(t[0]) <= float(tm[tm.size() - 1][1]) + 1.0:
+			tm[tm.size() - 1][1] = maxf(float(tm[tm.size() - 1][1]), float(t[1]))
+		else:
+			tm.append([float(t[0]), float(t[1])])
+	var dl: Array = []
+	for e in decos:
+		var d: Dictionary = (e as Dictionary).duplicate()
+		if str(d.get("mode", "abs")) == "track":
+			d.z = float(d.get("off", 0.0)) * k + 20.0
+		else:
+			d.x = float(d.get("x", 0.0)) * k
+			d.z = float(d.get("z", 0.0)) * k
+		dl.append(d)
+	var piers: Array = []
+	var o2 := 10.0
+	while o2 < L:
+		var f2 := track.frame_at(o2)
+		if f2.origin.y > 2.5:
+			piers.append(f2.origin * k)
+		o2 += 22.0
+	out.merge({"k": k, "len": L, "cc": cc, "cf": cf, "cr": cr, "cu": cu, "ck": ck, "cb": cb, "cw": cw, "tun": tm,
+		"decos": dl, "sky": SkyLib.merged(sky), "piers": piers})
+	var f := FileAccess.open(RACE_FILE, FileAccess.WRITE)
+	if f:
+		f.store_var(out)
+		f.close()
 
 
 func _load() -> void:

@@ -8,6 +8,7 @@ static var pending_free = false
 static var pending_test = false
 static var stt_spd = 1.0   # Tempo auf der Teststrecke (Anteil vom normalen Tempo)   # Neustart direkt in die Lenk-Teststrecke   # nach dem FX Lab gleich wieder ins Free ride (Live-Regler vom PC)
 static var restart = false
+static var custom_on = false   # Eigene Strecke aus dem Baukasten fahren (bleibt über Neustarts der Szene erhalten)
 # Fehlerprotokoll (bleibt über Neustarts der Szene erhalten): Spur der letzten Ereignisse, Fehlermeldungen, letzter Haltepunkt
 static var dg_trail: Array = []
 static var dg_init = false
@@ -396,8 +397,13 @@ func _ready() -> void:
 	if _ev("TRK") != "":
 		cfg.trk = int(_ev("TRK"))   # nur zum Testen: 0 Classic, 1 Extreme
 	T.J = false
+	if _ev("CUSTOM") != "":
+		custom_on = true   # nur zum Testen am Rechner
+	T.C = custom_on and _custom_load()
+	if custom_on and not T.C:
+		custom_on = false
 	T.M = _moon()   # eigene Streckenführung auf dem Mond
-	T.X = int(cfg.get("trk", 1)) == 1 and not _moon()   # Extreme: Korkenzieher-Röhre und See
+	T.X = int(cfg.get("trk", 1)) == 1 and not _moon() and not T.C   # Extreme: Korkenzieher-Röhre und See
 	T.S = pending_test or (OS.get_cmdline_user_args().has("--steertest") and OS.get_environment("AG_RELOADED") == "")
 	if T.S:
 		pending_test = false
@@ -494,6 +500,8 @@ func _ready() -> void:
 		pad_seed = int(rpf.get("ps", 0))
 	else:
 		pad_seed = (randi() % 2000000000) + 1 if int(cfg.pads) == 1 else 0
+	if T.C:
+		pad_seed = 1 if _cust_has_pads() else 0   # eigene Strecke: Felder und Säulen genau wie im Baukasten gesetzt
 	_pads_gen()
 	_env()
 	_post()
@@ -2730,7 +2738,7 @@ func _env_apply() -> void:
 			sky_m.set_shader_parameter("fgc", Vector3(fcc.r, fcc.g, fcc.b) * 0.8)
 		sky_m.set_shader_parameter("mn", float(E.moon))
 		sky_m.set_shader_parameter("hu", float(E.hue_s))
-	if wenv != null:
+	if wenv != null and not T.C:
 		wenv.fog_light_color = _hs(fog_c, float(E.hue_f))
 	if city_mat != null:
 		city_mat.set_shader_parameter("wl", float(E.win))
@@ -3095,7 +3103,7 @@ func _jungle() -> bool:
 
 
 func _moon() -> bool:
-	return int(cfg.get("look", 0)) == 2
+	return not T.C and int(cfg.get("look", 0)) == 2
 
 
 # Schwarz-Weiß-Look: Shader-Farben tauschen (nur wenn aktiv)
@@ -3880,8 +3888,8 @@ void fragment(){vec3 c=texture(tx,vec2(UV.y*2.,UV.x)).rgb;ALBEDO=mix(c,vec3(dot(
 			am.surface_set_material(am.get_surface_count() - 1, mats[key])
 	sts.clear()
 	lap_meshes = chunks.values()
-	# drei Kopien der Runde: hinter dir, unter dir, vor dir – wandern mit
-	for i in range(3):
+	# drei Kopien der Runde: hinter dir, unter dir, vor dir – wandern mit (eigene Strecke: ein Rundkurs, eine Kopie)
+	for i in range(1 if T.C else 3):
 		var n = Node3D.new()
 		for cm in lap_meshes:
 			var mi = MeshInstance3D.new()
@@ -5717,6 +5725,9 @@ func _moon_amb() -> AudioStreamWAV:
 
 # ---------------------------------------------------------------- Hochhäuser neben der Strecke (eine Instanz-Liste, Fenster im Shader)
 func _build_city() -> void:
+	if T.C:
+		_custom_build()
+		return
 	if _moon():
 		_moon_build()
 		return
@@ -11980,10 +11991,18 @@ func _menu() -> void:
 	blab.pressed.connect(_lab_open)
 	srow.add_child(blab)
 	# Strecken-Baukasten: eigener Bildschirm, Strecken wie eine Carrera-Bahn zusammenstecken
+	var brow = HBoxContainer.new()
+	brow.add_theme_constant_override("separation", 16)
+	box.add_child(brow)
 	var bbk = _btn("Track Builder")
 	bbk.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bbk.pressed.connect(_open_builder)
-	srow.add_child(bbk)
+	brow.add_child(bbk)
+	# eigene Baukasten-Strecke als echtes Rennen fahren
+	var bmy = _btn("Race my track")
+	bmy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bmy.pressed.connect(_open_custom)
+	brow.add_child(bmy)
 	# Update: neuere Version auf GitHub? Dann erscheint hier ein Knopf, der die APK im Browser lädt
 	var bup = _btn("UPDATE", true)
 	bup.visible = false
@@ -12002,7 +12021,7 @@ func _menu() -> void:
 	ui.credit.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(ui.credit)
 	# einheitliche Nebenknöpfe: gleiche Schrift, gleiche Höhe
-	for b in [bfr, bst, brl, bhp, brc, bs, blab, bbk, bq]:
+	for b in [bfr, bst, brl, bhp, brc, bs, blab, bbk, bmy, bq]:
 		(b as Button).add_theme_font_size_override("font_size", 30)
 		(b as Button).custom_minimum_size = Vector2(0, 88)
 	_fit(box)
@@ -12841,7 +12860,11 @@ func _pads_gen() -> void:
 	pb_off.clear()
 	pw_lat.clear()
 	pw_off.clear()
+	cust_ok.clear()
 	if pad_seed == 0:
+		return
+	if T.C:
+		_cust_pads_fill()
 		return
 	var rng = RandomNumberGenerator.new()
 	rng.seed = pad_seed
@@ -12907,6 +12930,8 @@ func _wzp(k: int) -> float:
 
 # gibt es das Feld auf der Strecke wirklich? (nicht am Start, nicht über der Sprunglücke)
 func _pad_ok(z: float) -> bool:
+	if T.C and pad_seed != 0:
+		return cust_ok.has(int(round(z * 100.0)))
 	var zl = fposmod(z - 20.0, 700.0) + 20.0
 	var fk_ok = not T.in_fork(zl, 4.0) or (T.dvk(zl - 1.0) > 0.999 and T.dvk(zl + 4.0) > 0.999)   # Gabelung: nur wo sie ganz geteilt ist
 	return zl >= 25.0 and zl <= 715.0 and not T.gap(zl + 1.0) and fk_ok and not T.gap(zl + 3.0) and not T.gap(zl)
@@ -20522,15 +20547,17 @@ func _victory() -> void:
 # Rundenkopien (hinter/unter/vor dir) zur Stelle z schieben – nur wenn sich die Runde ändert
 func _lap_pos(z: float) -> void:
 	var l0 = int(floor((z - 20.0) / T.LAP))
+	if T.C:
+		l0 = 0   # eigene Strecke ist ein echter Rundkurs: jede Runde liegt an derselben Stelle
 	if deco != null and not party_on:
 		deco.position = Vector3(0, 0, l0 * T.LAP)
 	blimp_off = l0 * T.LAP
 	if gate.has("h") and is_instance_valid(gate.h):
 		# Start-Ziel-Tor: in der zweiten Rundenhälfte schon an der nächsten Ziellinie, damit man darauf zufährt
 		var gl = l0 + (1 if z - 20.0 - l0 * T.LAP > T.LAP * 0.5 else 0)
-		(gate.h as Node3D).position = Vector3(0, 0, gl * T.LAP)
+		(gate.h as Node3D).position = Vector3(0, 0, gl * T.LAP) if not T.C else Vector3.ZERO
 	for i in range(laps.size()):
-		var p = Vector3(0, 0, (l0 - 1 + i) * T.LAP)
+		var p = Vector3(0, 0, (l0 - 1 + i) * T.LAP) if not T.C else Vector3.ZERO
 		if laps[i].position != p:
 			laps[i].position = p
 
@@ -22019,20 +22046,20 @@ func _tunnel(dt: float) -> void:
 		k = 0.0
 	tun_k += (k - tun_k) * (1.0 - exp(-dt / 0.2))
 	# Umgebung nur bei echter Änderung setzen (jedes Setzen schickt die ganze Umgebung neu an den Renderer)
-	var ae = lerpf((0.95 if _moon() else 0.35) * _newr("amb", 1.0), 0.02, tun_k * (1.0 - 0.85 * chill_gold))   # Golden Hour: Tunnel nicht abdunkeln
+	var ae = lerpf((cust_base[0] if T.C else (0.95 if _moon() else 0.35)) * _newr("amb", 1.0), 0.02, tun_k * (1.0 - 0.85 * chill_gold))   # Golden Hour: Tunnel nicht abdunkeln
 	if absf(wenv.ambient_light_energy - ae) > 0.0005:
 		wenv.ambient_light_energy = ae
-	var fd = lerpf((0.03 if _jungle() else (0.012 if _noir() else (0.0035 if _moon() else 0.016))) * float(fx.env.fog), 0.0, tun_k)
+	var fd = lerpf((cust_base[1] if T.C else (0.03 if _jungle() else (0.012 if _noir() else (0.0035 if _moon() else 0.016)))) * float(fx.env.fog), 0.0, tun_k)
 	if absf(wenv.fog_density - fd) > 0.00002:
 		wenv.fog_density = fd
-	var fog_on = float(fx.env.fog) > 0.01
+	var fog_on = float(fx.env.fog) > 0.01 and (not T.C or cust_base[1] > 0.0)
 	if wenv.fog_enabled != fog_on:
 		wenv.fog_enabled = fog_on
 	var tg = tun_k * (1.0 - chill_gold)   # Golden Hour: Tunnel/Röhre dunkeln Himmel, Sonne und Häuser nicht ab
 	var be = lerpf(1.0, 0.05, tg)
 	if absf(wenv.background_energy_multiplier - be) > 0.0005:
 		wenv.background_energy_multiplier = be
-	var me = lerpf(lerpf((1.75 if _moon() else 0.45) * float(fx.env.moon) * _newr("moon", 1.0), 1.7, chill_gold), 0.0, tg)
+	var me = lerpf(lerpf((cust_base[2] if T.C else (1.75 if _moon() else 0.45)) * float(fx.env.moon) * _newr("moon", 1.0), 1.7, chill_gold), 0.0, tg)
 	if absf(moon.light_energy - me) > 0.0005:
 		moon.light_energy = me
 	_lamps_cull()
@@ -24811,6 +24838,14 @@ func _camera_main(dt: float) -> void:
 		cam.look_at(nd0.global_position + bz.y * 0.1, Vector3.UP)
 		cam.fov = 50.0
 		return
+	if _ev("CUSTCAM") != "":
+		# nur zum Testen: Blick schräg von oben auf die eigene Strecke
+		var cc = _ev("CUSTCAM").split(",")
+		cam.global_position = Vector3(float(cc[0]), float(cc[1]), float(cc[2]))
+		cam.look_at(Vector3(float(cc[3]), 0.0, float(cc[4])), Vector3.UP)
+		cam.fov = 60.0
+		cam.far = 2000.0
+		return
 	if _ev("BLIMPCAM") != "" and not blimp.is_empty():
 		var bn: Node3D = blimp.n
 		var dd = float(_ev("BLIMPCAM"))
@@ -26628,6 +26663,21 @@ func _open_builder() -> void:
 	get_tree().change_scene_to_file("res://builder/builder.tscn")
 
 
+func _open_custom() -> void:
+	var ok = false
+	if FileAccess.file_exists(CUST_FILE):
+		var f = FileAccess.open(CUST_FILE, FileAccess.READ)
+		if f != null:
+			var d = f.get_var()
+			ok = d is Dictionary and bool(d.get("closed", false))
+	if not ok:
+		_open_builder()   # noch keine fertige Strecke: erst bauen
+		return
+	custom_on = true
+	restart = true
+	_reload()
+
+
 func _reload() -> void:
 	dg_reloading = true
 	_bc("reload")
@@ -27525,6 +27575,11 @@ func _race_again() -> void:
 
 
 func _to_menu() -> void:
+	if T.C:
+		# eigene Strecke: zurück in den Baukasten
+		custom_on = false
+		_open_builder()
+		return
 	if _soft_reset():
 		menu_t = 0.0
 		hud.layer.visible = false
@@ -28585,3 +28640,194 @@ func _vib(ms: int, amp: float) -> void:
 	vib_until = now + ms / 1000.0
 	vib_amp = amp
 	Input.vibrate_handheld(ms, clampf(amp, 0.05, 1.0))
+
+
+# ================================================================== Eigene Strecke (aus dem Baukasten)
+const DecoLibR = preload("res://builder/deco.gd")
+const SkyLibR = preload("res://builder/sky.gd")
+const CUST_FILE = "user://builder/rennen.dat"
+const CUST_MS = 0.3   # Modellgröße: Rennfahrbahn 4,8 breit, Baukasten 16
+var cust = {}
+var cust_ok = {}      # freigeschaltete Feld-Stellen (z·100)
+var cust_base = [0.35, 0.0, 0.45]   # Umgebungslicht, Nebel, Sonne – wie im Baukasten eingestellt (der Tunnel dunkelt davon ab)
+
+
+func _custom_load() -> bool:
+	if not FileAccess.file_exists(CUST_FILE):
+		return false
+	var f = FileAccess.open(CUST_FILE, FileAccess.READ)
+	if f == null:
+		return false
+	var d = f.get_var()
+	f.close()
+	if not (d is Dictionary) or not bool(d.get("closed", false)) or not d.has("cc"):
+		return false
+	T.CC = d.cc
+	T.CF = d.cf
+	T.CR = d.cr
+	T.CU = d.cu
+	T.CK = d.ck
+	T.CB = d.cb
+	T.CW = d.cw
+	T.CTUN = d.tun
+	cust = d
+	return true
+
+
+func _cust_has_pads() -> bool:
+	for e in cust.get("decos", []):
+		if str(e.get("id", "")) in ["boostpad", "waffe"]:
+			return true
+	return false
+
+
+# Boost-Felder und Waffensäulen aus dem Baukasten auf die festen Feld-Plätze des Rennens legen
+# (Boost: alle 35, Säulen: jeder zweite Platz) – der nächste freie Platz bekommt die genaue Stelle und Seite
+func _cust_pads_fill() -> void:
+	for k in range(20):
+		pb_off.append(0.0)
+		pb_lat.append(0.0)
+		pw_off.append(0.0)
+		pw_lat.append(0.0)
+	var used_b = {}
+	var used_w = {}
+	for e in cust.get("decos", []):
+		var id = str(e.get("id", ""))
+		var z = float(e.get("z", 20.0))
+		var lat = clampf(float(e.get("lat", 0.0)), -0.8, 0.8) * T.TW * T.cwidth(z)
+		if id == "boostpad":
+			var k = posmod(int(round(z / 35.0)), 20)
+			for tries in [0, 1, -1]:
+				var kk = posmod(k + tries, 20)
+				if not used_b.has(kk):
+					used_b[kk] = true
+					var base = kk * 35.0
+					var off = wrapf(z - 4.0 - base, -350.0, 350.0)
+					pb_off[kk] = clampf(off, -17.0, 17.0)
+					pb_lat[kk] = lat
+					cust_ok[int(round((base + pb_off[kk]) * 100.0))] = true
+					break
+		elif id == "waffe":
+			var k = posmod(int(round((z - 17.0) / 70.0)) * 2, 20)
+			for tries in [0, 2, -2]:
+				var kk = posmod(k + tries, 20)
+				if not used_w.has(kk):
+					used_w[kk] = true
+					var base = kk * 35.0 + 17.0
+					var off = wrapf(z - 1.0 - base, -350.0, 350.0)
+					pw_off[kk] = clampf(off, -34.0, 34.0)
+					pw_lat[kk] = lat
+					cust_ok[int(round((base + pw_off[kk]) * 100.0))] = true
+					break
+
+
+# Welt um die eigene Strecke: Himmel und Licht wie im Baukasten, Boden, Stützen, Deko
+func _custom_build() -> void:
+	var root = Node3D.new()
+	root.name = "CustomWorld"
+	add_child(root)
+	var k = float(cust.get("k", 1.0))
+	var MS = CUST_MS
+	var gy = -0.2
+	# Grenzen der Strecke
+	var mn = Vector3(INF, 0, INF)
+	var mx = Vector3(-INF, 0, -INF)
+	var miny = 0.0
+	for c in T.CC:
+		mn = Vector3(minf(mn.x, c.x), 0, minf(mn.z, c.z))
+		mx = Vector3(maxf(mx.x, c.x), 0, maxf(mx.z, c.z))
+		miny = minf(miny, c.y)
+	gy = minf(gy, miny - 0.2)
+	var ground = MeshInstance3D.new()
+	var pm = PlaneMesh.new()
+	var ext = maxf(mx.x - mn.x, mx.z - mn.z) + 900.0
+	pm.size = Vector2(ext, ext)
+	ground.mesh = pm
+	ground.position = Vector3((mn.x + mx.x) * 0.5, gy, (mn.z + mx.z) * 0.5)
+	ground.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(ground)
+	var sk: Dictionary = cust.get("sky", {})
+	wenv.sky = null   # Baukasten-Himmel statt Stadt-Himmel
+	SkyLibR.build(sk, wenv, moon, ground)
+	moon.directional_shadow_max_distance = 45.0
+	wenv.fog_density = wenv.fog_density / maxf(0.15, k) if wenv.fog_enabled else 0.0
+	cust_base = [wenv.ambient_light_energy, wenv.fog_density, moon.light_energy]
+	var gm = ground.material_override
+	if gm is StandardMaterial3D:
+		(gm as StandardMaterial3D).uv1_scale = Vector3.ONE / (36.0 * MS)
+	# Stützen unter angehobener Fahrbahn
+	var piers: Array = cust.get("piers", [])
+	if not piers.is_empty():
+		var mm = MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		var cm = CylinderMesh.new()
+		cm.top_radius = 1.1 * MS
+		cm.bottom_radius = 1.5 * MS
+		cm.height = 1.0
+		cm.radial_segments = 12
+		var pmat = StandardMaterial3D.new()
+		pmat.albedo_color = Color(0.32, 0.33, 0.36)
+		pmat.metallic = 0.5
+		pmat.roughness = 0.5
+		cm.material = pmat
+		mm.mesh = cm
+		mm.instance_count = piers.size()
+		for i in piers.size():
+			var pp: Vector3 = piers[i]
+			var hh = maxf(0.1, pp.y - 0.3 - gy)
+			mm.set_instance_transform(i, Transform3D(Basis().scaled(Vector3(1, hh, 1)), Vector3(pp.x, gy + hh * 0.5, pp.z)))
+		var mmi = MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		root.add_child(mmi)
+	# Deko (Boost-Felder und Waffensäulen baut das Rennen selbst)
+	for e in cust.get("decos", []):
+		var id = str(e.get("id", ""))
+		if id in ["boostpad", "waffe"] or not DecoLibR.CAT.has(id):
+			continue
+		var c: Dictionary = DecoLibR.CAT[id]
+		var rule = str(c.rule)
+		var node: Node3D = DecoLibR.make(id, 16.0)
+		if node == null:
+			continue
+		var sc = float(e.get("sc", 1.0)) * MS
+		var rot = Basis(Vector3.UP, float(e.get("rot", 0.0)))
+		var xf = Transform3D()
+		if str(e.get("mode", "abs")) == "track":
+			var z = float(e.get("z", 20.0))
+			var f = T.frame(z)
+			var hw = T.TW * T.cwidth(z)
+			var fh = Vector3(f.fw.x, 0, f.fw.z).normalized()
+			var rh = Vector3(f.rr.x, 0, f.rr.z).normalized()
+			match rule:
+				"road":
+					var pos = f.c + f.rr * float(e.get("lat", 0.0)) * hw
+					xf = Transform3D(Basis(f.rr, f.uu, -f.fw) * rot * Basis().scaled(Vector3.ONE * sc), pos)
+				"arch":
+					xf = Transform3D(Basis.looking_at(fh, Vector3.UP) * rot * Basis().scaled(Vector3.ONE * MS * hw / (8.0 * MS)), f.c)
+				_:
+					var sd = float(e.get("side", 1.0))
+					var dist = hw + (3.0 + (2.0 if id == "tribuene" else 0.0)) * MS
+					var pos = f.c + rh * sd * dist
+					pos.y = maxf(gy, f.c.y - 0.6 * MS) if f.c.y < 2.0 * MS else gy
+					xf = Transform3D(Basis.looking_at(-rh * sd, Vector3.UP) * rot * Basis().scaled(Vector3.ONE * sc), pos)
+		else:
+			var p = Vector3(float(e.get("x", 0.0)), gy, float(e.get("z", 0.0)))
+			if rule == "air":
+				p.y = 55.0 * MS
+			# zur Strecke drehen
+			var best = Vector3.ZERO
+			var bd = INF
+			for ci in range(0, T.CC.size(), 4):
+				var q: Vector3 = T.CC[ci]
+				var dd = Vector2(q.x - p.x, q.z - p.z).length_squared()
+				if dd < bd:
+					bd = dd
+					best = q
+			var face = Basis()
+			var to = best - p
+			to.y = 0.0
+			if to.length() > 0.5:
+				face = Basis.looking_at(to.normalized(), Vector3.UP)
+			xf = Transform3D(face * rot * Basis().scaled(Vector3.ONE * sc), p)
+		node.transform = xf
+		root.add_child(node)

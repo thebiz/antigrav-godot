@@ -32,6 +32,17 @@ const TUN_J := [[605.0, 655.0]]   # Erdtunnel mitten in der Steilkurve
 # Sprung über eine Spalte direkt nach Tunnel 1, eine lange gläserne Röhre mit langgezogener Kurve über einem Krater
 # und eine Gabelung: links breit und sicher, rechts schmal mit Boost-Feldern und bremsendem Mondstaub am Rand.
 static var M := false
+# Eigene Strecke aus dem Baukasten: Rahmen-Tabelle statt Formeln (eine Runde = 700, alle 0,5 ein Eintrag)
+static var C := false
+static var CC := PackedVector3Array()   # Mitte
+static var CF := PackedVector3Array()   # vorwärts
+static var CR := PackedVector3Array()   # rechts (wie frame().rr)
+static var CU := PackedVector3Array()   # oben
+static var CK := PackedFloat32Array()   # Krümmung (+ = nach links, wie d2px)
+static var CB := PackedFloat32Array()   # Neigung
+static var CW := PackedFloat32Array()   # Breite (1 = normal)
+static var CTUN: Array = []
+const CS := 0.5
 # Neu verlegt (John: „zu langweilig“): große Steilkurve um die Antenne, Beschleunigungstunnel, Sturz über die
 # Kraterkante mit langem Flug, Glasröhre mit Kurve am Kraterboden, Aufstieg, schnurgerade Gabelung
 const SEG_M := [[72.0, 125.0, -24.0], [207.0, 80.0, 8.0], [392.0, 78.0, 16.0]]
@@ -94,10 +105,14 @@ static func in_fork(zl: float, m: float = 0.0) -> bool:
 
 
 static func edge_l(z: float) -> float:
+	if C:
+		return -TW * cwidth(z)
 	return -(TW + FXL * fk(z))
 
 
 static func edge_r(z: float) -> float:
+	if C:
+		return TW * cwidth(z)
 	return TW + FXR * fk(z)
 
 
@@ -114,6 +129,8 @@ static func lane_r(z: float) -> float:
 
 
 static func rings() -> Array:
+	if C:
+		return []
 	return RINGS_M if M else RINGS
 
 
@@ -122,10 +139,12 @@ static func pipe_r() -> Array:
 
 
 static func has_pipe() -> bool:
-	return X and not J and not S and not M   # Mond: keine geschlossene Röhre mehr – nach dem Krater Ruhe zum Durchatmen
+	return not C and X and not J and not S and not M   # Mond: keine geschlossene Röhre mehr – nach dem Krater Ruhe zum Durchatmen
 
 
 static func tuns() -> Array:
+	if C:
+		return CTUN
 	if S:
 		return []
 	if M:
@@ -161,6 +180,8 @@ static func s2(u: float) -> float:
 
 
 static func px(z: float) -> float:
+	if C:
+		return cframe(z).c.x
 	if S:
 		return 0.0
 	var l := lz(z)
@@ -174,6 +195,8 @@ static func px(z: float) -> float:
 
 
 static func dpx(z: float) -> float:
+	if C:
+		return 0.0
 	if S:
 		return 0.0
 	var l := lz(z)
@@ -187,6 +210,8 @@ static func dpx(z: float) -> float:
 
 
 static func d2px(z: float) -> float:
+	if C:
+		return _cv(CK, z)
 	if S:
 		return 0.0
 	var l := lz(z)
@@ -200,6 +225,8 @@ static func d2px(z: float) -> float:
 
 
 static func py(z: float) -> float:
+	if C:
+		return cframe(z).c.y
 	if S:
 		return 0.0
 	var l := z - 20.0
@@ -218,6 +245,8 @@ static func py(z: float) -> float:
 
 
 static func dpy(z: float) -> float:
+	if C:
+		return 0.0
 	if S:
 		return 0.0
 	var l := z - 20.0
@@ -237,7 +266,7 @@ static func dpy(z: float) -> float:
 
 # Sprungschanze vor der Lücke bei 410–417
 static func rmp(z: float) -> float:
-	if S:
+	if S or C:
 		return 0.0
 	z = lz(z)
 	if M:
@@ -250,7 +279,7 @@ static func rmp(z: float) -> float:
 
 
 static func gap(z: float) -> bool:
-	if S:
+	if S or C:
 		return false
 	z = lz(z)
 	if M:
@@ -270,6 +299,8 @@ static func in_tun(zl: float, m: float = 0.0) -> bool:
 
 # Steilkurve: die Außenseite hebt sich
 static func bank(z: float) -> float:
+	if C:
+		return _cv(CB, z)
 	if J:
 		# Dschungel: normale Kurven mäßig geneigt, die große Kurve bis etwa 60° – man hängt an der Wand
 		var d := d2px(z)
@@ -308,6 +339,8 @@ static func pipe_full(z: float) -> bool:
 
 # seitliche Grenze (statt der Bande): flach TW, in der Röhre bis zur Decke
 static func lim(z: float) -> float:
+	if C:
+		return TW * cwidth(z)
 	if M and fk(z) > 0.0:
 		return maxf(-edge_l(z), edge_r(z))
 	var k := pipe_k(z)
@@ -352,12 +385,16 @@ static func dry(a: float, b: float) -> Array:
 
 # Krümmung für die Fahrphysik (Kurve läuft dem Gleiter davon, wenn man nicht lenkt)
 static func kap(z: float) -> float:
+	if C:
+		return _cv(CK, z)
 	var d := dpx(z)
 	return d2px(z) / pow(1.0 + d * d, 1.5)
 
 
 # Rahmen an der Stelle z: Mitte, vorwärts, rechts, oben (mit Steilkurve)
 static func frame(z: float) -> Dictionary:
+	if C:
+		return cframe(z)
 	var c := Vector3(px(z), py(z) + rmp(z), z)
 	var fw := Vector3(dpx(z), dpy(z), 1.0).normalized()
 	var r0 := fw.cross(Vector3.UP).normalized()
@@ -376,3 +413,32 @@ static func world(z: float, lat: float, h: float) -> Vector3:
 # Boost-Feld k: liegt auf der Kurvenaußenseite
 static func bpx(k: int) -> float:
 	return signf(d2px(k * 35.0 + 6.0)) * 0.5 * TW / 1.6
+
+
+# ---------------------------------------------------------------- Eigene Strecke (Baukasten)
+static func _ci(z: float) -> Array:
+	var u := (lz(z) - 20.0) / CS
+	var n := CC.size()
+	var i0 := clampi(int(floor(u)), 0, n - 1)
+	var i1 := (i0 + 1) % n
+	return [i0, i1, clampf(u - floor(u), 0.0, 1.0)]
+
+
+static func cframe(z: float) -> Dictionary:
+	var q := _ci(z)
+	var a: int = q[0]
+	var b: int = q[1]
+	var t: float = q[2]
+	var fw := CF[a].lerp(CF[b], t).normalized()
+	var rr := CR[a].lerp(CR[b], t)
+	rr = (rr - fw * rr.dot(fw)).normalized()
+	return {"c": CC[a].lerp(CC[b], t), "fw": fw, "rr": rr, "uu": rr.cross(fw).normalized()}
+
+
+static func _cv(arr: PackedFloat32Array, z: float) -> float:
+	var q := _ci(z)
+	return lerpf(arr[q[0]], arr[q[1]], q[2])
+
+
+static func cwidth(z: float) -> float:
+	return _cv(CW, z) if C and CW.size() > 0 else 1.0
