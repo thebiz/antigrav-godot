@@ -189,6 +189,17 @@ func _say(s: String) -> void:
 	msg_t = 2.5
 
 
+# zurück an den Startpunkt der Testfahrt, Rundenzeit von vorn
+func _restart() -> void:
+	glider.place(track.global_frame_at(start_offset))
+	prev_off = start_offset
+	lap = 0
+	lap_t = 0.0
+	lap_running = start_offset < 1.0
+	_cam_snap()
+	_say("Nochmal!")
+
+
 func _respawn() -> void:
 	respawns += 1
 	var off := track.closest_offset(track.to_local(glider.global_position))
@@ -337,6 +348,13 @@ func _build_hud() -> void:
 		back.custom_minimum_size = Vector2(300, 96)
 		back.pressed.connect(_leave)
 		cl.add_child(back)
+		var again := Button.new()
+		again.text = "↺  Nochmal"
+		again.add_theme_font_size_override("font_size", 32)
+		again.custom_minimum_size = Vector2(280, 96)
+		again.position = Vector2(get_viewport().get_visible_rect().size.x - 300, 30)
+		again.pressed.connect(_restart)
+		cl.add_child(again)
 		_touch_controls(cl)
 
 

@@ -28,11 +28,12 @@ const PIECES := {
 	"runter": {"name": "Berg runter", "kind": "straight", "n": 2, "dl": -1},
 	"kuppe": {"name": "Kuppe", "kind": "bump", "n": 2, "bump": 5.0},
 	"schikane": {"name": "Schikane", "kind": "chicane", "n": 2, "off": 7.0},
-	"eng": {"name": "Engstelle", "kind": "narrow", "n": 1, "w": 9.0},
+	"eng": {"name": "Engstelle", "kind": "narrow", "n": 2, "w": 7.5},
+	"tunnel": {"name": "Tunnel", "kind": "straight", "n": 2, "tunnel": true},
 	"boost": {"name": "Boost", "kind": "straight", "n": 1, "boost": true},
 }
 const PALETTE := ["gerade", "lang", "kurve_l", "kurve_r", "bogen_l", "bogen_r", "steil_l", "steil_r",
-	"hoch", "runter", "kuppe", "schikane", "eng", "boost"]
+	"hoch", "runter", "kuppe", "schikane", "eng", "boost", "tunnel"]
 const EXAMPLE := ["ziel", "lang", "steil_r", "steil_r", "hoch", "runter", "boost", "bogen_r", "bogen_r", "kuppe"]
 
 var pieces: Array = []        # Liste der Teil-IDs, Teil 0 ist immer der Start
@@ -43,6 +44,8 @@ var cursor := -1              # ausgewähltes Teil (Ende der Markierung): neue T
 var sel_a := -1               # Anfang der Markierung (bis „cursor“)
 var mods_h: Array = []        # Höhe je Teil (Meter, zusätzlich zur Stufe)
 var mods_t: Array = []        # Neigung je Teil (Grad, zusätzlich)
+var mods_tun: Array = []      # Tunnel über diesem Teil (an/aus)
+var tunnel_root: Node3D
 const STEP_H := 3.0
 const STEP_T := 5.0
 var ctx_bar: Control          # Leiste für die Markierung (hoch, runter, neigen)
@@ -187,10 +190,12 @@ func _piece_geo(id: String, cur: Dictionary) -> Dictionary:
 			cells = [[c, l, l], [c + d2, l, l]]
 			nxt = {"c": c + d2 * 2, "h": h, "l": l}
 		"narrow":
-			segs.append({"pos": E + d * C * 0.5, "tan": d, "h": C / 6.0, "tilt": 0.0, "w": float(p.w)})
-			segs.append({"pos": E + d * C, "tan": d, "h": C / 6.0, "tilt": 0.0, "w": W})
-			cells = [[c, l, l]]
-			nxt = {"c": c + d2, "h": h, "l": l}
+			# Fahrbahn wird auf gut der Hälfte schmal, dann wieder breit
+			segs.append({"pos": E + d * C * 0.55, "tan": d, "h": C * 0.18, "tilt": 0.0, "w": float(p.w)})
+			segs.append({"pos": E + d * C * 1.45, "tan": d, "h": C * 0.3, "tilt": 0.0, "w": float(p.w)})
+			segs.append({"pos": E + d * C * 2.0, "tan": d, "h": C * 0.18, "tilt": 0.0, "w": W})
+			cells = [[c, l, l], [c + d2, l, l]]
+			nxt = {"c": c + d2 * 2, "h": h, "l": l}
 		"turn":
 			var s: int = p.s
 			var sd: int = p.d
@@ -326,7 +331,7 @@ func _make_data() -> AGTrackData:
 # ================================================================== Bearbeiten
 
 func _push_undo() -> void:
-	undo_stack.append([pieces.duplicate(), cursor, sel_a, mods_h.duplicate(), mods_t.duplicate(), decos.duplicate(true), sky.duplicate(), start_piece])
+	undo_stack.append([pieces.duplicate(), cursor, sel_a, mods_h.duplicate(), mods_t.duplicate(), decos.duplicate(true), sky.duplicate(), start_piece, mods_tun.duplicate()])
 	if undo_stack.size() > 100:
 		undo_stack.pop_front()
 
@@ -341,6 +346,7 @@ func _undo() -> void:
 	sel_a = u[2]
 	mods_h = u[3]
 	mods_t = u[4]
+	mods_tun = u[8]
 	decos = u[5]
 	start_piece = u[7]
 	if (u[6] as Dictionary).get("world", "") != sky.get("world", ""):
@@ -370,6 +376,7 @@ func add_piece(id: String, at: int = -1) -> void:
 	_sync_mods()
 	mods_h.insert(at, mods_h[at - 1] if at - 1 < mods_h.size() else 0.0)
 	mods_t.insert(at, 0.0)
+	mods_tun.insert(at, bool(mods_tun[at - 1]) if at - 1 < mods_tun.size() and at < pieces.size() - 1 else false)
 	if start_piece > 0 and at <= start_piece:
 		start_piece += 1
 	cursor = at if at < pieces.size() - 1 else -1
@@ -396,11 +403,13 @@ func delete_piece() -> void:
 			pieces.remove_at(k)
 			mods_h.remove_at(k)
 			mods_t.remove_at(k)
+			mods_tun.remove_at(k)
 		i = sel_a
 	else:
 		pieces.remove_at(i)
 		mods_h.remove_at(i)
 		mods_t.remove_at(i)
+		mods_tun.remove_at(i)
 	if start_piece >= pieces.size() or (start_piece > 0 and start_piece >= i):
 		start_piece = 0
 	cursor = i - 1 if i - 1 > 0 and i - 1 < pieces.size() else -1
@@ -416,6 +425,7 @@ func new_track() -> void:
 	start_piece = 0
 	mods_h = [0.0]
 	mods_t = [0.0]
+	mods_tun = [false]
 	cursor = -1
 	sel_a = -1
 	_rebuild()
@@ -429,8 +439,33 @@ func _sync_mods() -> void:
 		mods_h.append(0.0)
 	while mods_t.size() < pieces.size():
 		mods_t.append(0.0)
+	while mods_tun.size() < pieces.size():
+		mods_tun.append(false)
 	mods_h.resize(pieces.size())
 	mods_t.resize(pieces.size())
+	mods_tun.resize(pieces.size())
+
+
+func _is_tunnel(i: int) -> bool:
+	return bool(PIECES[pieces[i]].get("tunnel", false)) or (i < mods_tun.size() and bool(mods_tun[i]))
+
+
+# Tunnel über die Markierung legen oder wegnehmen
+func toggle_tunnel() -> void:
+	if cursor < 0:
+		_say("Erst ein Teil antippen")
+		return
+	_push_undo()
+	_sync_mods()
+	var all_on := true
+	for k in range(sel_a, cursor + 1):
+		if not bool(mods_tun[k]):
+			all_on = false
+	for k in range(sel_a, cursor + 1):
+		mods_tun[k] = not all_on
+	_rebuild()
+	_save()
+	_say("Tunnel weg" if all_on else "Tunnel drüber")
 
 
 # Markierten Bereich anheben/absenken (dh in Metern) oder neigen (dt in Grad)
@@ -831,7 +866,7 @@ func _tap(sp: Vector2) -> void:
 	else:
 		cursor = best
 		sel_a = best
-		_say("%s markiert – ▲▼ heben/senken, ◀▶ neigen, ◂+ / +▸ markieren mehr" % PIECES[pieces[cursor]].name)
+		_say("%s markiert – ▲▼ heben/senken, ⟲⟳ neigen, ∩ Tunnel, ⚑ Ziel · Testfahrt startet jetzt hier" % PIECES[pieces[cursor]].name)
 	_update_highlights()
 
 
@@ -995,7 +1030,8 @@ func _build_ui() -> void:
 		["⟳", func() -> void: shift_sel(0.0, STEP_T), "nach rechts neigen"],
 		["0", reset_sel, "Höhe und Neigung zurücksetzen"],
 		["+▸", func() -> void: grow_sel(false), "Markierung nach vorn erweitern"],
-		["⚑", set_finish, "Start und Ziel an dieses Teil legen"]]
+		["⚑", set_finish, "Start und Ziel an dieses Teil legen"],
+		["∩", toggle_tunnel, "Tunnel über die Markierung legen oder wegnehmen"]]
 	for d in cdefs:
 		var b := _btn(d[0])
 		b.add_theme_font_size_override("font_size", 30)
@@ -1078,7 +1114,7 @@ func _build_ui() -> void:
 	ph.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	pv.add_child(ph)
 	var grid := GridContainer.new()
-	grid.columns = 7
+	grid.columns = 8
 	grid.add_theme_constant_override("h_separation", 6)
 	grid.add_theme_constant_override("v_separation", 6)
 	pv.add_child(grid)
@@ -1393,7 +1429,11 @@ func _test_drive() -> void:
 	var td: Node3D = load("res://addons/antigrav_track_editor/testdrive/test_drive.tscn").instantiate()
 	td.set("embedded", true)
 	td.set("data_override", d)
-	td.set("start_override", 0.0)
+	# Ist ein Teil markiert, startet die Testfahrt genau dort – so musst du nicht jedes Mal die ganze Runde fahren
+	var so := 0.0
+	if cursor >= 0 and sel_a >= 0 and sel_a < geo.size():
+		so = maxf(0.0, d.curve.get_closest_offset(geo[sel_a].E) - 15.0)
+	td.set("start_override", so)
 	td.set("skip_env", true)
 	ui.visible = false
 	world.visible = false
@@ -1455,7 +1495,7 @@ func _save() -> void:
 	DirAccess.make_dir_recursive_absolute(SAVE_DIR)
 	var f := FileAccess.open(SAVE_FILE, FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"v": 3, "pieces": pieces, "h": mods_h, "t": mods_t, "decos": decos, "sky": sky, "start": start_piece}))
+		f.store_string(JSON.stringify({"v": 3, "pieces": pieces, "h": mods_h, "t": mods_t, "tun": mods_tun, "decos": decos, "sky": sky, "start": start_piece}))
 		f.close()
 	if not geo.is_empty():
 		ResourceSaver.save(_make_data(), TRACK_FILE)
@@ -1487,6 +1527,8 @@ func _load() -> void:
 					mods_h = (j.h as Array).duplicate()
 				if j.get("t") is Array:
 					mods_t = (j.t as Array).duplicate()
+				if j.get("tun") is Array:
+					mods_tun = (j.tun as Array).duplicate()
 			elif not ok.is_empty():
 				pieces = ok
 
@@ -1541,7 +1583,142 @@ func _rebuild_dress() -> void:
 		var hgt := top.y - 0.6 - DecoLib.GROUND_Y
 		mm.set_instance_transform(k, Transform3D(Basis().scaled(Vector3(1, hgt, 1)), Vector3(top.x, DecoLib.GROUND_Y + hgt * 0.5, top.z)))
 	pillars.multimesh = mm
+	_rebuild_tunnels()
 	_rebuild_decos()
+
+
+func _rebuild_tunnels() -> void:
+	if tunnel_root == null:
+		tunnel_root = Node3D.new()
+		dress.add_child(tunnel_root)
+	for c in tunnel_root.get_children():
+		c.queue_free()
+	var L := track.get_length()
+	if L <= 0.0:
+		return
+	var i := 0
+	while i < pieces.size():
+		if not _is_tunnel(i):
+			i += 1
+			continue
+		var a := i
+		while i + 1 < pieces.size() and _is_tunnel(i + 1):
+			i += 1
+		var b := i
+		var g1: Dictionary = geo[b]
+		var o0 := track.closest_offset(geo[a].E)
+		var o1 := track.closest_offset(g1.segs[g1.segs.size() - 1].pos)
+		if o1 < o0 + 1.0 and closed:
+			if o1 < 1.0:
+				o1 = L
+			else:
+				tunnel_root.add_child(_tunnel_mesh(o0, L, true, false))
+				o0 = 0.0
+				tunnel_root.add_child(_tunnel_mesh(o0, o1, false, true))
+				i += 1
+				continue
+		tunnel_root.add_child(_tunnel_mesh(o0, o1, true, true))
+		i += 1
+
+
+# Tunnelröhre über der Fahrbahn: Gewölbe, Leuchtbänder an der Decke, Portale an den Enden
+func _tunnel_mesh(o0: float, o1: float, portal0: bool, portal1: bool) -> Node3D:
+	var root := Node3D.new()
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var lt := SurfaceTool.new()
+	lt.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var N := 14
+	var steps := maxi(1, ceili((o1 - o0) / 2.0))
+	var prev: Array = []
+	var prevl: Array = []
+	for k in steps + 1:
+		var o := lerpf(o0, o1, float(k) / steps)
+		var f := track.frame_at(o)
+		var R := track.width_at(o) * 0.5 + 1.3
+		var ring: Array = []
+		for j in N + 1:
+			var th := PI * float(j) / N
+			var lp := Vector3(cos(th) * R, 0.2 + sin(th) * R * 0.78, 0.0)
+			var n := -Vector3(cos(th), sin(th) * 0.78, 0.0).normalized()
+			ring.append([f * lp, f.basis * n, float(j) / N, o / 8.0])
+		# Außenhaut (etwas größer, Normalen nach außen) – damit die Röhre von außen nicht schwarz wirkt
+		for j in N + 1:
+			var th := PI * float(j) / N
+			var lp := Vector3(cos(th) * (R + 0.6), 0.2 + sin(th) * (R + 0.6) * 0.78, 0.0)
+			var n := Vector3(cos(th), sin(th) * 0.78, 0.0).normalized()
+			ring.append([f * lp, f.basis * n, float(j) / N, o / 8.0])
+		var lring: Array = []
+		for th in [PI * 0.33, PI * 0.67]:
+			var c := Vector3(cos(th) * R * 0.97, 0.2 + sin(th) * R * 0.78 * 0.97, 0.0)
+			var tg := Vector3(-sin(th), cos(th), 0.0) * 0.35
+			lring.append([f * (c - tg), f * (c + tg)])
+		if not prev.is_empty():
+			for j in N * 2 + 1:
+				if j == N:
+					continue
+				var q := [prev[j], prev[j + 1], ring[j + 1], ring[j]]
+				for t0 in [[0, 1, 2], [0, 2, 3]]:
+					var t: Array = t0
+					# Vorderseite (Godot: im Uhrzeigersinn) muss zur Normale zeigen
+					var fa: Vector3 = q[t[0]][0]
+					var fnrm: Vector3 = ((q[t[2]][0] as Vector3) - fa).cross((q[t[1]][0] as Vector3) - fa)
+					if fnrm.dot(q[t[0]][1]) < 0.0:
+						t = [t[0], t[2], t[1]]
+					for vi in t:
+						st.set_normal(q[vi][1])
+						st.set_uv(Vector2(q[vi][2], q[vi][3]))
+						st.add_vertex(q[vi][0])
+			for m in 2:
+				var a0: Vector3 = prevl[m][0]
+				var a1: Vector3 = prevl[m][1]
+				var b0: Vector3 = lring[m][0]
+				var b1: Vector3 = lring[m][1]
+				for v in [a0, a1, b1, a0, b1, b0]:
+					lt.add_vertex(v)
+		prev = ring
+		prevl = lring
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.2, 0.21, 0.24)
+	m.metallic = 0.3
+	m.roughness = 0.6
+	if ResourceLoader.exists("res://tex/rail_cr.png"):
+		m.albedo_texture = load("res://tex/rail_cr.png")
+		m.albedo_color = Color(0.45, 0.46, 0.5)
+	mi.material_override = m
+	root.add_child(mi)
+	var li := MeshInstance3D.new()
+	li.mesh = lt.commit()
+	var lm := StandardMaterial3D.new()
+	lm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	lm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	lm.albedo_color = Color(0.5, 0.95, 1.0) * 1.5
+	li.material_override = lm
+	li.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(li)
+	for pe in [[portal0, o0], [portal1, o1]]:
+		if not pe[0]:
+			continue
+		var f := track.frame_at(pe[1])
+		var R := track.width_at(pe[1]) * 0.5 + 1.3
+		var por := MeshInstance3D.new()
+		var tm := TorusMesh.new()
+		tm.inner_radius = R
+		tm.outer_radius = R + 1.6
+		tm.rings = 32
+		tm.ring_segments = 6
+		por.mesh = tm
+		var pm := StandardMaterial3D.new()
+		pm.albedo_color = Color(0.3, 0.31, 0.35)
+		pm.metallic = 0.5
+		pm.roughness = 0.45
+		por.material_override = pm
+		# Ring steht senkrecht zur Fahrtrichtung, halb in der Erde (nur der obere Bogen ist zu sehen)
+		por.transform = Transform3D(Basis(f.basis.x, -f.basis.z, f.basis.y) * Basis().scaled(Vector3(1, 1, 0.78)), f.origin + f.basis.y * 0.2)
+		root.add_child(por)
+	return root
 
 
 func _rebuild_decos() -> void:

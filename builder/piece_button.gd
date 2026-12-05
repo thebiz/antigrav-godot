@@ -10,7 +10,7 @@ var _poly := PackedVector2Array()
 
 
 func _ready() -> void:
-	custom_minimum_size = Vector2(92, 128)
+	custom_minimum_size = Vector2(80, 124)
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	tooltip_text = str(builder.PIECES[piece_id].name)
@@ -70,6 +70,15 @@ func _draw() -> void:
 		var cx := r.get_center()
 		var tri := PackedVector2Array([cx + Vector2(0, -16 if up else 16), cx + Vector2(-13, 6 if up else -6), cx + Vector2(13, 6 if up else -6)])
 		draw_colored_polygon(tri, accent)
+	if str(p.kind) == "narrow":
+		# Engstelle: von beiden Seiten drücken Sperren in die Fahrbahn
+		var cx := r.get_center()
+		for sd in [-1.0, 1.0]:
+			draw_colored_polygon(PackedVector2Array([cx + Vector2(sd * 22, -16), cx + Vector2(sd * 6, 0), cx + Vector2(sd * 22, 16)]), accent)
+	if p.get("tunnel", false):
+		var cx := r.get_center()
+		draw_arc(cx + Vector2(0, 8), 20.0, PI, TAU, 16, Color(0.75, 0.78, 0.85), 6.0, true)
+		draw_arc(cx + Vector2(0, 8), 17.0, PI * 1.25, PI * 1.75, 8, Color(0.4, 0.95, 1.0), 2.5, true)
 	if p.get("boost", false):
 		var cx := r.get_center()
 		for k in 3:

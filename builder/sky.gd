@@ -46,9 +46,10 @@ void sky() {
 	float rnd = hash(cell);
 	float st = step(1.0 - 0.02 * stars, rnd) * (1.0 - smoothstep(0.0, 0.45, length(fract(sp) - 0.5)));
 	col += vec3(0.9, 0.93, 1.0) * st * (0.4 + 0.6 * hash(cell + 3.1)) * smoothstep(-0.02, 0.12, d.y) * stars;
-	// Sonne
+	// Sonne (wird weiter unten von Erde/Mond verdeckt)
 	float sd = max(dot(d, normalize(sun_dir)), 0.0);
-	col += sun_col * (pow(sd, 1200.0) * 10.0 + pow(sd, 10.0) * sun_glow);
+	vec3 sun_add = sun_col * (pow(sd, 1200.0) * 10.0 + pow(sd, 10.0) * sun_glow);
+	float cover = 0.0;
 	// Erde bzw. Mond
 	vec3 ed = normalize(p_dir);
 	vec3 rt = normalize(cross(ed, vec3(0.0, 1.0, 0.0)));
@@ -78,11 +79,12 @@ void sky() {
 		pc *= p_bright;
 		pc = mix(pc, col + hor_col * 0.5, haze * 0.55);
 		col = mix(col, pc, disk);
+		cover = disk;
 		if (p_mode == 0) {
 			col += vec3(0.25, 0.45, 1.0) * (1.0 - smoothstep(1.0, 1.25 + haze, l)) * step(1.0, l) * 0.3 * p_bright;
 		}
 	}
-	COLOR = col;
+	COLOR = col + sun_add * (1.0 - cover);
 }
 """
 
