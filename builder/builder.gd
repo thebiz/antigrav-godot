@@ -10,6 +10,8 @@ const SAVE_DIR := "user://builder"
 const SAVE_FILE := "user://builder/strecke1.json"
 const TRACK_FILE := "user://builder/strecke1.tres"
 const DIRS := [Vector2i(0, -1), Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0)]
+const DecoLib := preload("res://builder/deco.gd")
+const SkyLib := preload("res://builder/sky.gd")
 
 # Teile: Art, Größe, Kurvenrichtung (+1 rechts, −1 links), Querneigung (Grad), Höhenstufe, Extras
 const PIECES := {
@@ -70,14 +72,47 @@ var _moved := false
 var _pinch := 0.0
 var _t := 0.0
 
+# Deko und Himmel (Etappe 3 und 4)
+var tab := "strecke"          # "strecke", "deko", "himmel"
+var decos: Array = []         # [{id, mode, off/lat/side oder x/z, rot, sc}]
+var deco_sel := -1
+var placing := ""             # Deko „in der Hand“: nächster Tipp setzt sie ab
+var sky := {}
+var dress: Node3D             # Boden, Stützen, Deko – bleibt bei der Testfahrt sichtbar
+var deco_root: Node3D
+var ground: MeshInstance3D
+var pillars: MultiMeshInstance3D
+var sun: DirectionalLight3D
+var sel_ring: MeshInstance3D
+var pal_track: Control
+var pal_deco: Control
+var pal_sky: Control
+var deco_grid: GridContainer
+var deco_bar: Control
+var deco_lbl: Label
+var tools_bar: Control
+var tab_btns := {}
+var sliders := {}
+var world_btns := {}
+
 
 func _ready() -> void:
 	get_tree().paused = false
+	dress = Node3D.new()
+	dress.name = "Dress"
+	add_child(dress)
 	_build_env()
 	world = Node3D.new()
 	world.name = "World"
 	add_child(world)
 	_build_grid()
+	deco_root = Node3D.new()
+	dress.add_child(deco_root)
+	pillars = MultiMeshInstance3D.new()
+	dress.add_child(pillars)
+	sel_ring = MeshInstance3D.new()
+	sel_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	world.add_child(sel_ring)
 	track = AGTrack.new()
 	track.name = "Track"
 	track.build_collision = false
@@ -93,8 +128,10 @@ func _ready() -> void:
 	cam.make_current()
 	_build_ui()
 	_load()
+	_apply_sky()
 	_rebuild()
 	_fit_view()
+	_set_tab("strecke")
 	_play_music()
 
 
@@ -276,7 +313,7 @@ func _make_data() -> AGTrackData:
 # ================================================================== Bearbeiten
 
 func _push_undo() -> void:
-	undo_stack.append([pieces.duplicate(), cursor, sel_a, mods_h.duplicate(), mods_t.duplicate()])
+	undo_stack.append([pieces.duplicate(), cursor, sel_a, mods_h.duplicate(), mods_t.duplicate(), decos.duplicate(true), sky.duplicate()])
 	if undo_stack.size() > 100:
 		undo_stack.pop_front()
 
@@ -291,6 +328,16 @@ func _undo() -> void:
 	sel_a = u[2]
 	mods_h = u[3]
 	mods_t = u[4]
+	decos = u[5]
+	if (u[6] as Dictionary).get("world", "") != sky.get("world", ""):
+		sky = u[6]
+		_apply_sky()
+		_fill_deco_palette()
+	else:
+		sky = u[6]
+		_apply_sky()
+	deco_sel = -1
+	_sync_sliders()
 	_rebuild()
 	_save()
 
@@ -422,6 +469,7 @@ func _rebuild() -> void:
 	track.data = d
 	_update_highlights()
 	_update_status()
+	_rebuild_dress()
 
 
 # Andockstelle nach Teil i (−1 = Ende)
@@ -493,7 +541,7 @@ func _update_highlights() -> void:
 	# Pfeil an der Andockstelle
 	var sk := _socket(cursor)
 	var sp := _socket_pos(sk)
-	arrow.visible = not (closed and cursor < 0)
+	arrow.visible = not (closed and cursor < 0) and tab == "strecke"
 	_update_ctx()
 	arrow.global_transform = Transform3D(Basis.looking_at(_dir3(sk.h), Vector3.UP), sp + Vector3.UP * 1.5 + _dir3(sk.h) * 6.0)
 
@@ -501,8 +549,8 @@ func _update_highlights() -> void:
 func _update_ctx() -> void:
 	if ctx_bar == null:
 		return
-	ctx_bar.visible = cursor >= 0
-	hlabel.visible = cursor >= 0
+	ctx_bar.visible = cursor >= 0 and tab == "strecke"
+	hlabel.visible = cursor >= 0 and tab == "strecke"
 	if cursor < 0:
 		return
 	_sync_mods()
@@ -576,6 +624,17 @@ func _fit_view() -> void:
 func _update_cam(dt: float) -> void:
 	if drive != null:
 		return
+	if tab == "himmel":
+		# Himmel-Vorschau: vom Start aus Richtung Erde schauen
+		cam.projection = Camera3D.PROJECTION_PERSPECTIVE
+		cam.fov = 65.0
+		var f0 := track.frame_at(0.0)
+		var az := float(sky.get("p_az", 0.1)) * TAU
+		var el := lerpf(deg_to_rad(4.0), deg_to_rad(70.0), float(sky.get("p_el", 0.2)))
+		var look := Vector3(sin(az) * cos(el * 0.7), sin(el * 0.7), -cos(az) * cos(el * 0.7))
+		var pos := f0.origin + Vector3.UP * 26.0 - Vector3(look.x, 0, look.z).normalized() * 70.0
+		cam.global_transform = Transform3D(Basis.looking_at(look, Vector3.UP), pos)
+		return
 	if mode3d:
 		cam.projection = Camera3D.PROJECTION_PERSPECTIVE
 		cam.fov = 55.0
@@ -632,7 +691,10 @@ func _stage_input(e: InputEvent) -> void:
 		else:
 			_touch.erase(e.index)
 			if _touch.is_empty() and not _moved:
-				_tap(e.position)
+				if tab == "deko":
+					_tap_deco(e.position)
+				elif tab == "strecke":
+					_tap(e.position)
 	elif e is InputEventScreenDrag:
 		var last: Vector2 = _touch.get(e.index, e.position)
 		_touch[e.index] = e.position
@@ -645,7 +707,16 @@ func _stage_input(e: InputEvent) -> void:
 			if e.position.distance_to(_press_pos) > 14.0:
 				_moved = true
 			if _moved:
-				_pan(e.position - last)
+				if tab == "himmel":
+					# Erde am Himmel verschieben
+					var vs := get_viewport().get_visible_rect().size
+					var dd: Vector2 = e.position - last
+					sky.p_az = fposmod(float(sky.p_az) - dd.x / vs.x * 0.35, 1.0)
+					sky.p_el = clampf(float(sky.p_el) + dd.y / vs.y * 0.9 * -1.0, 0.0, 1.0)
+					_apply_sky()
+					_sync_sliders()
+				else:
+					_pan(e.position - last)
 
 
 func _tap(sp: Vector2) -> void:
@@ -717,6 +788,10 @@ func drag_drop(id: String, sp: Vector2) -> void:
 	var at := _drop_target(sp)
 	preview = {}
 	add_piece(id, at)
+
+
+func deco_drop(id: String, sp: Vector2) -> void:
+	_place_deco(id, _screen_to_ground(sp))
 
 
 func drag_end() -> void:
@@ -858,10 +933,35 @@ func _build_ui() -> void:
 	hlabel.modulate = Color(1, 0.8, 0.5)
 	hlabel.visible = false
 	world.add_child(hlabel)
+	# Leiste für ausgewählte Deko
+	var db := PanelContainer.new()
+	db.add_theme_stylebox_override("panel", _style(Color(0.12, 0.07, 0.03, 0.9), Color(1, 0.62, 0.3, 0.8), 22))
+	bot.add_child(db)
+	deco_bar = db
+	var dv := VBoxContainer.new()
+	db.add_child(dv)
+	deco_lbl = Label.new()
+	deco_lbl.add_theme_font_size_override("font_size", 20)
+	deco_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	deco_lbl.modulate = Color(1, 0.85, 0.6)
+	dv.add_child(deco_lbl)
+	var dh := HBoxContainer.new()
+	dh.add_theme_constant_override("separation", 6)
+	dv.add_child(dh)
+	for d in [["⟲", func() -> void: deco_turn(-1.0)], ["⟳", func() -> void: deco_turn(1.0)],
+			["−", func() -> void: deco_scale(1.0 / 1.25)], ["+", func() -> void: deco_scale(1.25)], ["✕", deco_delete]]:
+		var b := _btn(d[0])
+		b.add_theme_font_size_override("font_size", 30)
+		b.custom_minimum_size = Vector2(0, 76)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.pressed.connect(d[1])
+		dh.add_child(b)
+	db.visible = false
 	var tools := HBoxContainer.new()
 	tools.add_theme_constant_override("separation", 8)
 	bot.add_child(tools)
-	var defs := [["↶ Zurück", _undo], ["✕ Löschen", delete_piece], ["⌂ Übersicht", _fit_view], ["3D", _toggle_3d], ["Neu", _ask_new]]
+	tools_bar = tools
+	var defs := [["↶ Zurück", _undo], ["✕ Löschen", _tool_delete], ["⌂ Übersicht", _fit_view], ["3D", _toggle_3d], ["Neu", _ask_new]]
 	for d in defs:
 		var b := _btn(d[0])
 		b.add_theme_font_size_override("font_size", 24)
@@ -870,9 +970,23 @@ func _build_ui() -> void:
 		tools.add_child(b)
 		if d[0] == "3D":
 			btn_3d = b
+	# Reiter: Strecke · Deko · Himmel
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 6)
+	bot.add_child(tabs)
+	for t in [["strecke", "Strecke"], ["deko", "Deko"], ["himmel", "Himmel"]]:
+		var b := _btn(t[1])
+		b.add_theme_font_size_override("font_size", 26)
+		b.custom_minimum_size.y = 70
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var key: String = t[0]
+		b.pressed.connect(func() -> void: _set_tab(key))
+		tabs.add_child(b)
+		tab_btns[key] = b
 	var pal := PanelContainer.new()
 	pal.add_theme_stylebox_override("panel", _style(Color(0.04, 0.05, 0.08, 0.88), Color(1, 0.62, 0.38, 0.6), 26))
 	bot.add_child(pal)
+	pal_track = pal
 	var pv := VBoxContainer.new()
 	pal.add_child(pv)
 	var ph := Label.new()
@@ -892,6 +1006,263 @@ func _build_ui() -> void:
 		pc.set("builder", self)
 		pc.set("piece_id", id)
 		grid.add_child(pc)
+	# Deko-Leiste
+	var pd := PanelContainer.new()
+	pd.add_theme_stylebox_override("panel", _style(Color(0.04, 0.05, 0.08, 0.88), Color(1, 0.62, 0.38, 0.6), 26))
+	bot.add_child(pd)
+	pal_deco = pd
+	var pdv := VBoxContainer.new()
+	pd.add_child(pdv)
+	var pdh := Label.new()
+	pdh.text = "Deko · antippen, dann auf die Stelle tippen · oder hinziehen"
+	pdh.add_theme_font_size_override("font_size", 18)
+	pdh.modulate = Color(1, 1, 1, 0.6)
+	pdh.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pdv.add_child(pdh)
+	deco_grid = GridContainer.new()
+	deco_grid.columns = 5
+	deco_grid.add_theme_constant_override("h_separation", 6)
+	deco_grid.add_theme_constant_override("v_separation", 6)
+	pdv.add_child(deco_grid)
+	# Himmel-Leiste
+	var ps := PanelContainer.new()
+	ps.add_theme_stylebox_override("panel", _style(Color(0.04, 0.05, 0.08, 0.88), Color(1, 0.62, 0.38, 0.6), 26))
+	bot.add_child(ps)
+	pal_sky = ps
+	var psv := VBoxContainer.new()
+	psv.add_theme_constant_override("separation", 6)
+	ps.add_child(psv)
+	var wrow := HBoxContainer.new()
+	wrow.add_theme_constant_override("separation", 8)
+	psv.add_child(wrow)
+	var wl := Label.new()
+	wl.text = "Welt"
+	wl.add_theme_font_size_override("font_size", 24)
+	wl.custom_minimum_size.x = 90
+	wrow.add_child(wl)
+	for w in [["mond", "Mond"], ["stadt", "Stadt"]]:
+		var b := _btn(w[1])
+		b.custom_minimum_size.y = 66
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var key: String = w[0]
+		b.pressed.connect(func() -> void: set_world(key))
+		wrow.add_child(b)
+		world_btns[key] = b
+	var sg := GridContainer.new()
+	sg.columns = 2
+	sg.add_theme_constant_override("h_separation", 18)
+	sg.add_theme_constant_override("v_separation", 2)
+	psv.add_child(sg)
+	for d in [["p_size", "Erde: Größe"], ["p_bright", "Erde: Helligkeit"], ["p_az", "Erde: Richtung"], ["p_el", "Erde: Höhe"],
+			["haze", "Dunst"], ["stars", "Sterne"], ["tod", "Tageszeit"], ["sun_az", "Sonnenrichtung"]]:
+		var vb := VBoxContainer.new()
+		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var lb := Label.new()
+		lb.text = d[1]
+		lb.add_theme_font_size_override("font_size", 20)
+		lb.modulate = Color(1, 1, 1, 0.8)
+		vb.add_child(lb)
+		var sl := HSlider.new()
+		sl.min_value = 0.0
+		sl.max_value = 1.0
+		sl.step = 0.005
+		sl.custom_minimum_size = Vector2(0, 48)
+		var key: String = d[0]
+		sl.value_changed.connect(func(v: float) -> void: _sky_slider(key, v))
+		sl.drag_ended.connect(func(_c: bool) -> void: _save())
+		vb.add_child(sl)
+		sg.add_child(vb)
+		sliders[key] = [sl, lb]
+	var sh := Label.new()
+	sh.text = "Tipp: Wisch über den Himmel, um die Erde zu verschieben"
+	sh.add_theme_font_size_override("font_size", 18)
+	sh.modulate = Color(1, 1, 1, 0.55)
+	sh.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	psv.add_child(sh)
+
+
+# ================================================================== Reiter, Deko, Himmel
+
+func _set_tab(t: String) -> void:
+	tab = t
+	placing = ""
+	pal_track.visible = t == "strecke"
+	pal_deco.visible = t == "deko"
+	pal_sky.visible = t == "himmel"
+	tools_bar.visible = t != "himmel"
+	ctx_bar.visible = t == "strecke" and cursor >= 0
+	hlabel.visible = t == "strecke" and cursor >= 0
+	deco_bar.visible = t == "deko" and deco_sel >= 0
+	arrow.visible = t == "strecke" and not (closed and cursor < 0)
+	for k in tab_btns:
+		var b: Button = tab_btns[k]
+		var on: bool = k == t
+		var st := _style(Color(0.93, 0.41, 0.18) if on else Color(0.05, 0.06, 0.1, 0.82), Color(1, 0.7, 0.54) if on else Color(1, 1, 1, 0.25))
+		b.add_theme_stylebox_override("normal", st)
+		b.add_theme_stylebox_override("hover", st)
+		b.add_theme_stylebox_override("focus", st)
+	if t == "deko":
+		_fill_deco_palette()
+		_say("Deko antippen und dann auf die Stelle tippen – sie stellt sich von selbst richtig hin")
+	elif t == "himmel":
+		_sync_sliders()
+		_say("Himmel: Welt, Erde und Licht einstellen")
+	if t != "deko":
+		deco_sel = -1
+		_update_sel_ring()
+	_update_highlights()
+
+
+func _fill_deco_palette() -> void:
+	if deco_grid == null:
+		return
+	for c in deco_grid.get_children():
+		c.queue_free()
+	for id in DecoLib.WORLD[str(sky.get("world", "mond"))]:
+		var b := Control.new()
+		b.set_script(preload("res://builder/deco_button.gd"))
+		b.set("builder", self)
+		b.set("deco_id", id)
+		b.set("active", id == placing)
+		deco_grid.add_child(b)
+
+
+func pick_deco(id: String) -> void:
+	placing = "" if placing == id else id
+	for b in deco_grid.get_children():
+		b.set("active", b.get("deco_id") == placing)
+		b.queue_redraw()
+	if placing != "":
+		_say("Jetzt auf die Stelle tippen, wo %s hin soll" % _deco_article(placing))
+
+
+func _deco_article(id: String) -> String:
+	var nm := str(DecoLib.CAT[id].name)
+	if id in ["rakete", "schuessel", "antenne", "tribuene", "lampe", "werbetafel", "tonne"]:
+		return "die " + nm
+	if id in ["habitat", "hochhaus", "luftschiff"]:
+		return "das " + nm
+	return "der " + nm
+
+
+func _place_deco(id: String, p: Vector3) -> void:
+	_push_undo()
+	decos.append(DecoLib.place(track, id, p))
+	deco_sel = decos.size() - 1
+	_rebuild_decos()
+	_update_deco_bar()
+	_save()
+
+
+func _tap_deco(sp: Vector2) -> void:
+	var p := _screen_to_ground(sp)
+	if placing != "":
+		_place_deco(placing, p)
+		placing = ""
+		for b in deco_grid.get_children():
+			b.set("active", false)
+			b.queue_redraw()
+		return
+	# vorhandene Deko antippen
+	var best := -1
+	var bd := INF
+	for k in decos.size():
+		var xf := DecoLib.resolve(track, decos[k])
+		var rr := float(DecoLib.CAT[decos[k].id].r) * float(decos[k].get("sc", 1.0)) + 6.0
+		var dd := Vector2(xf.origin.x - p.x, xf.origin.z - p.z).length()
+		if dd < rr and dd < bd:
+			bd = dd
+			best = k
+	deco_sel = best
+	_update_sel_ring()
+	_update_deco_bar()
+
+
+func _update_deco_bar() -> void:
+	deco_bar.visible = tab == "deko" and deco_sel >= 0
+	if deco_sel >= 0:
+		var e: Dictionary = decos[deco_sel]
+		deco_lbl.text = "%s · Größe %d %%" % [DecoLib.CAT[e.id].name, roundi(float(e.get("sc", 1.0)) * 100.0)]
+	_update_sel_ring()
+
+
+func deco_turn(dirn: float) -> void:
+	if deco_sel < 0:
+		return
+	_push_undo()
+	decos[deco_sel].rot = float(decos[deco_sel].get("rot", 0.0)) + dirn * PI * 0.25
+	_rebuild_decos()
+	_save()
+
+
+func deco_scale(f: float) -> void:
+	if deco_sel < 0:
+		return
+	_push_undo()
+	decos[deco_sel].sc = clampf(float(decos[deco_sel].get("sc", 1.0)) * f, 0.3, 4.0)
+	_rebuild_decos()
+	_update_deco_bar()
+	_save()
+
+
+func deco_delete() -> void:
+	if deco_sel < 0:
+		_say("Erst eine Deko antippen")
+		return
+	_push_undo()
+	decos.remove_at(deco_sel)
+	deco_sel = -1
+	_rebuild_decos()
+	_update_deco_bar()
+	_save()
+
+
+func _tool_delete() -> void:
+	if tab == "deko":
+		deco_delete()
+	else:
+		delete_piece()
+
+
+func set_world(w: String) -> void:
+	if str(sky.get("world", "")) == w:
+		return
+	_push_undo()
+	sky.world = w
+	_apply_sky()
+	_sync_sliders()
+	_fill_deco_palette()
+	_save()
+	_say("Welt: %s" % ("Mond" if w == "mond" else "Stadt"))
+
+
+func _sky_slider(key: String, v: float) -> void:
+	if _syncing:
+		return
+	sky[key] = v
+	_apply_sky()
+
+
+var _syncing := false
+
+
+func _sync_sliders() -> void:
+	if sliders.is_empty():
+		return
+	_syncing = true
+	var moon := str(sky.get("world", "mond")) == "mond"
+	for k in sliders:
+		(sliders[k][0] as HSlider).value = float(sky.get(k, 0.5))
+		var lb: Label = sliders[k][1]
+		lb.text = lb.text.replace("Erde", "Mond") if not moon else lb.text.replace("Mond", "Erde")
+	for k in world_btns:
+		var b: Button = world_btns[k]
+		var on: bool = k == str(sky.get("world", "mond"))
+		var st := _style(Color(0.93, 0.41, 0.18) if on else Color(0.05, 0.06, 0.1, 0.82), Color(1, 0.7, 0.54) if on else Color(1, 1, 1, 0.25))
+		b.add_theme_stylebox_override("normal", st)
+		b.add_theme_stylebox_override("hover", st)
+		b.add_theme_stylebox_override("focus", st)
+	_syncing = false
 
 
 var msg_lbl: Label
@@ -941,9 +1312,9 @@ func _test_drive() -> void:
 	td.set("embedded", true)
 	td.set("data_override", d)
 	td.set("start_override", 0.0)
+	td.set("skip_env", true)
 	ui.visible = false
 	world.visible = false
-	remove_child(env_node)
 	drive = td
 	add_child(td)
 	td.connect("closed", _end_drive)
@@ -954,7 +1325,6 @@ func _end_drive() -> void:
 		return
 	drive.queue_free()
 	drive = null
-	add_child(env_node)
 	world.visible = true
 	ui.visible = true
 	cam.make_current()
@@ -985,7 +1355,10 @@ func _unhandled_input(e: InputEvent) -> void:
 		elif e.keycode == KEY_RIGHT and cursor >= 0:
 			shift_sel(0.0, STEP_T)
 		elif e.keycode in [KEY_DELETE, KEY_BACKSPACE]:
-			delete_piece()
+			if tab == "deko":
+				deco_delete()
+			else:
+				delete_piece()
 		elif e.keycode == KEY_ESCAPE:
 			_to_menu()
 
@@ -996,7 +1369,7 @@ func _save() -> void:
 	DirAccess.make_dir_recursive_absolute(SAVE_DIR)
 	var f := FileAccess.open(SAVE_FILE, FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"v": 2, "pieces": pieces, "h": mods_h, "t": mods_t}))
+		f.store_string(JSON.stringify({"v": 3, "pieces": pieces, "h": mods_h, "t": mods_t, "decos": decos, "sky": sky}))
 		f.close()
 	if not geo.is_empty():
 		ResourceSaver.save(_make_data(), TRACK_FILE)
@@ -1004,8 +1377,17 @@ func _save() -> void:
 
 func _load() -> void:
 	pieces = EXAMPLE.duplicate()
+	decos = [{"id": "zielbogen", "mode": "track", "off": 6.0, "rot": 0.0, "sc": 1.0},
+		{"id": "tribuene", "mode": "track", "off": 30.0, "side": -1.0, "rot": 0.0, "sc": 1.0},
+		{"id": "schuessel", "mode": "abs", "x": 190.0, "z": -110.0, "rot": 0.0, "sc": 1.0},
+		{"id": "rakete", "mode": "abs", "x": -90.0, "z": -60.0, "rot": 0.0, "sc": 1.0}]
+	sky = {}
 	if FileAccess.file_exists(SAVE_FILE):
 		var j = JSON.parse_string(FileAccess.get_file_as_string(SAVE_FILE))
+		if j is Dictionary and j.get("decos") is Array:
+			decos = (j.decos as Array).duplicate(true)
+		if j is Dictionary and j.get("sky") is Dictionary:
+			sky = (j.sky as Dictionary).duplicate()
 		if j is Dictionary and j.get("pieces") is Array:
 			var ok: Array = []
 			for p in j.pieces:
@@ -1025,22 +1407,90 @@ func _load() -> void:
 
 func _build_env() -> void:
 	env_node = WorldEnvironment.new()
-	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color(0.035, 0.04, 0.06)
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.75, 0.78, 0.9)
-	env.ambient_light_energy = 0.9
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.glow_enabled = true
-	env.glow_intensity = 0.4
-	env_node.environment = env
+	env_node.environment = Environment.new()
 	add_child(env_node)
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-55.0, -30.0, 0.0)
-	sun.light_energy = 1.1
-	sun.light_color = Color(1.0, 0.9, 0.8)
+	sun = DirectionalLight3D.new()
 	add_child(sun)
+	ground = MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(9000, 9000)
+	ground.mesh = pm
+	ground.position = Vector3(0, DecoLib.GROUND_Y, 0)
+	dress.add_child(ground)
+
+
+func _apply_sky() -> void:
+	sky = SkyLib.merged(sky)
+	SkyLib.build(sky, env_node.environment, sun, ground)
+
+
+# Stützen unter angehobener Fahrbahn und Deko an ihren Platz
+func _rebuild_dress() -> void:
+	var L := track.get_length()
+	var xs: Array = []
+	var o := 10.0
+	while o < L:
+		var f := track.frame_at(o)
+		if f.origin.y > 2.5:
+			xs.append(f.origin)
+		o += 22.0
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	var cm := CylinderMesh.new()
+	cm.top_radius = 1.1
+	cm.bottom_radius = 1.5
+	cm.height = 1.0
+	cm.radial_segments = 12
+	var pmat := StandardMaterial3D.new()
+	pmat.albedo_color = Color(0.32, 0.33, 0.36)
+	pmat.metallic = 0.5
+	pmat.roughness = 0.5
+	cm.material = pmat
+	mm.mesh = cm
+	mm.instance_count = xs.size()
+	for k in xs.size():
+		var top: Vector3 = xs[k]
+		var hgt := top.y - 0.6 - DecoLib.GROUND_Y
+		mm.set_instance_transform(k, Transform3D(Basis().scaled(Vector3(1, hgt, 1)), Vector3(top.x, DecoLib.GROUND_Y + hgt * 0.5, top.z)))
+	pillars.multimesh = mm
+	_rebuild_decos()
+
+
+func _rebuild_decos() -> void:
+	for c in deco_root.get_children():
+		c.queue_free()
+	for k in decos.size():
+		var e: Dictionary = decos[k]
+		if not DecoLib.CAT.has(str(e.get("id", ""))):
+			continue
+		if str(e.get("mode", "")) == "track":
+			e.off = clampf(float(e.off), 0.0, maxf(0.0, track.get_length() - 0.1))
+		var w := track.width_at(float(e.get("off", 0.0)))
+		var n := DecoLib.make(e.id, w)
+		n.transform = DecoLib.resolve(track, e)
+		n.set_meta("deco_index", k)
+		deco_root.add_child(n)
+	_update_sel_ring()
+
+
+func _update_sel_ring() -> void:
+	var im := ImmediateMesh.new()
+	if deco_sel >= 0 and deco_sel < decos.size():
+		var e: Dictionary = decos[deco_sel]
+		var xf := DecoLib.resolve(track, e)
+		var rr := float(DecoLib.CAT[e.id].r) * float(e.get("sc", 1.0)) + 2.0
+		im.surface_begin(Mesh.PRIMITIVE_LINES)
+		for k in 48:
+			for kk in [k, k + 1]:
+				var a: float = TAU * kk / 48.0
+				im.surface_add_vertex(xf.origin + Vector3(cos(a) * rr, 0.6, sin(a) * rr))
+		im.surface_end()
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.albedo_color = Color(1.0, 0.6, 0.2)
+		m.no_depth_test = true
+		im.surface_set_material(0, m)
+	sel_ring.mesh = im
 
 
 func _build_grid() -> void:
@@ -1051,7 +1501,7 @@ func _build_grid() -> void:
 	var sh := Shader.new()
 	sh.code = """
 shader_type spatial;
-render_mode unshaded;
+render_mode unshaded, blend_add, depth_draw_never, shadows_disabled;
 uniform float cell = 40.0;
 varying vec3 wp;
 void vertex() { wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
@@ -1063,15 +1513,13 @@ void fragment() {
 	vec2 q5 = (wp.xz + cell * 0.5) / (cell * 5.0);
 	vec2 g5 = abs(fract(q5) - 0.5);
 	float l5 = smoothstep(0.5 - fwidth(q5.x) * 1.5, 0.5, max(g5.x, g5.y));
-	vec3 c = vec3(0.006, 0.008, 0.014);
-	c += vec3(0.02, 0.06, 0.08) * l + vec3(0.05, 0.12, 0.15) * l5;
-	ALBEDO = c;
+	ALBEDO = vec3(0.1, 0.35, 0.45) * l * 0.6 + vec3(0.2, 0.55, 0.65) * l5 * 0.6;
 }
 """
 	var m := ShaderMaterial.new()
 	m.shader = sh
 	mi.material_override = m
-	mi.position = Vector3(0, -0.4, 0)
+	mi.position = Vector3(0, DecoLib.GROUND_Y + 0.05, 0)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	world.add_child(mi)
 

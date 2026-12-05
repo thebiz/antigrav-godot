@@ -37,11 +37,13 @@ var respawns := 0
 var embedded := false                 # im Spiel eingebettet statt eigenes Programm
 var data_override: AGTrackData        # Strecke direkt übergeben (statt aus der Datei)
 var start_override := -1.0
+var skip_env := false                 # Himmel/Boden kommen von außen (Baukasten)
 var _tb := {}                         # Bildschirm-Steuerung
 
 
 func _ready() -> void:
-	_build_env()
+	if not skip_env:
+		_build_env()
 	var data: AGTrackData
 	var ship_path := DEFAULT_SHIP
 	var cfg := ConfigFile.new()
@@ -66,7 +68,10 @@ func _ready() -> void:
 		min_y = minf(min_y, data.curve.get_point_position(i).y)
 	if min_y == INF:
 		min_y = 0.0
-	_build_ground(min_y - 25.0)
+	if not skip_env:
+		_build_ground(min_y - 25.0)
+	else:
+		min_y = minf(min_y, -0.6)
 
 	glider = AGGlider.new()
 	glider.name = "Glider"

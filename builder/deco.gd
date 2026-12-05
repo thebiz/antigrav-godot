@@ -1,0 +1,328 @@
+extends RefCounted
+## Deko für den Strecken-Baukasten: Katalog je Welt, Modelle bauen, automatisch richtig hinstellen.
+## Regeln: "road" = auf der Fahrbahn (sonst Boden) · "arch" = über die Fahrbahn · "side" = neben die Fahrbahn,
+## zur Strecke gedreht · "ground" = auf den Boden, zur Strecke gedreht · "air" = schwebt (Luftschiff)
+
+const GROUND_Y := -0.6
+
+const CAT := {
+	"rakete": {"name": "Rakete", "rule": "ground", "glb": "res://moon/saturn5.glb", "h": 70.0, "r": 7.0},
+	"schuessel": {"name": "Schüssel", "rule": "ground", "glb": "res://moon/dish70.glb", "h": 24.0, "r": 12.0},
+	"habitat": {"name": "Habitat", "rule": "ground", "glb": "res://moon/habitat.glb", "h": 7.0, "r": 9.0},
+	"antenne": {"name": "Antenne", "rule": "ground", "h": 26.0, "r": 3.0},
+	"felsen": {"name": "Felsen", "rule": "ground", "h": 5.0, "r": 5.0},
+	"tribuene": {"name": "Tribüne", "rule": "side", "h": 9.0, "r": 16.0},
+	"zielbogen": {"name": "Zielbogen", "rule": "arch", "h": 10.0, "r": 4.0},
+	"lampe": {"name": "Lampe", "rule": "side", "h": 10.0, "r": 1.0},
+	"werbetafel": {"name": "Werbetafel", "rule": "side", "h": 9.0, "r": 6.0},
+	"tonne": {"name": "Tonne", "rule": "road", "glb": "res://city/barrel.glb", "h": 1.5, "r": 0.8, "solid": true},
+	"kegel": {"name": "Kegel", "rule": "road", "glb": "res://city/cone.glb", "h": 1.0, "r": 0.5, "solid": true},
+	"baum": {"name": "Baum", "rule": "ground", "h": 12.0, "r": 4.0},
+	"hochhaus": {"name": "Hochhaus", "rule": "ground", "h": 60.0, "r": 12.0},
+	"luftschiff": {"name": "Luftschiff", "rule": "air", "glb": "res://city/blimp.glb", "h": 12.0, "r": 20.0},
+}
+const WORLD := {
+	"mond": ["rakete", "schuessel", "habitat", "antenne", "felsen", "tribuene", "zielbogen", "lampe", "tonne", "kegel"],
+	"stadt": ["baum", "hochhaus", "tribuene", "zielbogen", "lampe", "werbetafel", "tonne", "kegel", "luftschiff", "felsen"],
+}
+
+static var _mats := {}
+
+
+static func _mat(key: String) -> Material:
+	if _mats.has(key):
+		return _mats[key]
+	var m := StandardMaterial3D.new()
+	match key:
+		"metal":
+			m.albedo_color = Color(0.55, 0.57, 0.6)
+			m.metallic = 0.7
+			m.roughness = 0.35
+		"dark":
+			m.albedo_color = Color(0.12, 0.13, 0.15)
+			m.metallic = 0.4
+			m.roughness = 0.5
+		"seat":
+			m.albedo_color = Color(0.22, 0.24, 0.3)
+			m.roughness = 0.7
+		"neon_c":
+			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			m.albedo_color = Color(0.35, 0.95, 1.0) * 1.6
+		"neon_m":
+			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			m.albedo_color = Color(1.0, 0.35, 0.85) * 1.6
+		"lamp":
+			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			m.albedo_color = Color(1.0, 0.85, 0.6) * 2.0
+		"red":
+			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			m.albedo_color = Color(1.0, 0.15, 0.1) * 2.0
+		"rock":
+			if ResourceLoader.exists("res://tex/moon_rock.jpg"):
+				m.albedo_texture = load("res://tex/moon_rock.jpg")
+			m.albedo_color = Color(0.6, 0.58, 0.55)
+			m.roughness = 0.95
+			m.uv1_triplanar = true
+		"bark":
+			m.albedo_color = Color(0.25, 0.17, 0.1)
+			m.roughness = 0.9
+		"leaf":
+			m.albedo_color = Color(0.16, 0.36, 0.14)
+			m.roughness = 0.85
+		"crowd":
+			m.albedo_color = Color(0.9, 0.5, 0.25)
+			m.roughness = 0.8
+		"board":
+			m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			m.albedo_color = Color(0.08, 0.06, 0.12)
+		"window":
+			var sm := ShaderMaterial.new()
+			var sh := Shader.new()
+			sh.code = """
+shader_type spatial;
+varying vec3 lp;
+void vertex() { lp = VERTEX; }
+void fragment() {
+	vec2 g = vec2(lp.x + lp.z, lp.y);
+	vec2 c = floor(g / vec2(2.4, 3.2));
+	vec2 f = fract(g / vec2(2.4, 3.2));
+	float win = step(0.2, f.x) * step(f.x, 0.8) * step(0.25, f.y) * step(f.y, 0.75);
+	float on = step(0.55, fract(sin(dot(c, vec2(12.9898, 78.233))) * 43758.5453));
+	ALBEDO = vec3(0.08, 0.09, 0.11);
+	ROUGHNESS = 0.4;
+	METALLIC = 0.5;
+	EMISSION = vec3(1.0, 0.8, 0.5) * win * on * 1.4;
+}
+"""
+			sm.shader = sh
+			_mats[key] = sm
+			return sm
+	_mats[key] = m
+	return m
+
+
+static func _mi(mesh: Mesh, mat: Material, pos: Vector3, rot := Vector3.ZERO, scl := Vector3.ONE) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.position = pos
+	mi.rotation = rot
+	mi.scale = scl
+	return mi
+
+
+static func _box(sz: Vector3) -> BoxMesh:
+	var b := BoxMesh.new()
+	b.size = sz
+	return b
+
+
+static func _cyl(r0: float, r1: float, h: float) -> CylinderMesh:
+	var c := CylinderMesh.new()
+	c.top_radius = r0
+	c.bottom_radius = r1
+	c.height = h
+	c.radial_segments = 16
+	return c
+
+
+static func _aabb(root: Node3D) -> AABB:
+	var bb := AABB()
+	var first := true
+	for mi in root.find_children("*", "MeshInstance3D", true, false):
+		var xf := Transform3D.IDENTITY
+		var n: Node = mi
+		while n != null and n != root:
+			if n is Node3D:
+				xf = (n as Node3D).transform * xf
+			n = n.get_parent()
+		var a: AABB = xf * (mi as MeshInstance3D).get_aabb()
+		bb = a if first else bb.merge(a)
+		first = false
+	return bb
+
+
+## Modell bauen: Unterkante bei y = 0, Mitte bei x = z = 0, Vorderseite zeigt nach −Z.
+## w = Fahrbahnbreite (für den Zielbogen)
+static func make(id: String, w: float = 16.0) -> Node3D:
+	var c: Dictionary = CAT[id]
+	var root := Node3D.new()
+	root.name = id
+	if c.has("glb") and ResourceLoader.exists(c.glb):
+		var n: Node3D = load(c.glb).instantiate()
+		var holder := Node3D.new()
+		holder.add_child(n)
+		var bb := _aabb(holder)
+		var s := float(c.h) / maxf(0.01, bb.size.y)
+		if id == "luftschiff":
+			s = 40.0 / maxf(0.01, maxf(bb.size.x, bb.size.z))
+		n.scale = Vector3.ONE * s
+		n.position = -Vector3(bb.get_center().x, bb.position.y, bb.get_center().z) * s
+		root.add_child(holder)
+	else:
+		match id:
+			"antenne":
+				root.add_child(_mi(_cyl(0.25, 0.7, 26.0), _mat("metal"), Vector3(0, 13, 0)))
+				for k in 3:
+					var a := k * TAU / 3.0
+					root.add_child(_mi(_cyl(1.4, 0.2, 0.6), _mat("metal"), Vector3(cos(a) * 0.9, 16.0 + k * 3.0, sin(a) * 0.9), Vector3(0, 0, PI * 0.5)))
+				var sp := SphereMesh.new()
+				sp.radius = 0.5
+				sp.height = 1.0
+				root.add_child(_mi(sp, _mat("red"), Vector3(0, 26.3, 0)))
+			"felsen":
+				var sp := SphereMesh.new()
+				sp.radius = 3.0
+				sp.height = 4.6
+				sp.radial_segments = 9
+				sp.rings = 6
+				root.add_child(_mi(sp, _mat("rock"), Vector3(0, 1.4, 0), Vector3(0.2, 0.7, 0.1), Vector3(1.4, 1.0, 1.1)))
+				root.add_child(_mi(sp, _mat("rock"), Vector3(2.6, 0.8, 1.2), Vector3(0.5, 1.7, 0.3), Vector3(0.6, 0.55, 0.7)))
+			"tribuene":
+				# Stufen steigen nach hinten (+Z) an, Vorderkante bei z = 0
+				for k in 6:
+					root.add_child(_mi(_box(Vector3(30, 1.2 * (k + 1), 2.0)), _mat("seat"), Vector3(0, 0.6 * (k + 1), 1.0 + 2.0 * k)))
+					var crowd := _mi(_box(Vector3(28, 0.8, 0.6)), _mat("crowd"), Vector3(0, 1.2 * (k + 1) + 0.4, 1.4 + 2.0 * k))
+					root.add_child(crowd)
+				root.add_child(_mi(_box(Vector3(32, 0.4, 14)), _mat("dark"), Vector3(0, 9.6, 6.0), Vector3(-0.12, 0, 0)))
+				for x in [-15.5, 15.5]:
+					root.add_child(_mi(_box(Vector3(0.5, 9.6, 0.5)), _mat("metal"), Vector3(x, 4.8, 12.5)))
+				root.add_child(_mi(_box(Vector3(30, 0.15, 0.15)), _mat("neon_c"), Vector3(0, 9.3, -0.8)))
+			"zielbogen":
+				var half := w * 0.5 + 1.5
+				for sd in [-1.0, 1.0]:
+					root.add_child(_mi(_box(Vector3(1.2, 10.0, 1.2)), _mat("metal"), Vector3(sd * half, 5.0, 0)))
+					root.add_child(_mi(_box(Vector3(0.15, 9.0, 0.15)), _mat("neon_c" if sd < 0 else "neon_m"), Vector3(sd * (half - 0.7), 5.0, -0.65)))
+				root.add_child(_mi(_box(Vector3(half * 2.0 + 1.2, 2.2, 1.0)), _mat("dark"), Vector3(0, 10.6, 0)))
+				root.add_child(_mi(_box(Vector3(half * 2.0, 0.18, 0.15)), _mat("neon_c"), Vector3(0, 9.5, -0.55)))
+				var lb := Label3D.new()
+				lb.text = "START · ZIEL"
+				lb.font_size = 96
+				lb.pixel_size = 0.012
+				lb.position = Vector3(0, 10.6, 0.52)   # Anfahrtsseite (+Z)
+				lb.modulate = Color(1, 0.8, 0.55)
+				lb.outline_size = 0
+				lb.double_sided = false
+				root.add_child(lb)
+				var lb2 := lb.duplicate() as Label3D
+				lb2.rotation.y = PI
+				lb2.position.z = -0.52
+				root.add_child(lb2)
+			"lampe":
+				root.add_child(_mi(_cyl(0.15, 0.25, 10.0), _mat("metal"), Vector3(0, 5, 0)))
+				root.add_child(_mi(_box(Vector3(0.25, 0.25, 3.0)), _mat("metal"), Vector3(0, 9.9, -1.4)))
+				root.add_child(_mi(_box(Vector3(0.7, 0.2, 1.4)), _mat("lamp"), Vector3(0, 9.7, -2.6)))
+			"werbetafel":
+				for x in [-3.5, 3.5]:
+					root.add_child(_mi(_box(Vector3(0.4, 5.0, 0.4)), _mat("metal"), Vector3(x, 2.5, 0.3)))
+				root.add_child(_mi(_box(Vector3(11, 4.6, 0.4)), _mat("board"), Vector3(0, 6.6, 0)))
+				root.add_child(_mi(_box(Vector3(11.2, 0.15, 0.15)), _mat("neon_m"), Vector3(0, 8.95, -0.25)))
+				root.add_child(_mi(_box(Vector3(11.2, 0.15, 0.15)), _mat("neon_m"), Vector3(0, 4.25, -0.25)))
+				var lb := Label3D.new()
+				lb.text = "ΛNTIGRΛV"
+				lb.font_size = 110
+				lb.pixel_size = 0.016
+				lb.position = Vector3(0, 6.6, -0.22)
+				lb.rotation.y = PI
+				lb.double_sided = false
+				lb.modulate = Color(0.5, 0.95, 1.0)
+				root.add_child(lb)
+			"baum":
+				root.add_child(_mi(_cyl(0.35, 0.55, 5.0), _mat("bark"), Vector3(0, 2.5, 0)))
+				var sp := SphereMesh.new()
+				sp.radius = 3.0
+				sp.height = 5.5
+				sp.radial_segments = 10
+				sp.rings = 6
+				root.add_child(_mi(sp, _mat("leaf"), Vector3(0, 7.0, 0)))
+				root.add_child(_mi(sp, _mat("leaf"), Vector3(1.2, 9.4, 0.4), Vector3.ZERO, Vector3(0.7, 0.7, 0.7)))
+				root.add_child(_mi(sp, _mat("leaf"), Vector3(-1.0, 8.6, -0.8), Vector3.ZERO, Vector3(0.75, 0.75, 0.75)))
+			"hochhaus":
+				root.add_child(_mi(_box(Vector3(18, 60, 18)), _mat("window"), Vector3(0, 30, 0)))
+				root.add_child(_mi(_box(Vector3(18.4, 0.3, 0.3)), _mat("neon_c"), Vector3(0, 60.1, -9.1)))
+				var sp := SphereMesh.new()
+				sp.radius = 0.5
+				sp.height = 1.0
+				root.add_child(_mi(sp, _mat("red"), Vector3(0, 61, 0)))
+	if c.get("solid", false):
+		var body := StaticBody3D.new()
+		var cs := CollisionShape3D.new()
+		var cyl := CylinderShape3D.new()
+		cyl.radius = float(c.r)
+		cyl.height = float(c.h)
+		cs.shape = cyl
+		cs.position.y = float(c.h) * 0.5
+		body.add_child(cs)
+		root.add_child(body)
+	for g in root.find_children("*", "GeometryInstance3D", true, false):
+		if float(c.h) < 3.0:
+			(g as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return root
+
+
+## Eintrag für eine abgelegte Deko erzeugen (Position auf der Strecke oder frei auf dem Boden)
+static func place(track: AGTrack, id: String, p: Vector3) -> Dictionary:
+	var c: Dictionary = CAT[id]
+	var rule: String = c.rule
+	var e := {"id": id, "rot": 0.0, "sc": 1.0}
+	var off := track.closest_offset(p)
+	var f := track.frame_at(off)
+	var hw := track.width_at(off) * 0.5
+	var lat := (p - f.origin).dot(f.basis.x)
+	match rule:
+		"road":
+			if absf(lat) < hw + 1.0:
+				e.merge({"mode": "track", "off": off, "lat": clampf(lat / hw, -0.85, 0.85)})
+			else:
+				e.merge({"mode": "abs", "x": p.x, "z": p.z})
+		"arch":
+			e.merge({"mode": "track", "off": off})
+		"side":
+			e.merge({"mode": "track", "off": off, "side": 1.0 if lat >= 0.0 else -1.0})
+		_:
+			var q := p
+			var need := hw + 3.0 + float(c.r)
+			if absf(lat) < need and rule != "air":
+				q = p + f.basis.x * ((need if lat >= 0.0 else -need) - lat)   # nicht auf die Fahrbahn stellen
+			e.merge({"mode": "abs", "x": q.x, "z": q.z})
+	return e
+
+
+## Wo und wie die Deko steht (wird bei jeder Streckenänderung neu berechnet)
+static func resolve(track: AGTrack, e: Dictionary) -> Transform3D:
+	var c: Dictionary = CAT[e.id]
+	var rule: String = c.rule
+	var sc := float(e.get("sc", 1.0))
+	var rot := Basis(Vector3.UP, float(e.get("rot", 0.0)))
+	if str(e.get("mode", "abs")) == "track" and track.get_length() > 0.0:
+		var off := float(e.off)
+		var f := track.frame_at(off)
+		var hw := track.width_at(off) * 0.5
+		var fwd := -f.basis.z
+		var fh := Vector3(fwd.x, 0, fwd.z).normalized()
+		var rh := Vector3(f.basis.x.x, 0, f.basis.x.z).normalized()
+		match rule:
+			"road":
+				var pos := f.origin + f.basis.x * float(e.get("lat", 0.0)) * hw
+				return Transform3D((f.basis * rot).scaled(Vector3.ONE * sc), pos)
+			"arch":
+				return Transform3D(Basis.looking_at(fh, Vector3.UP) * rot, f.origin)
+			"side":
+				var sd := float(e.get("side", 1.0))
+				var dist := hw + 3.0 + (2.0 if e.id == "tribuene" else 0.0)
+				var pos := f.origin + rh * sd * dist
+				pos.y = maxf(GROUND_Y, f.origin.y - 0.6) if f.origin.y < 2.0 else GROUND_Y
+				var face := Basis.looking_at(-rh * sd, Vector3.UP)
+				return Transform3D((face * rot).scaled(Vector3.ONE * sc), pos)
+	var p := Vector3(float(e.get("x", 0.0)), GROUND_Y, float(e.get("z", 0.0)))
+	if rule == "air":
+		p.y = 55.0
+	# zur Strecke drehen
+	var face := Basis()
+	if track.get_length() > 0.0:
+		var f2 := track.frame_at(track.closest_offset(p))
+		var to := f2.origin - p
+		to.y = 0.0
+		if to.length() > 0.5:
+			face = Basis.looking_at(to.normalized(), Vector3.UP)
+	return Transform3D((face * rot).scaled(Vector3.ONE * sc), p)
