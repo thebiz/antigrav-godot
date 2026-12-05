@@ -77,6 +77,9 @@ var _last_tap_t := -10.0
 var _last_tap_p := Vector2.ZERO
 var preview := {}             # Vorschau beim Ziehen: {"at": Index, "id": Teil, "ok": bool}
 var drive: Node = null
+var stop_mark: Node3D = null    # „Hier angehalten“-Markierung nach der Testfahrt
+var stop_off := -1.0            # genaue Stelle (Strecken-Meter), an der die letzte Testfahrt endete
+var stop_piece := -1
 var music: AudioStreamPlayer
 var _touch := {}              # aktive Finger
 var _press_pos := Vector2.ZERO
@@ -358,6 +361,8 @@ func _make_data() -> AGTrackData:
 # ================================================================== Bearbeiten
 
 func _push_undo() -> void:
+	stop_off = -1.0   # Strecke ändert sich: die gemerkte Haltestelle passt nicht mehr genau
+	_clear_stop_mark()
 	undo_stack.append([pieces.duplicate(), cursor, sel_a, mods_h.duplicate(), mods_t.duplicate(), decos.duplicate(true), sky.duplicate(), start_piece, mods_tun.duplicate()])
 	if undo_stack.size() > 100:
 		undo_stack.pop_front()
@@ -1549,7 +1554,11 @@ func _test_drive() -> void:
 	# Ist ein Teil markiert, startet die Testfahrt genau dort – so musst du nicht jedes Mal die ganze Runde fahren
 	var so := 0.0
 	if cursor >= 0 and sel_a >= 0 and sel_a < geo.size():
-		so = maxf(0.0, d.curve.get_closest_offset(geo[sel_a].E) - 15.0)
+		if stop_off >= 0.0 and sel_a == stop_piece and cursor == stop_piece:
+			so = maxf(0.0, stop_off - 10.0)   # genau da weiter, wo du angehalten hast
+		else:
+			so = maxf(0.0, d.curve.get_closest_offset(geo[sel_a].E) - 15.0)
+	_clear_stop_mark()
 	td.set("start_override", so)
 	td.set("skip_env", true)
 	ui.visible = false
@@ -1585,6 +1594,14 @@ func _drive_pickups(dt: float) -> void:
 func _end_drive() -> void:
 	if drive == null:
 		return
+	var gl = drive.get("glider")
+	var has_stop := false
+	var gp := Vector3.ZERO
+	var fwd := Vector3.FORWARD
+	if gl != null and is_instance_valid(gl):
+		gp = (gl as Node3D).global_position
+		fwd = -(gl as Node3D).global_basis.z
+		has_stop = true
 	drive.queue_free()
 	drive = null
 	_pick_cd.clear()
@@ -1593,6 +1610,93 @@ func _end_drive() -> void:
 	world.visible = true
 	ui.visible = true
 	cam.make_current()
+	if has_stop:
+		_show_stop(gp, fwd)
+
+
+# Nach der Testfahrt: genau dort hinschauen, wo du angehalten hast, und das Teil dort markieren
+func _show_stop(gp: Vector3, fwd: Vector3) -> void:
+	var best := -1
+	var bd := INF
+	for i in geo.size():
+		var g: Dictionary = geo[i]
+		var pts: Array = [g.E]
+		for sg in g.segs:
+			pts.append(sg.pos)
+		for k in pts.size() - 1:
+			var a: Vector3 = pts[k]
+			var b: Vector3 = pts[k + 1]
+			for t in [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]:
+				var dd := a.lerp(b, t).distance_to(gp)
+				if dd < bd:
+					bd = dd
+					best = i
+	if best < 0:
+		return
+	if tab != "strecke":
+		_set_tab("strecke")
+	cursor = best
+	sel_a = best
+	stop_piece = best
+	stop_off = track.closest_offset(gp)
+	_update_highlights()
+	# Kamera dorthin, in 3D von hinten in Fahrtrichtung
+	cam_center = Vector3(gp.x, 0.0, gp.z)
+	cam_size = 220.0
+	var fh := Vector3(fwd.x, 0.0, fwd.z)
+	if fh.length() > 0.1:
+		fh = fh.normalized()
+		cam_yaw = atan2(-fh.x, -fh.z)
+	# Markierung: Leuchtpfeil in Fahrtrichtung + Schild
+	_clear_stop_mark()
+	stop_mark = Node3D.new()
+	stop_mark.name = "StopMark"
+	add_child(stop_mark)
+	var f := track.frame_at(stop_off)
+	stop_mark.global_transform = Transform3D(f.basis, f.origin + f.basis.y * 0.6)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(1.0, 0.85, 0.2)
+	mat.no_depth_test = true
+	mat.render_priority = 10
+	var arrow_m := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.0
+	cm.bottom_radius = 5.0
+	cm.height = 11.0
+	cm.radial_segments = 3
+	arrow_m.mesh = cm
+	arrow_m.material_override = mat
+	arrow_m.rotation = Vector3(-PI * 0.5, 0, 0)   # Spitze zeigt in Fahrtrichtung (-Z)
+	arrow_m.scale = Vector3(1, 1, 0.25)
+	stop_mark.add_child(arrow_m)
+	var pin := MeshInstance3D.new()
+	var pm := CylinderMesh.new()
+	pm.top_radius = 0.35
+	pm.bottom_radius = 0.35
+	pm.height = 14.0
+	pin.mesh = pm
+	pin.material_override = mat
+	pin.position = Vector3(0, 7.0, 0)
+	stop_mark.add_child(pin)
+	var lb := Label3D.new()
+	lb.text = "Hier angehalten"
+	lb.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lb.no_depth_test = true
+	lb.fixed_size = true
+	lb.pixel_size = 0.0011
+	lb.font_size = 40
+	lb.outline_size = 12
+	lb.modulate = Color(1.0, 0.9, 0.3)
+	lb.position = Vector3(0, 15.5, 0)
+	stop_mark.add_child(lb)
+	_say("Hier hast du angehalten – %s ist markiert. Testfahrt geht genau hier weiter" % PIECES[pieces[best]].name)
+
+
+func _clear_stop_mark() -> void:
+	if stop_mark != null and is_instance_valid(stop_mark):
+		stop_mark.queue_free()
+	stop_mark = null
 
 
 func _to_menu() -> void:
