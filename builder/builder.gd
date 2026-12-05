@@ -227,6 +227,22 @@ func _chain(list: Array, mh: Array = [], mt: Array = []) -> Dictionary:
 		cur = g.next
 	var n := list.size()
 	var cl: bool = n > 1 and cur.c == Vector2i.ZERO and cur.h == 0 and cur.l == 0
+	# Zwei Kurven in dieselbe Richtung hintereinander: die Neigung bleibt an der Nahtstelle erhalten.
+	# Sonst ginge sie dort kurz auf null zurück – das gab den „Hubbel“ zwischen zwei Steilkurven.
+	for i in n:
+		var j := i + 1
+		if j >= n:
+			if not cl:
+				continue
+			j = 0
+		var pa: Dictionary = PIECES[list[i]]
+		var pb: Dictionary = PIECES[list[j]]
+		if str(pa.kind) == "turn" and str(pb.kind) == "turn" and int(pa.d) == int(pb.d):
+			var bank := minf(float(pa.bank), float(pb.bank)) * int(pa.d)
+			var gs: Array = out[i].segs
+			gs[gs.size() - 1].tilt = deg_to_rad(bank)
+			if j == 0:
+				out[0].tilt_base = deg_to_rad(bank)
 	# Höhe und Neigung je Teil: an den Nahtstellen gewinnt das „stärkere“ Nachbarteil – so werden die Teile
 	# vor und hinter einer angehobenen Strecke zu sanften Auffahrten, die Markierung selbst bleibt eben
 	var mH := func(k: int) -> float: return float(mh[k]) if k >= 0 and k < mh.size() else 0.0
@@ -247,7 +263,7 @@ func _chain(list: Array, mh: Array = [], mt: Array = []) -> Dictionary:
 		var g: Dictionary = out[i]
 		var ns: int = g.segs.size()
 		g.E = (g.E as Vector3) + Vector3.UP * float(JH[i])
-		g.tilt0 = deg_to_rad(float(JT[i]))
+		g.tilt0 = deg_to_rad(float(JT[i])) + float(g.get("tilt_base", 0.0))
 		for k in ns:
 			var f := float(k + 1) / ns
 			var sg: Dictionary = g.segs[k]

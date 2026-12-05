@@ -27,6 +27,7 @@ var speed := 0.0
 var wall_hit := 0.0
 var ext_input := {}   # Eingaben von Bildschirmknöpfen: thr, brk, steer (−1…1), air
 var air_t := 0.0
+var steer_in := 0.0
 var _model: Node3D
 var _jets: Array[MeshInstance3D] = []
 
@@ -152,6 +153,10 @@ func _physics_process(dt: float) -> void:
 		brk = 0.0
 	if _key(KEY_R):
 		respawn_requested.emit()
+	# Lenken weich einblenden: Tasten und Handy-Flächen sind nur an/aus, sonst zuckt der Gleiter
+	if not has_meta("autopilot"):
+		steer_in = move_toward(steer_in, st, dt * (5.0 if absf(st) > absf(steer_in) else 8.0))
+		st = steer_in
 
 	# --- Boden suchen: Strahl entlang der eigenen Hochachse
 	var space := get_world_3d().direct_space_state
