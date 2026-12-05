@@ -6,6 +6,8 @@ extends RefCounted
 const GROUND_Y := -0.6
 
 const CAT := {
+	"boostpad": {"name": "Boost", "rule": "onroad", "h": 0.2, "r": 3.0},
+	"waffe": {"name": "Waffen", "rule": "onroad", "h": 7.0, "r": 1.6},
 	"rakete": {"name": "Rakete", "rule": "ground", "glb": "res://moon/saturn5.glb", "h": 70.0, "r": 7.0},
 	"schuessel": {"name": "Schüssel", "rule": "ground", "glb": "res://moon/dish70.glb", "h": 24.0, "r": 12.0},
 	"habitat": {"name": "Habitat", "rule": "ground", "glb": "res://moon/habitat.glb", "h": 7.0, "r": 9.0},
@@ -22,8 +24,8 @@ const CAT := {
 	"luftschiff": {"name": "Luftschiff", "rule": "air", "glb": "res://city/blimp.glb", "h": 12.0, "r": 20.0},
 }
 const WORLD := {
-	"mond": ["rakete", "schuessel", "habitat", "antenne", "felsen", "tribuene", "zielbogen", "lampe", "tonne", "kegel"],
-	"stadt": ["baum", "hochhaus", "tribuene", "zielbogen", "lampe", "werbetafel", "tonne", "kegel", "luftschiff", "felsen"],
+	"mond": ["boostpad", "waffe", "rakete", "schuessel", "habitat", "antenne", "felsen", "tribuene", "zielbogen", "lampe", "tonne", "kegel"],
+	"stadt": ["boostpad", "waffe", "baum", "hochhaus", "tribuene", "zielbogen", "lampe", "werbetafel", "tonne", "kegel", "luftschiff", "felsen"],
 }
 
 static var _mats := {}
@@ -161,6 +163,10 @@ static func make(id: String, w: float = 16.0) -> Node3D:
 		root.add_child(holder)
 	else:
 		match id:
+			"boostpad":
+				pass   # das Leuchtfeld baut die Strecke selbst (wie im Spiel, mit Schub beim Drüberfahren)
+			"waffe":
+				root.add_child(_pillar())
 			"antenne":
 				root.add_child(_mi(_cyl(0.25, 0.7, 26.0), _mat("metal"), Vector3(0, 13, 0)))
 				for k in 3:
@@ -260,6 +266,55 @@ static func make(id: String, w: float = 16.0) -> Node3D:
 	return root
 
 
+# Waffensäule wie im Spiel: schillernde Lichtsäule mit zwei springenden Ringen
+static func _pillar() -> Node3D:
+	var n := Node3D.new()
+	var beam := CylinderMesh.new()
+	beam.top_radius = 0.9
+	beam.bottom_radius = 0.9
+	beam.height = 7.0
+	beam.cap_top = false
+	beam.cap_bottom = false
+	var bm := ShaderMaterial.new()
+	var bs := Shader.new()
+	bs.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never, shadows_disabled;
+void fragment() {
+	vec3 c = 0.5 + 0.5 * cos(6.2832 * (UV.x + TIME * 0.3 + vec3(0.0, 0.33, 0.67)));
+	float v = 1.0 - UV.y;
+	ALBEDO = c * 0.7 * pow(v, 1.5) * (0.7 + 0.3 * sin(TIME * 5.0 + UV.y * 12.0));
+}
+"""
+	bm.shader = bs
+	n.add_child(_mi(beam, bm, Vector3(0, 3.5, 0)))
+	var rs := Shader.new()
+	rs.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never, shadows_disabled;
+uniform float wh = 1.0;
+void vertex() {
+	float u = fract(TIME * 0.35);
+	float tri = 1.0 - abs(1.0 - 2.0 * u);
+	VERTEX.y += wh * (-3.0 + 3.0 * tri * tri * (3.0 - 2.0 * tri)) + 3.5;
+}
+void fragment() {
+	ALBEDO = mix(vec3(1.0), 0.5 + 0.5 * cos(6.2832 * (TIME * 0.3 + vec3(0.0, 0.33, 0.67))), 0.55) * 2.2;
+}
+"""
+	for wh in [1.0, -1.0]:
+		var tm := TorusMesh.new()
+		tm.inner_radius = 1.05
+		tm.outer_radius = 1.3
+		tm.rings = 32
+		tm.ring_segments = 6
+		var rm := ShaderMaterial.new()
+		rm.shader = rs
+		rm.set_shader_parameter("wh", wh)
+		n.add_child(_mi(tm, rm, Vector3.ZERO))
+	return n
+
+
 ## Eintrag für eine abgelegte Deko erzeugen (Position auf der Strecke oder frei auf dem Boden)
 static func place(track: AGTrack, id: String, p: Vector3) -> Dictionary:
 	var c: Dictionary = CAT[id]
@@ -270,6 +325,8 @@ static func place(track: AGTrack, id: String, p: Vector3) -> Dictionary:
 	var hw := track.width_at(off) * 0.5
 	var lat := (p - f.origin).dot(f.basis.x)
 	match rule:
+		"onroad":
+			e.merge({"mode": "track", "off": off, "lat": clampf(lat / hw, -0.8, 0.8)})
 		"road":
 			if absf(lat) < hw + 1.0:
 				e.merge({"mode": "track", "off": off, "lat": clampf(lat / hw, -0.85, 0.85)})
@@ -302,7 +359,7 @@ static func resolve(track: AGTrack, e: Dictionary) -> Transform3D:
 		var fh := Vector3(fwd.x, 0, fwd.z).normalized()
 		var rh := Vector3(f.basis.x.x, 0, f.basis.x.z).normalized()
 		match rule:
-			"road":
+			"road", "onroad":
 				var pos := f.origin + f.basis.x * float(e.get("lat", 0.0)) * hw
 				return Transform3D((f.basis * rot).scaled(Vector3.ONE * sc), pos)
 			"arch":

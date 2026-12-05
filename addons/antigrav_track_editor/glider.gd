@@ -167,6 +167,9 @@ func _physics_process(dt: float) -> void:
 	q.exclude = [get_rid()]
 	q.collide_with_areas = false
 	var hit := space.intersect_ray(q)
+	# Banden/Wände sind kein Boden: sonst richtet sich der Gleiter an der Wand auf und bleibt hängen
+	if not hit.is_empty() and (hit.normal as Vector3).dot(up_dir) < 0.55:
+		hit = {}
 	grounded = not hit.is_empty()
 	var vn := velocity.dot(up_dir)
 	if grounded:
@@ -220,9 +223,19 @@ func _physics_process(dt: float) -> void:
 	wall_hit = maxf(0.0, wall_hit - dt)
 	for i in get_slide_collision_count():
 		var c := get_slide_collision(i)
-		if absf(c.get_normal().dot(up_dir)) < 0.6:
+		var wn := c.get_normal()
+		if absf(wn.dot(up_dir)) < 0.6:
 			velocity *= 0.985   # Bande: etwas Tempo kostet's
 			wall_hit = 0.25
+			# an der Bande entlang lenken statt hängen zu bleiben
+			var f0 := -global_transform.basis.z
+			var into := f0.dot(wn)
+			if into < 0.0:
+				var f1 := (f0 - wn * into * 1.15)
+				f1 = (f1 - up_dir * f1.dot(up_dir)).normalized()
+				if f1.length_squared() > 0.5:
+					global_transform.basis = Basis.looking_at(f0.slerp(f1, 0.6).normalized(), up_dir)
+				velocity += wn * 4.0
 	speed = velocity.dot(fwd)
 
 	# --- Optik: in die Kurve legen, Düsen

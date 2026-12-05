@@ -69,6 +69,9 @@ var cam_yaw := 0.6
 var cam_pitch := 0.69         # Blickwinkel von oben in der 3D-Ansicht
 var _ang := 0.0               # Winkel zwischen zwei Fingern (Drehen)
 var _mid := Vector2.ZERO      # Mitte zwischen zwei Fingern (Kippen)
+var swap_mode := false       # „Tauschen“: Teile-Knopf ersetzt die markierten Teile
+var swap_btns := {}
+var _pick_cd := {}            # Waffensäulen: kurz weg nach dem Einsammeln
 var start_piece := 0          # an welchem Teil Start und Ziel liegen (nur beim Rundkurs verschiebbar)
 var _last_tap_t := -10.0
 var _last_tap_p := Vector2.ZERO
@@ -141,6 +144,7 @@ func _ready() -> void:
 	_rebuild()
 	_fit_view()
 	_set_tab("strecke")
+	set_swap(false)
 	_play_music()
 
 
@@ -340,6 +344,13 @@ func _make_data() -> AGTrackData:
 				ob.length = 14.0
 				ob.width = 6.0
 				objs.append(ob)
+	# Boost-Felder aus der Deko: gezielt links/rechts/mittig, wie im Spiel
+	for e in decos:
+		if str(e.get("id", "")) == "boostpad":
+			var bp := AGTrackObject.make(AGTrackObject.Kind.BOOST, float(e.get("off", 0.0)), float(e.get("lat", 0.0)) / 0.8 * 0.9)
+			bp.length = 11.0
+			bp.width = 4.5
+			objs.append(bp)
 	d.objects = objs
 	return d
 
@@ -383,6 +394,9 @@ func _insert_at() -> int:
 
 
 func add_piece(id: String, at: int = -1) -> void:
+	if swap_mode and at < 0:
+		replace_sel(id)
+		return
 	if at < 0:
 		at = _insert_at()
 	at = clampi(at, 1, pieces.size())
@@ -404,6 +418,39 @@ func add_piece(id: String, at: int = -1) -> void:
 		_say("Das Teil stößt an die Strecke – rot markiert. Rückgängig oder anderes Teil wählen.")
 	elif closed:
 		_say("Rundkurs geschlossen – bereit für die Testfahrt!")
+
+
+# markierte Teile durch ein anderes Teil ersetzen (z. B. Bogen → Steilkurve, Gerade → Boost)
+func replace_sel(id: String) -> void:
+	if cursor < 0:
+		_say("Zum Tauschen erst ein Teil antippen")
+		return
+	if sel_a <= 0 and cursor == 0:
+		_say("Der Start bleibt – tausche ein anderes Teil")
+		return
+	_push_undo()
+	for k in range(maxi(1, sel_a), cursor + 1):
+		pieces[k] = id
+	_rebuild()
+	_save()
+	_sfx_click()
+	if not bad.is_empty():
+		_say("Getauscht – passt aber nicht ganz (rot). Rückgängig oder anderes Teil.")
+	else:
+		_say("Getauscht: %s" % PIECES[id].name)
+
+
+func set_swap(on: bool) -> void:
+	swap_mode = on
+	for k in swap_btns:
+		var b: Button = swap_btns[k]
+		var act: bool = (k == "swap") == on
+		var st := _style(Color(0.93, 0.41, 0.18) if act else Color(0.05, 0.06, 0.1, 0.82), Color(1, 0.7, 0.54) if act else Color(1, 1, 1, 0.25))
+		b.add_theme_stylebox_override("normal", st)
+		b.add_theme_stylebox_override("hover", st)
+		b.add_theme_stylebox_override("focus", st)
+	if on:
+		_say("Tauschen: Teil antippen, dann unten das neue Teil wählen")
 
 
 func delete_piece() -> void:
@@ -693,6 +740,8 @@ func _make_arrow() -> MeshInstance3D:
 
 func _process(dt: float) -> void:
 	_t += dt
+	if drive != null:
+		_drive_pickups(dt)
 	if arrow.visible:
 		var s := 1.0 + 0.15 * sin(_t * 6.0)
 		arrow.scale = Vector3(s, 1, s)
@@ -1129,6 +1178,18 @@ func _build_ui() -> void:
 	ph.modulate = Color(1, 1, 1, 0.6)
 	ph.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	pv.add_child(ph)
+	var sw := HBoxContainer.new()
+	sw.add_theme_constant_override("separation", 6)
+	pv.add_child(sw)
+	for d in [["add", "＋ Anfügen", false], ["swap", "⇄ Tauschen", true]]:
+		var b := _btn(d[1])
+		b.add_theme_font_size_override("font_size", 22)
+		b.custom_minimum_size.y = 56
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var on: bool = d[2]
+		b.pressed.connect(func() -> void: set_swap(on))
+		sw.add_child(b)
+		swap_btns[d[0]] = b
 	var grid := GridContainer.new()
 	grid.columns = 8
 	grid.add_theme_constant_override("h_separation", 6)
@@ -1283,7 +1344,10 @@ func _place_deco(id: String, p: Vector3) -> void:
 	_push_undo()
 	decos.append(DecoLib.place(track, id, p))
 	deco_sel = decos.size() - 1
-	_rebuild_decos()
+	if id == "boostpad":
+		_rebuild()
+	else:
+		_rebuild_decos()
 	_update_deco_bar()
 	_save()
 
@@ -1307,6 +1371,23 @@ func _tap_deco(sp: Vector2) -> void:
 		if dd < rr and dd < bd:
 			bd = dd
 			best = k
+	if best < 0 and deco_sel >= 0:
+		# ausgewählte Deko an die angetippte Stelle versetzen
+		_push_undo()
+		var old: Dictionary = decos[deco_sel]
+		var ne := DecoLib.place(track, old.id, p)
+		ne.rot = old.get("rot", 0.0)
+		ne.sc = old.get("sc", 1.0)
+		decos[deco_sel] = ne
+		if old.id == "boostpad":
+			_rebuild()
+		else:
+			_rebuild_decos()
+		_update_deco_bar()
+		_save()
+		return
+	if best == deco_sel:
+		best = -1   # nochmal antippen = abwählen
 	deco_sel = best
 	_update_sel_ring()
 	_update_deco_bar()
@@ -1316,7 +1397,12 @@ func _update_deco_bar() -> void:
 	deco_bar.visible = tab == "deko" and deco_sel >= 0
 	if deco_sel >= 0:
 		var e: Dictionary = decos[deco_sel]
-		deco_lbl.text = "%s · Größe %d %%" % [DecoLib.CAT[e.id].name, roundi(float(e.get("sc", 1.0)) * 100.0)]
+		if str(DecoLib.CAT[e.id].rule) == "onroad" or (str(DecoLib.CAT[e.id].rule) == "road" and str(e.get("mode", "")) == "track"):
+			var lat := float(e.get("lat", 0.0))
+			var side := "Mitte" if absf(lat) < 0.1 else ("links" if lat < 0.0 else "rechts")
+			deco_lbl.text = "%s · %s · ⟲⟳ schieben · woanders hintippen = versetzen" % [DecoLib.CAT[e.id].name, side]
+		else:
+			deco_lbl.text = "%s · Größe %d %% · woanders hintippen = versetzen" % [DecoLib.CAT[e.id].name, roundi(float(e.get("sc", 1.0)) * 100.0)]
 	_update_sel_ring()
 
 
@@ -1324,6 +1410,17 @@ func deco_turn(dirn: float) -> void:
 	if deco_sel < 0:
 		return
 	_push_undo()
+	var e: Dictionary = decos[deco_sel]
+	if str(e.get("mode", "")) == "track" and str(DecoLib.CAT[e.id].rule) in ["onroad", "road"]:
+		# auf der Fahrbahn: ⟲⟳ schieben nach links/rechts
+		e.lat = clampf(float(e.get("lat", 0.0)) + dirn * 0.2, -0.8, 0.8)
+		if e.id == "boostpad":
+			_rebuild()
+		else:
+			_rebuild_decos()
+		_update_deco_bar()
+		_save()
+		return
 	decos[deco_sel].rot = float(decos[deco_sel].get("rot", 0.0)) + dirn * PI * 0.25
 	_rebuild_decos()
 	_save()
@@ -1344,9 +1441,13 @@ func deco_delete() -> void:
 		_say("Erst eine Deko antippen")
 		return
 	_push_undo()
+	var was_pad: bool = decos[deco_sel].id == "boostpad"
 	decos.remove_at(deco_sel)
 	deco_sel = -1
-	_rebuild_decos()
+	if was_pad:
+		_rebuild()
+	else:
+		_rebuild_decos()
 	_update_deco_bar()
 	_save()
 
@@ -1458,11 +1559,37 @@ func _test_drive() -> void:
 	td.connect("closed", _end_drive)
 
 
+# Waffensäulen in der Testfahrt: durchfliegen = einsammeln (Waffen selbst gibt es erst im echten Rennen)
+func _drive_pickups(dt: float) -> void:
+	var gl = drive.get("glider")
+	if gl == null:
+		return
+	var gp: Vector3 = (gl as Node3D).global_position
+	for n in deco_root.get_children():
+		if not n.has_meta("deco_index") or n.name != "waffe":
+			continue
+		var k: int = n.get_meta("deco_index")
+		var cd := float(_pick_cd.get(k, 0.0))
+		if cd > 0.0:
+			cd -= dt
+			_pick_cd[k] = cd
+			(n as Node3D).visible = cd <= 0.0
+			continue
+		var d := (n as Node3D).global_position - gp
+		if Vector2(d.x, d.z).length() < 3.2 and absf(d.y) < 6.0:
+			_pick_cd[k] = 3.0
+			(n as Node3D).visible = false
+			drive.call("_say", "Waffe eingesammelt!")
+
+
 func _end_drive() -> void:
 	if drive == null:
 		return
 	drive.queue_free()
 	drive = null
+	_pick_cd.clear()
+	for n in deco_root.get_children():
+		(n as Node3D).visible = true
 	world.visible = true
 	ui.visible = true
 	cam.make_current()

@@ -29,6 +29,15 @@ func _draw() -> void:
 	var o := Color(1.0, 0.62, 0.3)
 	var cy := Color(0.4, 0.95, 1.0)
 	match deco_id:
+		"boostpad":
+			draw_rect(Rect2(c + Vector2(-14, -26) * s, Vector2(28, 52) * s), Color(0.1, 0.25, 0.3))
+			for k in 3:
+				var y := c.y + (16 - k * 14) * s
+				draw_polyline(PackedVector2Array([Vector2(c.x - 10 * s, y), Vector2(c.x, y - 9 * s), Vector2(c.x + 10 * s, y)]), Color(0.3, 0.95, 1.0), 4.0 * s, true)
+		"waffe":
+			draw_rect(Rect2(c + Vector2(-5, -30) * s, Vector2(10, 58) * s), Color(0.6, 0.4, 1.0, 0.5))
+			draw_arc(c + Vector2(0, -14) * s, 14 * s, 0, TAU, 24, Color(0.4, 1.0, 0.8), 3 * s)
+			draw_arc(c + Vector2(0, 14) * s, 14 * s, 0, TAU, 24, Color(1.0, 0.5, 0.8), 3 * s)
 		"rakete":
 			draw_rect(Rect2(c + Vector2(-6, -18) * s, Vector2(12, 40) * s), g)
 			draw_colored_polygon(PackedVector2Array([c + Vector2(0, -32) * s, c + Vector2(-6, -18) * s, c + Vector2(6, -18) * s]), g)
