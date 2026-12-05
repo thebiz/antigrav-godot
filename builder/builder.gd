@@ -37,7 +37,15 @@ var pieces: Array = []        # Liste der Teil-IDs, Teil 0 ist immer der Start
 var geo: Array = []           # berechnete Geometrie je Teil
 var bad: Dictionary = {}      # Teile, die sich mit anderen überschneiden
 var closed := false
-var cursor := -1              # ausgewähltes Teil: neue Teile kommen dahinter (−1 = ans Ende)
+var cursor := -1              # ausgewähltes Teil (Ende der Markierung): neue Teile kommen dahinter (−1 = ans Ende)
+var sel_a := -1               # Anfang der Markierung (bis „cursor“)
+var mods_h: Array = []        # Höhe je Teil (Meter, zusätzlich zur Stufe)
+var mods_t: Array = []        # Neigung je Teil (Grad, zusätzlich)
+const STEP_H := 3.0
+const STEP_T := 5.0
+var ctx_bar: Control          # Leiste für die Markierung (hoch, runter, neigen)
+var ctx_lbl: Label
+var hlabel: Label3D
 var undo_stack: Array = []
 
 var track: AGTrack
@@ -162,29 +170,66 @@ func _piece_geo(id: String, cur: Dictionary) -> Dictionary:
 	return {"id": id, "start": cur, "E": E, "tan0": d, "segs": segs, "cells": cells, "next": nxt, "objs": objs}
 
 
-func _chain(list: Array) -> Dictionary:
+func _chain(list: Array, mh: Array = [], mt: Array = []) -> Dictionary:
 	var cur := {"c": Vector2i.ZERO, "h": 0, "l": 0}
 	var out: Array = []
-	var occ := {}
-	var badset := {}
 	for i in list.size():
 		var g := _piece_geo(list[i], cur)
+		out.append(g)
+		cur = g.next
+	var n := list.size()
+	var cl: bool = n > 1 and cur.c == Vector2i.ZERO and cur.h == 0 and cur.l == 0
+	# Höhe und Neigung je Teil: an den Nahtstellen gewinnt das „stärkere“ Nachbarteil – so werden die Teile
+	# vor und hinter einer angehobenen Strecke zu sanften Auffahrten, die Markierung selbst bleibt eben
+	var mH := func(k: int) -> float: return float(mh[k]) if k >= 0 and k < mh.size() else 0.0
+	var mT := func(k: int) -> float: return float(mt[k]) if k >= 0 and k < mt.size() else 0.0
+	var pick := func(a: float, b: float) -> float: return a if absf(a) >= absf(b) else b
+	var JH: Array = []
+	var JT: Array = []
+	for k in n + 1:
+		var a := k - 1
+		var b := k
+		if k == 0:
+			a = n - 1 if cl else 0
+		if k == n:
+			b = 0 if cl else n - 1
+		JH.append(pick.call(mH.call(a), mH.call(b)))
+		JT.append(pick.call(mT.call(a), mT.call(b)))
+	for i in n:
+		var g: Dictionary = out[i]
+		var ns: int = g.segs.size()
+		g.E = (g.E as Vector3) + Vector3.UP * float(JH[i])
+		g.tilt0 = deg_to_rad(float(JT[i]))
+		for k in ns:
+			var f := float(k + 1) / ns
+			var sg: Dictionary = g.segs[k]
+			sg.pos = (sg.pos as Vector3) + Vector3.UP * lerpf(JH[i], JH[i + 1], f)
+			sg.tilt = float(sg.tilt) + deg_to_rad(lerpf(JT[i], JT[i + 1], f) if k < ns - 1 else float(JT[i + 1]))
+		for o in g.objs:
+			o.pos = (o.pos as Vector3) + Vector3.UP * lerpf(JH[i], JH[i + 1], 0.5)
+		# Höhenbereich des Teils (für Brücken)
+		var y0 := (g.E as Vector3).y
+		var y1 := y0
+		for sg in g.segs:
+			y0 = minf(y0, (sg.pos as Vector3).y)
+			y1 = maxf(y1, (sg.pos as Vector3).y)
+		g.y0 = y0
+		g.y1 = y1
+	var occ := {}
+	var badset := {}
+	for i in n:
+		var g: Dictionary = out[i]
 		for ce in g.cells:
 			var key := "%d,%d" % [ce[0].x, ce[0].y]
 			if occ.has(key):
 				for o in occ[key]:
-					# Brücke erlaubt, wenn mindestens zwei Höhenstufen dazwischen liegen
-					if not (ce[1] - o[1] >= 2 or o[0] - ce[2] >= 2):
+					# Brücke erlaubt, wenn mindestens 10 m Höhe dazwischen liegen
+					if not (float(g.y0) - float(o[1]) >= 10.0 or float(o[0]) - float(g.y1) >= 10.0):
 						badset[i] = true
 						badset[o[2]] = true
 			else:
 				occ[key] = []
-			occ[key].append([ce[1], ce[2], i])
-		out.append(g)
-		cur = g.next
-	var cl := false
-	if list.size() > 1 and cur.c == Vector2i.ZERO and cur.h == 0 and cur.l == 0:
-		cl = true
+			occ[key].append([g.y0, g.y1, i])
 	return {"geo": out, "bad": badset, "closed": cl, "end": cur}
 
 
@@ -192,7 +237,7 @@ func _chain(list: Array) -> Dictionary:
 func _make_data() -> AGTrackData:
 	var pts: Array = []
 	var g0: Dictionary = geo[0]
-	pts.append({"pos": g0.E, "tan": g0.tan0, "tilt": 0.0, "w": W, "hin": 0.0, "hout": 0.0})
+	pts.append({"pos": g0.E, "tan": g0.tan0, "tilt": float(g0.get("tilt0", 0.0)), "w": W, "hin": 0.0, "hout": 0.0})
 	for g in geo:
 		for s in g.segs:
 			pts[pts.size() - 1].hout = s.h
@@ -231,7 +276,7 @@ func _make_data() -> AGTrackData:
 # ================================================================== Bearbeiten
 
 func _push_undo() -> void:
-	undo_stack.append([pieces.duplicate(), cursor])
+	undo_stack.append([pieces.duplicate(), cursor, sel_a, mods_h.duplicate(), mods_t.duplicate()])
 	if undo_stack.size() > 100:
 		undo_stack.pop_front()
 
@@ -243,6 +288,9 @@ func _undo() -> void:
 	var u: Array = undo_stack.pop_back()
 	pieces = u[0]
 	cursor = u[1]
+	sel_a = u[2]
+	mods_h = u[3]
+	mods_t = u[4]
 	_rebuild()
 	_save()
 
@@ -257,7 +305,12 @@ func add_piece(id: String, at: int = -1) -> void:
 	at = clampi(at, 1, pieces.size())
 	_push_undo()
 	pieces.insert(at, id)
+	# neues Teil übernimmt Höhe und Neigung des Vorgängers (eine Brücke läuft weiter)
+	_sync_mods()
+	mods_h.insert(at, mods_h[at - 1] if at - 1 < mods_h.size() else 0.0)
+	mods_t.insert(at, 0.0)
 	cursor = at if at < pieces.size() - 1 else -1
+	sel_a = cursor
 	_rebuild()
 	_save()
 	_sfx_click()
@@ -273,8 +326,20 @@ func delete_piece() -> void:
 		_say("Der Start bleibt immer drin")
 		return
 	_push_undo()
-	pieces.remove_at(i)
-	cursor = i - 1 if i - 1 < pieces.size() - 1 and i - 1 > 0 else -1
+	_sync_mods()
+	if sel_a >= 1 and cursor >= sel_a and cursor - sel_a > 0:
+		# ganze Markierung löschen
+		for k in range(cursor, sel_a - 1, -1):
+			pieces.remove_at(k)
+			mods_h.remove_at(k)
+			mods_t.remove_at(k)
+		i = sel_a
+	else:
+		pieces.remove_at(i)
+		mods_h.remove_at(i)
+		mods_t.remove_at(i)
+	cursor = i - 1 if i - 1 > 0 and i - 1 < pieces.size() else -1
+	sel_a = cursor
 	_rebuild()
 	_save()
 	_sfx_click()
@@ -283,22 +348,76 @@ func delete_piece() -> void:
 func new_track() -> void:
 	_push_undo()
 	pieces = ["ziel"]
+	mods_h = [0.0]
+	mods_t = [0.0]
 	cursor = -1
+	sel_a = -1
 	_rebuild()
 	_save()
 	_fit_view()
 	_say("Neue Strecke – tippe unten auf Teile oder zieh sie an den grünen Pfeil")
 
 
+func _sync_mods() -> void:
+	while mods_h.size() < pieces.size():
+		mods_h.append(0.0)
+	while mods_t.size() < pieces.size():
+		mods_t.append(0.0)
+	mods_h.resize(pieces.size())
+	mods_t.resize(pieces.size())
+
+
+# Markierten Bereich anheben/absenken (dh in Metern) oder neigen (dt in Grad)
+func shift_sel(dh: float, dt: float) -> void:
+	if cursor < 0:
+		_say("Erst ein Teil antippen, dann anheben oder neigen")
+		return
+	_push_undo()
+	_sync_mods()
+	for k in range(sel_a, cursor + 1):
+		mods_h[k] = clampf(snappedf(float(mods_h[k]) + dh, 0.5), -36.0, 36.0)
+		mods_t[k] = clampf(float(mods_t[k]) + dt, -45.0, 45.0)
+	_rebuild()
+	_save()
+	if bad.is_empty() and dh != 0.0 and absf(float(mods_h[sel_a])) >= 10.0:
+		_say("Hoch genug für eine Brücke")
+
+
+func reset_sel() -> void:
+	if cursor < 0:
+		return
+	_push_undo()
+	_sync_mods()
+	for k in range(sel_a, cursor + 1):
+		mods_h[k] = 0.0
+		mods_t[k] = 0.0
+	_rebuild()
+	_save()
+
+
+func grow_sel(back: bool) -> void:
+	if cursor < 0:
+		cursor = pieces.size() - 1
+		sel_a = cursor
+	elif back:
+		sel_a = maxi(0, sel_a - 1)
+	else:
+		cursor = mini(pieces.size() - 1, cursor + 1)
+	_update_highlights()
+
+
 func _rebuild() -> void:
 	if pieces.is_empty() or pieces[0] != "ziel":
 		pieces.insert(0, "ziel")
-	var ch := _chain(pieces)
+	_sync_mods()
+	var ch := _chain(pieces, mods_h, mods_t)
 	geo = ch.geo
 	bad = ch.bad
 	closed = ch.closed
-	if cursor >= pieces.size() - 1:
+	if cursor >= pieces.size():
 		cursor = -1
+	if cursor < 0 or sel_a > cursor or sel_a < 0:
+		sel_a = cursor
 	var d := _make_data()
 	track.data = d
 	_update_highlights()
@@ -341,8 +460,9 @@ func _update_highlights() -> void:
 		for ce in geo[i].cells:
 			quads.append([_cell_center(ce[0], ce[2]), Color(1.0, 0.2, 0.15, 0.45)])
 	if cursor >= 0 and cursor < geo.size():
-		for ce in geo[cursor].cells:
-			quads.append([_cell_center(ce[0], ce[2]), Color(1.0, 0.6, 0.15, 0.35)])
+		for k in range(maxi(0, sel_a), cursor + 1):
+			for ce in geo[k].cells:
+				quads.append([_cell_center(ce[0], 0) + Vector3.UP * float(geo[k].y1), Color(1.0, 0.6, 0.15, 0.35)])
 	if not preview.is_empty():
 		var col := Color(0.3, 1.0, 0.45, 0.45) if preview.ok else Color(1.0, 0.25, 0.2, 0.5)
 		for ce in preview.cells:
@@ -374,7 +494,38 @@ func _update_highlights() -> void:
 	var sk := _socket(cursor)
 	var sp := _socket_pos(sk)
 	arrow.visible = not (closed and cursor < 0)
+	_update_ctx()
 	arrow.global_transform = Transform3D(Basis.looking_at(_dir3(sk.h), Vector3.UP), sp + Vector3.UP * 1.5 + _dir3(sk.h) * 6.0)
+
+
+func _update_ctx() -> void:
+	if ctx_bar == null:
+		return
+	ctx_bar.visible = cursor >= 0
+	hlabel.visible = cursor >= 0
+	if cursor < 0:
+		return
+	_sync_mods()
+	var n := cursor - sel_a + 1
+	var hh: float = mods_h[sel_a]
+	var tt: float = mods_t[sel_a]
+	var same := true
+	for k in range(sel_a, cursor + 1):
+		if float(mods_h[k]) != hh or float(mods_t[k]) != tt:
+			same = false
+	var txt := "%d %s markiert" % [n, "Teil" if n == 1 else "Teile"]
+	if same:
+		txt += " · Höhe %s m · Neigung %s°" % [_signed(hh), _signed(tt)]
+	ctx_lbl.text = txt
+	# Höhe im Bild anzeigen
+	var g: Dictionary = geo[cursor]
+	hlabel.text = ("%s m" % _signed(hh)) if same else "…"
+	hlabel.global_position = (g.segs[g.segs.size() - 1].pos as Vector3) + Vector3.UP * 14.0
+
+
+func _signed(v: float) -> String:
+	var t := ("%+.1f" % v).replace(".0", "").replace(".", ",")
+	return "0" if v == 0.0 else t
 
 
 func _make_arrow() -> MeshInstance3D:
@@ -515,13 +666,20 @@ func _tap(sp: Vector2) -> void:
 				if dd < bd:
 					bd = dd
 					best = i
-	if best < 0 or best == cursor:
+	if best >= 0 and cursor >= 0 and Input.is_key_pressed(KEY_SHIFT):
+		# Shift: Markierung bis hierher erweitern
+		var a := mini(sel_a, best)
+		var b := maxi(cursor, best)
+		sel_a = a
+		cursor = b
+	elif best < 0 or (best == cursor and sel_a == cursor):
 		cursor = -1
+		sel_a = -1
 		_say("Neue Teile kommen ans Ende (grüner Pfeil)")
 	else:
-		cursor = best if best < pieces.size() - 1 else -1
-		if cursor >= 0:
-			_say("%s ausgewählt – neue Teile kommen dahinter. „Löschen“ entfernt es." % PIECES[pieces[cursor]].name)
+		cursor = best
+		sel_a = best
+		_say("%s markiert – ▲▼ heben/senken, ◀▶ neigen, ◂+ / +▸ markieren mehr" % PIECES[pieces[cursor]].name)
 	_update_highlights()
 
 
@@ -543,7 +701,12 @@ func drag_over(id: String, sp: Vector2) -> bool:
 	var at := _drop_target(sp)
 	var list := pieces.duplicate()
 	list.insert(at, id)
-	var ch := _chain(list)
+	_sync_mods()
+	var mh := mods_h.duplicate()
+	var mt := mods_t.duplicate()
+	mh.insert(at, mh[at - 1] if at - 1 < mh.size() else 0.0)
+	mt.insert(at, 0.0)
+	var ch := _chain(list, mh, mt)
 	var cells: Array = ch.geo[at].cells
 	preview = {"at": at, "id": id, "ok": not ch.bad.has(at), "cells": cells}
 	_update_highlights()
@@ -654,6 +817,47 @@ func _build_ui() -> void:
 	bot.add_theme_constant_override("separation", 10)
 	bot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui.add_child(bot)
+	# Leiste für die Markierung
+	var cb := PanelContainer.new()
+	cb.add_theme_stylebox_override("panel", _style(Color(0.12, 0.07, 0.03, 0.9), Color(1, 0.62, 0.3, 0.8), 22))
+	bot.add_child(cb)
+	ctx_bar = cb
+	var cv := VBoxContainer.new()
+	cb.add_child(cv)
+	ctx_lbl = Label.new()
+	ctx_lbl.add_theme_font_size_override("font_size", 20)
+	ctx_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ctx_lbl.modulate = Color(1, 0.85, 0.6)
+	cv.add_child(ctx_lbl)
+	var ch := HBoxContainer.new()
+	ch.add_theme_constant_override("separation", 6)
+	cv.add_child(ch)
+	var cdefs := [["◂+", func() -> void: grow_sel(true), "Markierung nach hinten erweitern"],
+		["▲", func() -> void: shift_sel(STEP_H, 0.0), "anheben"],
+		["▼", func() -> void: shift_sel(-STEP_H, 0.0), "absenken"],
+		["⟲", func() -> void: shift_sel(0.0, -STEP_T), "nach links neigen"],
+		["⟳", func() -> void: shift_sel(0.0, STEP_T), "nach rechts neigen"],
+		["0", reset_sel, "Höhe und Neigung zurücksetzen"],
+		["+▸", func() -> void: grow_sel(false), "Markierung nach vorn erweitern"]]
+	for d in cdefs:
+		var b := _btn(d[0])
+		b.add_theme_font_size_override("font_size", 30)
+		b.custom_minimum_size = Vector2(0, 76)
+		b.tooltip_text = d[2]
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.pressed.connect(d[1])
+		ch.add_child(b)
+	cb.visible = false
+	hlabel = Label3D.new()
+	hlabel.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	hlabel.no_depth_test = true
+	hlabel.fixed_size = true
+	hlabel.pixel_size = 0.0014
+	hlabel.font_size = 40
+	hlabel.outline_size = 10
+	hlabel.modulate = Color(1, 0.8, 0.5)
+	hlabel.visible = false
+	world.add_child(hlabel)
 	var tools := HBoxContainer.new()
 	tools.add_theme_constant_override("separation", 8)
 	bot.add_child(tools)
@@ -772,6 +976,14 @@ func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventKey and e.pressed and not e.echo:
 		if e.keycode == KEY_Z and e.ctrl_pressed:
 			_undo()
+		elif e.keycode == KEY_UP and cursor >= 0:
+			shift_sel(STEP_H, 0.0)
+		elif e.keycode == KEY_DOWN and cursor >= 0:
+			shift_sel(-STEP_H, 0.0)
+		elif e.keycode == KEY_LEFT and cursor >= 0:
+			shift_sel(0.0, -STEP_T)
+		elif e.keycode == KEY_RIGHT and cursor >= 0:
+			shift_sel(0.0, STEP_T)
 		elif e.keycode in [KEY_DELETE, KEY_BACKSPACE]:
 			delete_piece()
 		elif e.keycode == KEY_ESCAPE:
@@ -784,7 +996,7 @@ func _save() -> void:
 	DirAccess.make_dir_recursive_absolute(SAVE_DIR)
 	var f := FileAccess.open(SAVE_FILE, FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"v": 1, "pieces": pieces}))
+		f.store_string(JSON.stringify({"v": 2, "pieces": pieces, "h": mods_h, "t": mods_t}))
 		f.close()
 	if not geo.is_empty():
 		ResourceSaver.save(_make_data(), TRACK_FILE)
@@ -799,7 +1011,13 @@ func _load() -> void:
 			for p in j.pieces:
 				if PIECES.has(str(p)):
 					ok.append(str(p))
-			if not ok.is_empty():
+			if not ok.is_empty() and ok.size() == (j.pieces as Array).size():
+				pieces = ok
+				if j.get("h") is Array:
+					mods_h = (j.h as Array).duplicate()
+				if j.get("t") is Array:
+					mods_t = (j.t as Array).duplicate()
+			elif not ok.is_empty():
 				pieces = ok
 
 
