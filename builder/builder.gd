@@ -1,0 +1,890 @@
+extends Node3D
+## AntiGrav Strecken-Baukasten – wie eine Carrera-Bahn: Teile antippen oder auf die Strecke ziehen,
+## sie stecken sich von selbst aneinander. Draufsicht auf einem Raster, 3D-Ansicht, Testfahrt per Knopf.
+## Läuft im Spiel (Handy und PC). Gespeichert wird automatisch.
+
+const C := 40.0          # Rastergröße (Meter je Feld)
+const H := 6.0           # Höhenstufe (Meter)
+const W := 16.0          # Fahrbahnbreite
+const SAVE_DIR := "user://builder"
+const SAVE_FILE := "user://builder/strecke1.json"
+const TRACK_FILE := "user://builder/strecke1.tres"
+const DIRS := [Vector2i(0, -1), Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0)]
+
+# Teile: Art, Größe, Kurvenrichtung (+1 rechts, −1 links), Querneigung (Grad), Höhenstufe, Extras
+const PIECES := {
+	"ziel": {"name": "Start", "kind": "straight", "n": 1},
+	"gerade": {"name": "Gerade", "kind": "straight", "n": 1},
+	"lang": {"name": "Lang", "kind": "straight", "n": 2},
+	"kurve_l": {"name": "Kurve", "kind": "turn", "s": 1, "d": -1, "bank": 6.0},
+	"kurve_r": {"name": "Kurve", "kind": "turn", "s": 1, "d": 1, "bank": 6.0},
+	"bogen_l": {"name": "Bogen", "kind": "turn", "s": 2, "d": -1, "bank": 10.0},
+	"bogen_r": {"name": "Bogen", "kind": "turn", "s": 2, "d": 1, "bank": 10.0},
+	"steil_l": {"name": "Steilkurve", "kind": "turn", "s": 2, "d": -1, "bank": 30.0},
+	"steil_r": {"name": "Steilkurve", "kind": "turn", "s": 2, "d": 1, "bank": 30.0},
+	"hoch": {"name": "Berg hoch", "kind": "straight", "n": 2, "dl": 1},
+	"runter": {"name": "Berg runter", "kind": "straight", "n": 2, "dl": -1},
+	"kuppe": {"name": "Kuppe", "kind": "bump", "n": 2, "bump": 5.0},
+	"schikane": {"name": "Schikane", "kind": "chicane", "n": 2, "off": 7.0},
+	"eng": {"name": "Engstelle", "kind": "narrow", "n": 1, "w": 9.0},
+	"boost": {"name": "Boost", "kind": "straight", "n": 1, "boost": true},
+}
+const PALETTE := ["gerade", "lang", "kurve_l", "kurve_r", "bogen_l", "bogen_r", "steil_l", "steil_r",
+	"hoch", "runter", "kuppe", "schikane", "eng", "boost"]
+const EXAMPLE := ["ziel", "lang", "steil_r", "steil_r", "hoch", "runter", "boost", "bogen_r", "bogen_r", "kuppe"]
+
+var pieces: Array = []        # Liste der Teil-IDs, Teil 0 ist immer der Start
+var geo: Array = []           # berechnete Geometrie je Teil
+var bad: Dictionary = {}      # Teile, die sich mit anderen überschneiden
+var closed := false
+var cursor := -1              # ausgewähltes Teil: neue Teile kommen dahinter (−1 = ans Ende)
+var undo_stack: Array = []
+
+var track: AGTrack
+var cam: Camera3D
+var world: Node3D
+var env_node: WorldEnvironment
+var hl_mesh: MeshInstance3D   # farbige Felder (Auswahl, Vorschau)
+var arrow: MeshInstance3D     # grüner Pfeil: hier kommt das nächste Teil hin
+var ui: CanvasLayer
+var stage: Control
+var status: Label
+var mode3d := false
+var cam_center := Vector3.ZERO
+var cam_size := 400.0
+var cam_yaw := 0.6
+var preview := {}             # Vorschau beim Ziehen: {"at": Index, "id": Teil, "ok": bool}
+var drive: Node = null
+var music: AudioStreamPlayer
+var _touch := {}              # aktive Finger
+var _press_pos := Vector2.ZERO
+var _moved := false
+var _pinch := 0.0
+var _t := 0.0
+
+
+func _ready() -> void:
+	get_tree().paused = false
+	_build_env()
+	world = Node3D.new()
+	world.name = "World"
+	add_child(world)
+	_build_grid()
+	track = AGTrack.new()
+	track.name = "Track"
+	track.build_collision = false
+	world.add_child(track)
+	hl_mesh = MeshInstance3D.new()
+	hl_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	world.add_child(hl_mesh)
+	arrow = _make_arrow()
+	world.add_child(arrow)
+	cam = Camera3D.new()
+	cam.far = 6000.0
+	add_child(cam)
+	cam.make_current()
+	_build_ui()
+	_load()
+	_rebuild()
+	_fit_view()
+	_play_music()
+
+
+# ================================================================== Geometrie der Teile
+
+func _dir3(h: int) -> Vector3:
+	var d: Vector2i = DIRS[posmod(h, 4)]
+	return Vector3(d.x, 0, d.y)
+
+
+func _cell_center(c: Vector2i, l: int) -> Vector3:
+	return Vector3(c.x * C, l * H, c.y * C)
+
+
+## Berechnet ein Teil ab einer Andockstelle: belegte Felder, nächste Andockstelle, Kurvenpunkte
+func _piece_geo(id: String, cur: Dictionary) -> Dictionary:
+	var p: Dictionary = PIECES[id]
+	var c: Vector2i = cur.c
+	var h: int = cur.h
+	var l: int = cur.l
+	var d := _dir3(h)
+	var d2: Vector2i = DIRS[posmod(h, 4)]
+	var E := _cell_center(c, l) - d * C * 0.5
+	var segs: Array = []
+	var cells: Array = []
+	var nxt := {}
+	var objs: Array = []
+	match str(p.kind):
+		"straight":
+			var n: int = p.n
+			var dl: int = p.get("dl", 0)
+			segs.append({"pos": E + d * n * C + Vector3.UP * dl * H, "tan": d, "h": n * C / 3.0, "tilt": 0.0, "w": W})
+			for k in n:
+				cells.append([c + d2 * k, mini(l, l + dl), maxi(l, l + dl)])
+			nxt = {"c": c + d2 * n, "h": h, "l": l + dl}
+			if p.get("boost", false):
+				objs.append({"kind": "boost", "pos": E + d * C * 0.5})
+		"bump":
+			segs.append({"pos": E + d * C + Vector3.UP * float(p.bump), "tan": d, "h": C / 3.0, "tilt": 0.0, "w": W})
+			segs.append({"pos": E + d * 2.0 * C, "tan": d, "h": C / 3.0, "tilt": 0.0, "w": W})
+			cells = [[c, l, l + 1], [c + d2, l, l + 1]]
+			nxt = {"c": c + d2 * 2, "h": h, "l": l}
+		"chicane":
+			var rv := _dir3(h + 1)
+			segs.append({"pos": E + d * C + rv * float(p.off), "tan": d, "h": C / 3.0, "tilt": 0.0, "w": W})
+			segs.append({"pos": E + d * 2.0 * C, "tan": d, "h": C / 3.0, "tilt": 0.0, "w": W})
+			cells = [[c, l, l], [c + d2, l, l]]
+			nxt = {"c": c + d2 * 2, "h": h, "l": l}
+		"narrow":
+			segs.append({"pos": E + d * C * 0.5, "tan": d, "h": C / 6.0, "tilt": 0.0, "w": float(p.w)})
+			segs.append({"pos": E + d * C, "tan": d, "h": C / 6.0, "tilt": 0.0, "w": W})
+			cells = [[c, l, l]]
+			nxt = {"c": c + d2, "h": h, "l": l}
+		"turn":
+			var s: int = p.s
+			var sd: int = p.d
+			var rv := _dir3(h + sd)
+			var r2: Vector2i = DIRS[posmod(h + sd, 4)]
+			var r := (s - 0.5) * C
+			var ctr := E + rv * r
+			var k := r * 0.2652   # Bézier-Anfasser für 45°-Bögen
+			for th in [PI * 0.25, PI * 0.5]:
+				var pos := ctr - rv * r * cos(th) + d * r * sin(th)
+				var tan := (d * cos(th) + rv * sin(th)).normalized()
+				var tilt := deg_to_rad(float(p.bank) * sd) if th < 1.0 else 0.0
+				segs.append({"pos": pos, "tan": tan, "h": k, "tilt": tilt, "w": W})
+			if s == 1:
+				cells = [[c, l, l]]
+				nxt = {"c": c + r2, "h": posmod(h + sd, 4), "l": l}
+			else:
+				cells = [[c, l, l], [c + d2, l, l], [c + r2, l, l], [c + d2 + r2, l, l]]
+				nxt = {"c": c + d2 + r2 * 2, "h": posmod(h + sd, 4), "l": l}
+	return {"id": id, "start": cur, "E": E, "tan0": d, "segs": segs, "cells": cells, "next": nxt, "objs": objs}
+
+
+func _chain(list: Array) -> Dictionary:
+	var cur := {"c": Vector2i.ZERO, "h": 0, "l": 0}
+	var out: Array = []
+	var occ := {}
+	var badset := {}
+	for i in list.size():
+		var g := _piece_geo(list[i], cur)
+		for ce in g.cells:
+			var key := "%d,%d" % [ce[0].x, ce[0].y]
+			if occ.has(key):
+				for o in occ[key]:
+					# Brücke erlaubt, wenn mindestens zwei Höhenstufen dazwischen liegen
+					if not (ce[1] - o[1] >= 2 or o[0] - ce[2] >= 2):
+						badset[i] = true
+						badset[o[2]] = true
+			else:
+				occ[key] = []
+			occ[key].append([ce[1], ce[2], i])
+		out.append(g)
+		cur = g.next
+	var cl := false
+	if list.size() > 1 and cur.c == Vector2i.ZERO and cur.h == 0 and cur.l == 0:
+		cl = true
+	return {"geo": out, "bad": badset, "closed": cl, "end": cur}
+
+
+# Kurvenpunkte zusammensetzen: jeder Punkt bekommt Anfasser in Fahrtrichtung, so werden Übergänge weich
+func _make_data() -> AGTrackData:
+	var pts: Array = []
+	var g0: Dictionary = geo[0]
+	pts.append({"pos": g0.E, "tan": g0.tan0, "tilt": 0.0, "w": W, "hin": 0.0, "hout": 0.0})
+	for g in geo:
+		for s in g.segs:
+			pts[pts.size() - 1].hout = s.h
+			pts.append({"pos": s.pos, "tan": s.tan, "tilt": s.tilt, "w": s.w, "hin": s.h, "hout": 0.0})
+	if closed:
+		var last: Dictionary = pts.pop_back()
+		pts[0].hin = last.hin
+	var c := Curve3D.new()
+	c.bake_interval = 0.5
+	var ws := PackedFloat32Array()
+	for p in pts:
+		var t: Vector3 = p.tan
+		c.add_point(p.pos, -t * float(p.hin), t * float(p.hout))
+		c.set_point_tilt(c.point_count - 1, p.tilt)
+		ws.append(p.w)
+	var d := AGTrackData.new()
+	d.track_name = "Baukasten-Strecke"
+	d.widths = ws
+	d.closed = closed
+	d.curve = c
+	d.default_width = W
+	d.mesh_step = 2.0
+	d.texture_length = 16.0
+	var objs: Array[AGTrackObject] = []
+	for g in geo:
+		for o in g.objs:
+			if o.kind == "boost":
+				var ob := AGTrackObject.make(AGTrackObject.Kind.BOOST, c.get_closest_offset(o.pos), 0.0)
+				ob.length = 14.0
+				ob.width = 6.0
+				objs.append(ob)
+	d.objects = objs
+	return d
+
+
+# ================================================================== Bearbeiten
+
+func _push_undo() -> void:
+	undo_stack.append([pieces.duplicate(), cursor])
+	if undo_stack.size() > 100:
+		undo_stack.pop_front()
+
+
+func _undo() -> void:
+	if undo_stack.is_empty():
+		_say("Nichts mehr rückgängig zu machen")
+		return
+	var u: Array = undo_stack.pop_back()
+	pieces = u[0]
+	cursor = u[1]
+	_rebuild()
+	_save()
+
+
+func _insert_at() -> int:
+	return pieces.size() if cursor < 0 else cursor + 1
+
+
+func add_piece(id: String, at: int = -1) -> void:
+	if at < 0:
+		at = _insert_at()
+	at = clampi(at, 1, pieces.size())
+	_push_undo()
+	pieces.insert(at, id)
+	cursor = at if at < pieces.size() - 1 else -1
+	_rebuild()
+	_save()
+	_sfx_click()
+	if bad.has(at):
+		_say("Das Teil stößt an die Strecke – rot markiert. Rückgängig oder anderes Teil wählen.")
+	elif closed:
+		_say("Rundkurs geschlossen – bereit für die Testfahrt!")
+
+
+func delete_piece() -> void:
+	var i := cursor if cursor >= 0 else pieces.size() - 1
+	if i <= 0:
+		_say("Der Start bleibt immer drin")
+		return
+	_push_undo()
+	pieces.remove_at(i)
+	cursor = i - 1 if i - 1 < pieces.size() - 1 and i - 1 > 0 else -1
+	_rebuild()
+	_save()
+	_sfx_click()
+
+
+func new_track() -> void:
+	_push_undo()
+	pieces = ["ziel"]
+	cursor = -1
+	_rebuild()
+	_save()
+	_fit_view()
+	_say("Neue Strecke – tippe unten auf Teile oder zieh sie an den grünen Pfeil")
+
+
+func _rebuild() -> void:
+	if pieces.is_empty() or pieces[0] != "ziel":
+		pieces.insert(0, "ziel")
+	var ch := _chain(pieces)
+	geo = ch.geo
+	bad = ch.bad
+	closed = ch.closed
+	if cursor >= pieces.size() - 1:
+		cursor = -1
+	var d := _make_data()
+	track.data = d
+	_update_highlights()
+	_update_status()
+
+
+# Andockstelle nach Teil i (−1 = Ende)
+func _socket(i: int) -> Dictionary:
+	if i < 0 or i >= geo.size():
+		return geo[geo.size() - 1].next
+	return geo[i].next
+
+
+func _socket_pos(cur: Dictionary) -> Vector3:
+	return _cell_center(cur.c, cur.l) - _dir3(cur.h) * C * 0.5
+
+
+# ================================================================== Anzeige
+
+func _update_status() -> void:
+	var L := track.get_length() if track else 0.0
+	var km := ("%.1f km" % (L / 1000.0)).replace(".", ",")
+	var n := pieces.size()
+	if not bad.is_empty():
+		status.text = "Teile überschneiden sich (rot) · %s · %d Teile" % [km, n]
+		status.modulate = Color(1.0, 0.55, 0.45)
+	elif closed:
+		status.text = "Rundkurs geschlossen ✓ · %s · %d Teile" % [km, n]
+		status.modulate = Color(0.6, 1.0, 0.65)
+	else:
+		var e: Dictionary = geo[geo.size() - 1].next
+		var dist: int = absi(e.c.x) + absi(e.c.y)
+		status.text = "Noch offen · %s · %d Teile · Ende %d Felder vom Start" % [km, n, dist]
+		status.modulate = Color(1, 1, 1, 0.85)
+
+
+func _update_highlights() -> void:
+	var quads: Array = []   # [Mittelpunkt, Farbe]
+	for i in bad.keys():
+		for ce in geo[i].cells:
+			quads.append([_cell_center(ce[0], ce[2]), Color(1.0, 0.2, 0.15, 0.45)])
+	if cursor >= 0 and cursor < geo.size():
+		for ce in geo[cursor].cells:
+			quads.append([_cell_center(ce[0], ce[2]), Color(1.0, 0.6, 0.15, 0.35)])
+	if not preview.is_empty():
+		var col := Color(0.3, 1.0, 0.45, 0.45) if preview.ok else Color(1.0, 0.25, 0.2, 0.5)
+		for ce in preview.cells:
+			quads.append([_cell_center(ce[0], ce[2]), col])
+	var im := ImmediateMesh.new()
+	if not quads.is_empty():
+		im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+		for q in quads:
+			var p: Vector3 = q[0] + Vector3.UP * 1.2
+			var s := C * 0.47
+			im.surface_set_color(q[1])
+			var a := p + Vector3(-s, 0, -s)
+			var b := p + Vector3(s, 0, -s)
+			var cc := p + Vector3(s, 0, s)
+			var dd := p + Vector3(-s, 0, s)
+			for v in [a, b, cc, a, cc, dd]:
+				im.surface_set_color(q[1])
+				im.surface_add_vertex(v)
+		im.surface_end()
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.vertex_color_use_as_albedo = true
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		m.no_depth_test = true
+		im.surface_set_material(0, m)
+	hl_mesh.mesh = im
+	# Pfeil an der Andockstelle
+	var sk := _socket(cursor)
+	var sp := _socket_pos(sk)
+	arrow.visible = not (closed and cursor < 0)
+	arrow.global_transform = Transform3D(Basis.looking_at(_dir3(sk.h), Vector3.UP), sp + Vector3.UP * 1.5 + _dir3(sk.h) * 6.0)
+
+
+func _make_arrow() -> MeshInstance3D:
+	var am := ArrayMesh.new()
+	var v := PackedVector3Array([Vector3(0, 0, -9), Vector3(7, 0, 2), Vector3(-7, 0, 2), Vector3(-3, 0, 2), Vector3(3, 0, 2), Vector3(3, 0, 9), Vector3(-3, 0, 2), Vector3(3, 0, 9), Vector3(-3, 0, 9)])
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = v
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = Color(0.35, 1.0, 0.5)
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.no_depth_test = true
+	am.surface_set_material(0, m)
+	var mi := MeshInstance3D.new()
+	mi.mesh = am
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
+
+
+func _process(dt: float) -> void:
+	_t += dt
+	if arrow.visible:
+		var s := 1.0 + 0.15 * sin(_t * 6.0)
+		arrow.scale = Vector3(s, 1, s)
+	_update_cam(dt)
+
+
+# ================================================================== Kamera
+
+func _fit_view() -> void:
+	var mn := Vector3(INF, 0, INF)
+	var mx := Vector3(-INF, 0, -INF)
+	for g in geo:
+		for ce in g.cells:
+			var p := _cell_center(ce[0], 0)
+			mn = Vector3(minf(mn.x, p.x - C), 0, minf(mn.z, p.z - C))
+			mx = Vector3(maxf(mx.x, p.x + C), 0, maxf(mx.z, p.z + C))
+	cam_center = (mn + mx) * 0.5
+	var vs := get_viewport().get_visible_rect().size
+	var asp := vs.x / maxf(1.0, vs.y)
+	# Platz für Leisten oben und unten lassen
+	cam_size = maxf((mx.z - mn.z) * 1.55, (mx.x - mn.x) / asp * 1.2)
+	cam_size = clampf(cam_size, 160.0, 4000.0)
+
+
+func _update_cam(dt: float) -> void:
+	if drive != null:
+		return
+	if mode3d:
+		cam.projection = Camera3D.PROJECTION_PERSPECTIVE
+		cam.fov = 55.0
+		var dist := cam_size * 0.9
+		var off := Vector3(sin(cam_yaw), 0.0, cos(cam_yaw)) * dist * 0.75 + Vector3.UP * dist * 0.62
+		cam.global_transform = Transform3D(Basis.looking_at(-off, Vector3.UP), cam_center + off)
+	else:
+		cam.projection = Camera3D.PROJECTION_ORTHOGONAL
+		cam.size = cam_size
+		# Mitte etwas nach unten verschieben: unten liegt die Teile-Leiste
+		cam.global_transform = Transform3D(Basis.from_euler(Vector3(-PI * 0.5, 0, 0)), cam_center + Vector3(0, 800, cam_size * 0.12))
+
+
+func _screen_to_ground(sp: Vector2) -> Vector3:
+	var o := cam.project_ray_origin(sp)
+	var n := cam.project_ray_normal(sp)
+	if absf(n.y) < 1e-4:
+		return o
+	var t := -o.y / n.y
+	return o + n * t
+
+
+func _pan(delta: Vector2) -> void:
+	var vs := get_viewport().get_visible_rect().size
+	var k := cam_size / maxf(1.0, vs.y)
+	if mode3d:
+		cam_yaw -= delta.x * 0.006
+	else:
+		cam_center -= Vector3(delta.x * k, 0, delta.y * k)
+
+
+func _zoom(f: float) -> void:
+	cam_size = clampf(cam_size * f, 120.0, 4000.0)
+
+
+# ================================================================== Eingabe auf der Fläche
+
+func _stage_input(e: InputEvent) -> void:
+	if e is InputEventMouseButton and e.pressed:
+		if e.button_index == MOUSE_BUTTON_WHEEL_UP:
+			_zoom(0.88)
+		elif e.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			_zoom(1.14)
+		return
+	if e is InputEventScreenTouch:
+		if e.pressed:
+			_touch[e.index] = e.position
+			if _touch.size() == 1:
+				_press_pos = e.position
+				_moved = false
+			elif _touch.size() == 2:
+				_pinch = (_touch.values()[0] as Vector2).distance_to(_touch.values()[1])
+				_moved = true
+		else:
+			_touch.erase(e.index)
+			if _touch.is_empty() and not _moved:
+				_tap(e.position)
+	elif e is InputEventScreenDrag:
+		var last: Vector2 = _touch.get(e.index, e.position)
+		_touch[e.index] = e.position
+		if _touch.size() >= 2:
+			var dnow := (_touch.values()[0] as Vector2).distance_to(_touch.values()[1])
+			if _pinch > 1.0 and dnow > 1.0:
+				_zoom(_pinch / dnow)
+			_pinch = dnow
+		else:
+			if e.position.distance_to(_press_pos) > 14.0:
+				_moved = true
+			if _moved:
+				_pan(e.position - last)
+
+
+func _tap(sp: Vector2) -> void:
+	var p := _screen_to_ground(sp)
+	var best := -1
+	var bd := C * 0.75
+	for i in geo.size():
+		var g: Dictionary = geo[i]
+		var pts: Array = [g.E]
+		for s in g.segs:
+			pts.append(s.pos)
+		for k in pts.size() - 1:
+			var a: Vector3 = pts[k]
+			var b: Vector3 = pts[k + 1]
+			for t in [0.0, 0.25, 0.5, 0.75, 1.0]:
+				var q := a.lerp(b, t)
+				var dd := Vector2(q.x - p.x, q.z - p.z).length()
+				if dd < bd:
+					bd = dd
+					best = i
+	if best < 0 or best == cursor:
+		cursor = -1
+		_say("Neue Teile kommen ans Ende (grüner Pfeil)")
+	else:
+		cursor = best if best < pieces.size() - 1 else -1
+		if cursor >= 0:
+			_say("%s ausgewählt – neue Teile kommen dahinter. „Löschen“ entfernt es." % PIECES[pieces[cursor]].name)
+	_update_highlights()
+
+
+# Ziehen aus der Leiste: nächste Andockstelle zum Finger suchen
+func _drop_target(sp: Vector2) -> int:
+	var p := _screen_to_ground(sp)
+	var best := pieces.size() - 1
+	var bd := INF
+	for i in geo.size():
+		var q := _socket_pos(geo[i].next)
+		var dd := Vector2(q.x - p.x, q.z - p.z).length()
+		if dd < bd:
+			bd = dd
+			best = i
+	return best + 1
+
+
+func drag_over(id: String, sp: Vector2) -> bool:
+	var at := _drop_target(sp)
+	var list := pieces.duplicate()
+	list.insert(at, id)
+	var ch := _chain(list)
+	var cells: Array = ch.geo[at].cells
+	preview = {"at": at, "id": id, "ok": not ch.bad.has(at), "cells": cells}
+	_update_highlights()
+	return true
+
+
+func drag_drop(id: String, sp: Vector2) -> void:
+	var at := _drop_target(sp)
+	preview = {}
+	add_piece(id, at)
+
+
+func drag_end() -> void:
+	if not preview.is_empty():
+		preview = {}
+		_update_highlights()
+
+
+# ================================================================== Oberfläche
+
+func _style(bg: Color, br: Color, rad := 22) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.border_color = br
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(rad)
+	sb.content_margin_left = 12
+	sb.content_margin_right = 12
+	sb.content_margin_top = 8
+	sb.content_margin_bottom = 8
+	return sb
+
+
+func _btn(t: String, pri := false) -> Button:
+	var b := Button.new()
+	b.text = t
+	b.add_theme_font_size_override("font_size", 28)
+	b.custom_minimum_size = Vector2(0, 84)
+	var n := _style(Color(0.93, 0.41, 0.18) if pri else Color(0.05, 0.06, 0.1, 0.82), Color(1, 0.7, 0.54) if pri else Color(1, 1, 1, 0.25))
+	b.add_theme_stylebox_override("normal", n)
+	b.add_theme_stylebox_override("hover", n)
+	b.add_theme_stylebox_override("focus", n)
+	b.add_theme_stylebox_override("pressed", _style(Color(0.8, 0.33, 0.12) if pri else Color(0.2, 0.2, 0.26, 0.9), Color(1, 1, 1, 0.5)))
+	return b
+
+
+func _build_ui() -> void:
+	ui = CanvasLayer.new()
+	add_child(ui)
+	stage = Control.new()
+	stage.set_anchors_preset(Control.PRESET_FULL_RECT)
+	stage.mouse_filter = Control.MOUSE_FILTER_STOP
+	stage.set_script(preload("res://builder/stage.gd"))
+	stage.set("builder", self)
+	ui.add_child(stage)
+	stage.gui_input.connect(_stage_input)
+
+	# oben: Menü – Titel – Testfahrt
+	var top := VBoxContainer.new()
+	top.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	top.offset_left = 16
+	top.offset_right = -16
+	top.offset_top = 16
+	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui.add_child(top)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	top.add_child(row)
+	var bm := _btn("◀ Menü")
+	bm.custom_minimum_size.x = 170
+	bm.pressed.connect(_to_menu)
+	row.add_child(bm)
+	var title := Label.new()
+	title.text = "STRECKEN-BAUKASTEN"
+	title.add_theme_font_size_override("font_size", 26)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.modulate = Color(1, 0.75, 0.55)
+	row.add_child(title)
+	var bt := _btn("▶ Testfahrt", true)
+	bt.custom_minimum_size.x = 220
+	bt.pressed.connect(_test_drive)
+	row.add_child(bt)
+	status = Label.new()
+	status.add_theme_font_size_override("font_size", 24)
+	status.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+	status.add_theme_constant_override("outline_size", 6)
+	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	top.add_child(status)
+	msg_lbl = Label.new()
+	msg_lbl.add_theme_font_size_override("font_size", 24)
+	msg_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+	msg_lbl.add_theme_constant_override("outline_size", 6)
+	msg_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	msg_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	msg_lbl.modulate = Color(1, 0.85, 0.6, 0)
+	top.add_child(msg_lbl)
+
+	# unten: Werkzeuge + Teile-Leiste
+	var bot := VBoxContainer.new()
+	bot.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	bot.offset_left = 10
+	bot.offset_right = -10
+	bot.offset_bottom = -12
+	bot.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	bot.add_theme_constant_override("separation", 10)
+	bot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui.add_child(bot)
+	var tools := HBoxContainer.new()
+	tools.add_theme_constant_override("separation", 8)
+	bot.add_child(tools)
+	var defs := [["↶ Zurück", _undo], ["✕ Löschen", delete_piece], ["⌂ Übersicht", _fit_view], ["3D", _toggle_3d], ["Neu", _ask_new]]
+	for d in defs:
+		var b := _btn(d[0])
+		b.add_theme_font_size_override("font_size", 24)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.pressed.connect(d[1])
+		tools.add_child(b)
+		if d[0] == "3D":
+			btn_3d = b
+	var pal := PanelContainer.new()
+	pal.add_theme_stylebox_override("panel", _style(Color(0.04, 0.05, 0.08, 0.88), Color(1, 0.62, 0.38, 0.6), 26))
+	bot.add_child(pal)
+	var pv := VBoxContainer.new()
+	pal.add_child(pv)
+	var ph := Label.new()
+	ph.text = "Strecke · antippen = anstecken · ziehen = an die gewünschte Stelle"
+	ph.add_theme_font_size_override("font_size", 18)
+	ph.modulate = Color(1, 1, 1, 0.6)
+	ph.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pv.add_child(ph)
+	var grid := GridContainer.new()
+	grid.columns = 7
+	grid.add_theme_constant_override("h_separation", 6)
+	grid.add_theme_constant_override("v_separation", 6)
+	pv.add_child(grid)
+	for id in PALETTE:
+		var pc := Control.new()
+		pc.set_script(preload("res://builder/piece_button.gd"))
+		pc.set("builder", self)
+		pc.set("piece_id", id)
+		grid.add_child(pc)
+
+
+var msg_lbl: Label
+var btn_3d: Button
+var _msg_t := 0.0
+var _new_armed := 0.0
+
+
+func _say(t: String) -> void:
+	msg_lbl.text = t
+	msg_lbl.modulate.a = 1.0
+	var tw := create_tween()
+	tw.tween_interval(2.6)
+	tw.tween_property(msg_lbl, "modulate:a", 0.0, 0.6)
+
+
+func _toggle_3d() -> void:
+	mode3d = not mode3d
+	btn_3d.text = "2D" if mode3d else "3D"
+	_say("3D-Ansicht – wischen dreht die Kamera" if mode3d else "Draufsicht")
+
+
+func _ask_new() -> void:
+	if Time.get_ticks_msec() / 1000.0 - _new_armed < 3.0:
+		new_track()
+		_new_armed = 0.0
+	else:
+		_new_armed = Time.get_ticks_msec() / 1000.0
+		_say("Nochmal „Neu“ tippen, um neu anzufangen (Zurück geht danach auch noch)")
+
+
+func _sfx_click() -> void:
+	pass
+
+
+# ================================================================== Testfahrt
+
+func _test_drive() -> void:
+	if drive != null:
+		return
+	if pieces.size() < 2:
+		_say("Erst ein paar Teile anstecken")
+		return
+	var d := _make_data()
+	d.mesh_step = 1.5
+	var td: Node3D = load("res://addons/antigrav_track_editor/testdrive/test_drive.tscn").instantiate()
+	td.set("embedded", true)
+	td.set("data_override", d)
+	td.set("start_override", 0.0)
+	ui.visible = false
+	world.visible = false
+	remove_child(env_node)
+	drive = td
+	add_child(td)
+	td.connect("closed", _end_drive)
+
+
+func _end_drive() -> void:
+	if drive == null:
+		return
+	drive.queue_free()
+	drive = null
+	add_child(env_node)
+	world.visible = true
+	ui.visible = true
+	cam.make_current()
+
+
+func _to_menu() -> void:
+	_save()
+	get_tree().change_scene_to_file("res://main.tscn")
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST and drive == null:
+		_to_menu()
+
+
+func _unhandled_input(e: InputEvent) -> void:
+	if drive != null:
+		return
+	if e is InputEventKey and e.pressed and not e.echo:
+		if e.keycode == KEY_Z and e.ctrl_pressed:
+			_undo()
+		elif e.keycode in [KEY_DELETE, KEY_BACKSPACE]:
+			delete_piece()
+		elif e.keycode == KEY_ESCAPE:
+			_to_menu()
+
+
+# ================================================================== Speichern
+
+func _save() -> void:
+	DirAccess.make_dir_recursive_absolute(SAVE_DIR)
+	var f := FileAccess.open(SAVE_FILE, FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify({"v": 1, "pieces": pieces}))
+		f.close()
+	if not geo.is_empty():
+		ResourceSaver.save(_make_data(), TRACK_FILE)
+
+
+func _load() -> void:
+	pieces = EXAMPLE.duplicate()
+	if FileAccess.file_exists(SAVE_FILE):
+		var j = JSON.parse_string(FileAccess.get_file_as_string(SAVE_FILE))
+		if j is Dictionary and j.get("pieces") is Array:
+			var ok: Array = []
+			for p in j.pieces:
+				if PIECES.has(str(p)):
+					ok.append(str(p))
+			if not ok.is_empty():
+				pieces = ok
+
+
+# ================================================================== Welt und Musik
+
+func _build_env() -> void:
+	env_node = WorldEnvironment.new()
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.035, 0.04, 0.06)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.75, 0.78, 0.9)
+	env.ambient_light_energy = 0.9
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.glow_enabled = true
+	env.glow_intensity = 0.4
+	env_node.environment = env
+	add_child(env_node)
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-55.0, -30.0, 0.0)
+	sun.light_energy = 1.1
+	sun.light_color = Color(1.0, 0.9, 0.8)
+	add_child(sun)
+
+
+func _build_grid() -> void:
+	var mi := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(16000, 16000)
+	mi.mesh = pm
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded;
+uniform float cell = 40.0;
+varying vec3 wp;
+void vertex() { wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
+void fragment() {
+	vec2 q = (wp.xz + cell * 0.5) / cell;
+	vec2 g = abs(fract(q) - 0.5);
+	float w = fwidth(q.x) * 1.2;
+	float l = smoothstep(0.5 - w, 0.5, max(g.x, g.y));
+	vec2 q5 = (wp.xz + cell * 0.5) / (cell * 5.0);
+	vec2 g5 = abs(fract(q5) - 0.5);
+	float l5 = smoothstep(0.5 - fwidth(q5.x) * 1.5, 0.5, max(g5.x, g5.y));
+	vec3 c = vec3(0.006, 0.008, 0.014);
+	c += vec3(0.02, 0.06, 0.08) * l + vec3(0.05, 0.12, 0.15) * l5;
+	ALBEDO = c;
+}
+"""
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	mi.material_override = m
+	mi.position = Vector3(0, -0.4, 0)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	world.add_child(mi)
+
+
+func _play_music() -> void:
+	music = AudioStreamPlayer.new()
+	if AudioServer.get_bus_index("Music") >= 0:
+		music.bus = "Music"
+	var cfg := ConfigFile.new()
+	var st: AudioStream
+	if cfg.load("user://settings.cfg") == OK:
+		var ext := str(cfg.get_value("s", "osong", ""))
+		if ext != "" and FileAccess.file_exists("user://own_song." + ext):
+			var b := FileAccess.get_file_as_bytes("user://own_song." + ext)
+			if ext == "ogg":
+				st = AudioStreamOggVorbis.load_from_buffer(b)
+			elif ext == "wav":
+				st = AudioStreamWAV.load_from_buffer(b)
+			else:
+				var m3 := AudioStreamMP3.new()
+				m3.data = b
+				st = m3
+		music.volume_db = linear_to_db(maxf(0.001, float(cfg.get_value("s", "music", 0.6)))) - 4.0
+	if st == null and ResourceLoader.exists("res://sfx/music_menu.ogg"):
+		st = load("res://sfx/music_menu.ogg")
+	if st == null:
+		return
+	if st is AudioStreamMP3:
+		(st as AudioStreamMP3).loop = true
+	elif st is AudioStreamOggVorbis:
+		(st as AudioStreamOggVorbis).loop = true
+	music.stream = st
+	add_child(music)
+	music.play()

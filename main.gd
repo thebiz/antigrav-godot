@@ -11979,6 +11979,11 @@ func _menu() -> void:
 	blab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	blab.pressed.connect(_lab_open)
 	srow.add_child(blab)
+	# Strecken-Baukasten: eigener Bildschirm, Strecken wie eine Carrera-Bahn zusammenstecken
+	var bbk = _btn("Track Builder")
+	bbk.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bbk.pressed.connect(_open_builder)
+	srow.add_child(bbk)
 	# Update: neuere Version auf GitHub? Dann erscheint hier ein Knopf, der die APK im Browser lädt
 	var bup = _btn("UPDATE", true)
 	bup.visible = false
@@ -11997,7 +12002,7 @@ func _menu() -> void:
 	ui.credit.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(ui.credit)
 	# einheitliche Nebenknöpfe: gleiche Schrift, gleiche Höhe
-	for b in [bfr, bst, brl, bhp, brc, bs, blab, bq]:
+	for b in [bfr, bst, brl, bhp, brc, bs, blab, bbk, bq]:
 		(b as Button).add_theme_font_size_override("font_size", 30)
 		(b as Button).custom_minimum_size = Vector2(0, 88)
 	_fit(box)
@@ -26613,6 +26618,16 @@ func _scale_tex() -> ImageTexture:
 
 
 # Neu laden mit Ladebildschirm: erst das Bild zeigen, dann die Szene bauen (das hängt ein paar Sekunden)
+func _open_builder() -> void:
+	dg_reloading = true
+	_bc("builder")
+	get_tree().paused = false
+	Engine.time_scale = 1.0
+	AudioServer.playback_speed_scale = 1.0
+	await get_tree().process_frame
+	get_tree().change_scene_to_file("res://builder/builder.tscn")
+
+
 func _reload() -> void:
 	dg_reloading = true
 	_bc("reload")

@@ -3,6 +3,10 @@ extends Node3D
 ## Lädt die Strecke, die der Editor beim Klick auf „Testfahrt“ abgelegt hat (user://agte_testdrive.tres),
 ## setzt deinen Gleiter an den gewünschten Startpunkt und misst Rundenzeiten.
 ## Esc = zurück in den Editor · R = auf die Strecke zurücksetzen
+## Eingebettet (z. B. im Strecken-Baukasten des Spiels): data_override setzen, embedded = true,
+## dann führt Esc/Zurück nicht zum Beenden, sondern sendet „closed“. Auf dem Handy gibt es Lenkknöpfe.
+
+signal closed
 
 const TMP_TRACK := "user://agte_testdrive.tres"
 const TMP_CFG := "user://agte_testdrive.cfg"
@@ -30,6 +34,11 @@ var _quit_t := -1.0
 var _t := 0.0
 var respawns := 0
 
+var embedded := false                 # im Spiel eingebettet statt eigenes Programm
+var data_override: AGTrackData        # Strecke direkt übergeben (statt aus der Datei)
+var start_override := -1.0
+var _tb := {}                         # Bildschirm-Steuerung
+
 
 func _ready() -> void:
 	_build_env()
@@ -39,7 +48,11 @@ func _ready() -> void:
 	if cfg.load(TMP_CFG) == OK:
 		start_offset = float(cfg.get_value("drive", "start_offset", 0.0))
 		ship_path = str(cfg.get_value("drive", "ship", DEFAULT_SHIP))
-	if ResourceLoader.exists(TMP_TRACK):
+	if data_override:
+		data = data_override
+		ship_path = DEFAULT_SHIP
+		start_offset = maxf(0.0, start_override)
+	elif ResourceLoader.exists(TMP_TRACK):
 		data = ResourceLoader.load(TMP_TRACK, "", ResourceLoader.CACHE_MODE_IGNORE) as AGTrackData
 	if data == null:
 		data = AGTrackData.create_default()
@@ -86,6 +99,18 @@ func _ready() -> void:
 
 func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventKey and e.pressed and not e.echo and e.physical_keycode == KEY_ESCAPE:
+		_leave()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		_leave()   # Android-Zurück
+
+
+func _leave() -> void:
+	if embedded:
+		closed.emit()
+	else:
 		get_tree().quit()   # zurück in den Editor
 
 
@@ -125,6 +150,13 @@ func _physics_process(dt: float) -> void:
 
 func _process(dt: float) -> void:
 	_cam_follow(dt)
+	if not _tb.is_empty():
+		var l: bool = (_tb.l as TouchScreenButton).is_pressed()
+		var r: bool = (_tb.r as TouchScreenButton).is_pressed()
+		var b: bool = (_tb.b as TouchScreenButton).is_pressed()
+		glider.ext_input = {"thr": 0.0 if b else 1.0, "brk": 1.0 if b else 0.0, "steer": (1.0 if r else 0.0) - (1.0 if l else 0.0)}
+		for k in ["l", "r", "b"]:
+			(_tb["v" + k] as Panel).modulate.a = 1.0 if (_tb[k] as TouchScreenButton).is_pressed() else 0.55
 	var kmh := absf(glider.speed) * 3.6
 	hud.text = "%d km/h%s\nRunde %d   %s\nLetzte %s   Beste %s" % [
 		roundi(kmh), "   BOOST" if glider.boost_t > 0.0 else "",
@@ -246,7 +278,7 @@ varying vec3 wp;
 void vertex() { wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
 void fragment() {
 	vec2 g = abs(fract(wp.xz / 20.0) - 0.5);
-	float l = 1.0 - smoothstep(0.0, fwidth(wp.x / 20.0) * 1.5, min(g.x, g.y));
+	float l = smoothstep(0.5 - fwidth(wp.x / 20.0) * 1.5, 0.5, max(g.x, g.y));
 	ALBEDO = vec3(0.035, 0.04, 0.055) + vec3(0.1, 0.35, 0.45) * l * 0.5;
 	ROUGHNESS = 0.9;
 }
@@ -287,3 +319,55 @@ func _build_hud() -> void:
 	msg.anchor_right = 1.0
 	msg.offset_top = 120
 	cl.add_child(msg)
+	if embedded:
+		hud.add_theme_font_size_override("font_size", 34)
+		hud.position = Vector2(24, 150)
+		hint.text = "Gas geht von selbst · links/rechts lenken · Bremse in der Mitte"
+		hint.add_theme_font_size_override("font_size", 22)
+		hint.offset_top = -330
+		var back := Button.new()
+		back.text = "◀  Baukasten"
+		back.add_theme_font_size_override("font_size", 32)
+		back.position = Vector2(20, 30)
+		back.custom_minimum_size = Vector2(300, 96)
+		back.pressed.connect(_leave)
+		cl.add_child(back)
+		_touch_controls(cl)
+
+
+# große Lenkflächen fürs Handy (mehrere Finger gleichzeitig möglich)
+func _touch_controls(cl: CanvasLayer) -> void:
+	var vs := get_viewport().get_visible_rect().size
+	var h := 260.0
+	var y0 := vs.y - h - 30.0
+	var w := vs.x * 0.36
+	var defs := [["l", "◀", Vector2(20, y0), Vector2(w, h)], ["r", "▶", Vector2(vs.x - w - 20, y0), Vector2(w, h)],
+		["b", "Bremse", Vector2(w + 40, y0 + 60), Vector2(vs.x - 2 * w - 80, h - 60)]]
+	for d in defs:
+		var pn := Panel.new()
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.05, 0.06, 0.1, 0.55)
+		sb.border_color = Color(1.0, 0.62, 0.38, 0.9)
+		sb.set_border_width_all(3)
+		sb.set_corner_radius_all(30)
+		pn.add_theme_stylebox_override("panel", sb)
+		pn.position = d[2]
+		pn.size = d[3]
+		pn.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var lb := Label.new()
+		lb.text = d[1]
+		lb.add_theme_font_size_override("font_size", 56 if d[0] != "b" else 30)
+		lb.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lb.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		lb.set_anchors_preset(Control.PRESET_FULL_RECT)
+		pn.add_child(lb)
+		cl.add_child(pn)
+		var tb := TouchScreenButton.new()
+		var rs := RectangleShape2D.new()
+		rs.size = d[3]
+		tb.shape = rs
+		tb.position = d[2] + d[3] * 0.5
+		tb.passby_press = true
+		cl.add_child(tb)
+		_tb[d[0]] = tb
+		_tb["v" + d[0]] = pn

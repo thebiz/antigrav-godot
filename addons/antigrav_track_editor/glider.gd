@@ -25,6 +25,7 @@ var boost_t := 0.0
 var steer_vis := 0.0
 var speed := 0.0
 var wall_hit := 0.0
+var ext_input := {}   # Eingaben von Bildschirmknöpfen: thr, brk, steer (−1…1), air
 var air_t := 0.0
 var _model: Node3D
 var _jets: Array[MeshInstance3D] = []
@@ -138,6 +139,12 @@ func _physics_process(dt: float) -> void:
 		brk = maxf(brk, Input.get_joy_axis(0, JOY_AXIS_TRIGGER_LEFT))
 		if Input.is_joy_button_pressed(0, JOY_BUTTON_LEFT_SHOULDER) or Input.is_joy_button_pressed(0, JOY_BUTTON_RIGHT_SHOULDER):
 			air = 1.0
+	if not ext_input.is_empty():
+		# Bildschirmknöpfe (Handy): kommen zu Tastatur/Gamepad dazu
+		thr = maxf(thr, float(ext_input.get("thr", 0.0)))
+		brk = maxf(brk, float(ext_input.get("brk", 0.0)))
+		st = clampf(st + float(ext_input.get("steer", 0.0)), -1.0, 1.0)
+		air = maxf(air, float(ext_input.get("air", 0.0)))
 	if has_meta("autopilot"):
 		var ap: Dictionary = get_meta("autopilot")
 		thr = ap.get("thr", 1.0)
