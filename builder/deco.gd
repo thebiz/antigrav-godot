@@ -383,3 +383,182 @@ static func resolve(track: AGTrack, e: Dictionary) -> Transform3D:
 		if to.length() > 0.5:
 			face = Basis.looking_at(to.normalized(), Vector3.UP)
 	return Transform3D((face * rot).scaled(Vector3.ONE * sc), p)
+
+
+## Deko automatisch verteilen (Knopf „Automatisch“). Gibt nur die neuen Einträge zurück, alle mit "auto": true.
+## avoid = Liste von [von, bis] in Strecken-Metern (Tunnel): dort nichts neben die Fahrbahn stellen.
+## keep = schon vorhandene Deko (wird nicht überdeckt).
+static func auto(track: AGTrack, world: String, seed_v: int, avoid: Array, keep: Array, only: String = "") -> Array:
+	var out: Array = []
+	var L := track.get_length()
+	if L < 60.0:
+		return out
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_v
+	var moon := world != "stadt"
+	var in_tunnel := func(o: float) -> bool:
+		for r in avoid:
+			if o > float(r[0]) - 12.0 and o < float(r[1]) + 12.0:
+				return true
+		return false
+	# Krümmung je 5 m: + = Rechtskurve
+	var step := 5.0
+	var n := int(L / step)
+	var curv := PackedFloat32Array()
+	for i in n:
+		var a := -track.frame_at(i * step).basis.z
+		var b := -track.frame_at(fmod(i * step + step, L)).basis.z
+		var ah := Vector2(a.x, a.z).normalized()
+		var bh := Vector2(b.x, b.z).normalized()
+		curv.append(ah.angle_to(bh) / step)   # rad pro Meter (+ = rechts, Godot: -Z vorne, X rechts)
+	var smooth := func(i: int) -> float:
+		var s := 0.0
+		for k in range(-2, 3):
+			s += curv[posmod(i + k, n)]
+		return s / 5.0
+	var is_straight := func(i: int) -> bool:
+		return absf(smooth.call(i)) < 0.0035
+	# vorhandene Sachen (eigene Deko) als belegt merken
+	var taken: Array = []   # [Vector2, Radius]
+	for e in keep:
+		var xf := resolve(track, e)
+		taken.append([Vector2(xf.origin.x, xf.origin.z), float(CAT[e.id].r) * float(e.get("sc", 1.0))])
+	var has_arch := false
+	for e in keep:
+		if e.id == "zielbogen":
+			has_arch = true
+	var add := func(e: Dictionary) -> void:
+		if only != "" and e.id != only:
+			return
+		e["auto"] = true
+		if not e.has("rot"):
+			e["rot"] = 0.0
+		if not e.has("sc"):
+			e["sc"] = 1.0
+		out.append(e)
+		var xf := resolve(track, e)
+		taken.append([Vector2(xf.origin.x, xf.origin.z), float(CAT[e.id].r) * float(e.sc)])
+	var free_at := func(p: Vector2, r: float) -> bool:
+		for t in taken:
+			if (t[0] as Vector2).distance_to(p) < r + float(t[1]) + 2.0:
+				return false
+		return true
+	# 1) Zielbogen
+	if not has_arch:
+		add.call({"id": "zielbogen", "mode": "track", "off": 6.0})
+	# 2) Geraden finden: [Start-Index, Länge in Schritten]
+	var straights: Array = []
+	var i0 := -1
+	for i in n + 1:
+		var st: bool = i < n and is_straight.call(i)
+		if st and i0 < 0:
+			i0 = i
+		elif not st and i0 >= 0:
+			if (i - i0) * step >= 50.0:
+				straights.append([i0, i - i0])
+			i0 = -1
+	# 3) Boost-Felder am Anfang längerer Geraden (höchstens 3)
+	var sorted_st := straights.duplicate()
+	sorted_st.sort_custom(func(x, y): return int(x[1]) > int(y[1]))
+	var boosts := 0
+	for s in sorted_st:
+		if boosts >= 3:
+			break
+		var o := float(s[0]) * step + 18.0
+		if o < 40.0 or o > L - 25.0:
+			continue
+		add.call({"id": "boostpad", "mode": "track", "off": o, "lat": [-0.45, 0.0, 0.45][rng.randi_range(0, 2)]})
+		boosts += 1
+	# 4) Waffensäulen gleichmäßig verteilt
+	var wn := clampi(int(round(L / 260.0)), 2, 6)
+	for k in wn:
+		var o := fmod(L * (0.12 + float(k) / float(wn)) + rng.randf_range(-15.0, 15.0), L)
+		if o < 30.0:
+			o += 30.0
+		add.call({"id": "waffe", "mode": "track", "off": o, "lat": [-0.5, 0.0, 0.5][rng.randi_range(0, 2)]})
+	# 5) Kurven: Kegel innen an der Ideallinie, Werbetafel/Tonnen außen
+	var i := 0
+	var curves := 0
+	while i < n:
+		var c: float = smooth.call(i)
+		if absf(c) < 0.008:
+			i += 1
+			continue
+		var j := i
+		while j < n and absf(float(smooth.call(j))) >= 0.006:
+			j += 1
+		var mid := (i + j) / 2
+		var o_mid := float(mid) * step
+		var inner := 1.0 if c > 0.0 else -1.0   # Rechtskurve: innen = rechts
+		if not in_tunnel.call(o_mid) and o_mid > 20.0:
+			curves += 1
+			# Kegel am Scheitel innen (3 Stück)
+			for q in 3:
+				var oq := o_mid + (q - 1) * 5.0
+				var cid := "kegel" if (curves % 2 == 0 or not moon) else "tonne"
+				if only in ["kegel", "tonne"]:
+					cid = only
+				add.call({"id": cid, "mode": "track", "off": oq, "lat": 0.9 * inner})
+			# außen: Werbetafel (Stadt) oder Lampe
+			var oid := "werbetafel" if not moon else "lampe"
+			if only in ["werbetafel", "lampe"]:
+				oid = only
+			add.call({"id": oid, "mode": "track", "off": o_mid, "side": -inner})
+		i = j + 1
+	# 6) Geraden: Tribüne an der längsten, Lampen an den anderen
+	var trib := 0
+	for s in sorted_st:
+		var o0 := float(s[0]) * step
+		var ln := float(s[1]) * step
+		if trib < 2 and ln >= 70.0 and not in_tunnel.call(o0 + ln * 0.5) and absf(o0 + ln * 0.5 - 30.0) > 25.0:
+			add.call({"id": "tribuene", "mode": "track", "off": o0 + ln * 0.5, "side": [-1.0, 1.0][rng.randi_range(0, 1)]})
+			trib += 1
+			continue
+		var o := o0 + 15.0
+		var sd := 1.0
+		while o < o0 + ln - 10.0:
+			if not in_tunnel.call(o):
+				add.call({"id": "lampe", "mode": "track", "off": o, "side": sd})
+			sd = -sd
+			o += 45.0
+	# 7) Boden-Objekte rund um die Strecke
+	var near: Array = ["felsen", "antenne", "habitat"] if moon else ["baum", "baum", "felsen"]
+	var big: Array = ["rakete", "schuessel", "habitat"] if moon else ["hochhaus", "hochhaus", "baum"]
+	var count := clampi(int(L / 45.0), 6, 30)
+	if only != "":
+		if str(CAT[only].rule) == "ground":
+			near = [only, only, only]
+			big = [only, only, only]
+			count = clampi(int(L / 120.0), 3, 10) if float(CAT[only].h) > 20.0 else clampi(int(L / 50.0), 5, 20)
+		else:
+			count = 0
+	var tries := 0
+	var placed := 0
+	while placed < count and tries < count * 30:
+		tries += 1
+		var o := rng.randf() * L
+		var f := track.frame_at(o)
+		var hw := track.width_at(o) * 0.5
+		var is_big := rng.randf() < 0.3
+		var id: String = (big if is_big else near)[rng.randi_range(0, 2)]
+		var r := float(CAT[id].r)
+		var dist := hw + 6.0 + r + (rng.randf_range(40.0, 140.0) if is_big else rng.randf_range(4.0, 45.0))
+		var sd := 1.0 if rng.randf() < 0.5 else -1.0
+		var rh := Vector3(f.basis.x.x, 0, f.basis.x.z).normalized()
+		var p := f.origin + rh * sd * dist
+		var p2 := Vector2(p.x, p.z)
+		# nicht auf oder zu nah an irgendeinen Teil der Strecke (auch andere Abschnitte)
+		var co := track.closest_offset(Vector3(p.x, 0.0, p.z))
+		var cp := track.frame_at(co).origin
+		if Vector2(cp.x, cp.z).distance_to(p2) < track.width_at(co) * 0.5 + r + 5.0:
+			continue
+		if not free_at.call(p2, r):
+			continue
+		var sc := rng.randf_range(0.8, 1.25) if id in ["felsen", "baum"] else 1.0
+		add.call({"id": id, "mode": "abs", "x": p.x, "z": p.z, "rot": rng.randf_range(-0.3, 0.3) if id not in ["felsen", "baum"] else rng.randf() * TAU, "sc": sc})
+		placed += 1
+	# 8) Stadt: ein Luftschiff
+	if not moon or only == "luftschiff":
+		var f := track.frame_at(rng.randf() * L)
+		add.call({"id": "luftschiff", "mode": "abs", "x": f.origin.x + 60.0, "z": f.origin.z + 40.0})
+	return out

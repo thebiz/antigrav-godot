@@ -103,6 +103,7 @@ var pal_track: Control
 var pal_deco: Control
 var pal_sky: Control
 var deco_grid: GridContainer
+var auto_btns: Array = []
 var deco_bar: Control
 var deco_lbl: Label
 var tools_bar: Control
@@ -1219,6 +1220,17 @@ func _build_ui() -> void:
 	pdh.modulate = Color(1, 1, 1, 0.6)
 	pdh.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	pdv.add_child(pdh)
+	var arow := HBoxContainer.new()
+	arow.add_theme_constant_override("separation", 6)
+	pdv.add_child(arow)
+	for d in [["✦ Automatisch verteilen", func() -> void: auto_deco()], ["Auto-Deko weg", func() -> void: clear_auto_deco()]]:
+		var ab := _btn(d[0])
+		ab.add_theme_font_size_override("font_size", 22)
+		ab.custom_minimum_size.y = 56
+		ab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ab.pressed.connect(d[1])
+		arow.add_child(ab)
+		auto_btns.append(ab)
 	deco_grid = GridContainer.new()
 	deco_grid.columns = 5
 	deco_grid.add_theme_constant_override("h_separation", 6)
@@ -1333,7 +1345,35 @@ func pick_deco(id: String) -> void:
 		b.set("active", b.get("deco_id") == placing)
 		b.queue_redraw()
 	if placing != "":
-		_say("Jetzt auf die Stelle tippen, wo %s hin soll" % _deco_article(placing))
+		_say("Jetzt auf die Stelle tippen, wo %s hin soll – oder oben „verteilen“ für die ganze Strecke" % _deco_article(placing))
+	_update_auto_btns()
+
+
+# Welcher Deko-Typ gerade gemeint ist (in der Leiste gewählt oder auf der Strecke angetippt) – sonst "" = alles
+func _auto_type() -> String:
+	if placing != "":
+		return placing
+	if deco_sel >= 0 and deco_sel < decos.size():
+		return str(decos[deco_sel].id)
+	return ""
+
+
+const PLURAL := {"boostpad": "Boost-Felder", "waffe": "Waffensäulen", "rakete": "Raketen", "schuessel": "Schüsseln",
+	"habitat": "Habitate", "antenne": "Antennen", "felsen": "Felsen", "tribuene": "Tribünen", "zielbogen": "Zielbögen",
+	"lampe": "Lampen", "werbetafel": "Werbetafeln", "tonne": "Tonnen", "kegel": "Kegel", "baum": "Bäume",
+	"hochhaus": "Hochhäuser", "luftschiff": "Luftschiffe"}
+
+
+func _update_auto_btns() -> void:
+	if auto_btns.size() < 2:
+		return
+	var t := _auto_type()
+	if t == "" or t == "zielbogen":
+		auto_btns[0].text = "✦ Alles automatisch verteilen"
+		auto_btns[1].text = "Auto-Deko weg"
+	else:
+		auto_btns[0].text = "✦ %s verteilen" % PLURAL.get(t, t)
+		auto_btns[1].text = "Alle %s weg" % PLURAL.get(t, t)
 
 
 func _deco_article(id: String) -> String:
@@ -1343,6 +1383,70 @@ func _deco_article(id: String) -> String:
 	if id in ["habitat", "hochhaus", "luftschiff"]:
 		return "das " + nm
 	return "der " + nm
+
+
+# Knopf „Automatisch verteilen“: würfelt neue Deko für die ganze Strecke; selbst gesetzte bleibt stehen
+func auto_deco() -> void:
+	if track.get_length() < 60.0:
+		_say("Erst ein Stück Strecke bauen")
+		return
+	var only := _auto_type()
+	if only == "zielbogen":
+		only = ""
+	_push_undo()
+	var keep: Array = []
+	for e in decos:
+		if only != "":
+			if e.id != only:
+				keep.append(e)   # nur dieser Typ wird neu verteilt (auch selbst gesetzte davon)
+		elif not bool(e.get("auto", false)):
+			keep.append(e)
+	var avoid: Array = []
+	for i in pieces.size():
+		if _is_tunnel(i):
+			var g: Dictionary = geo[i]
+			avoid.append([track.closest_offset(g.E), track.closest_offset(g.segs[g.segs.size() - 1].pos)])
+	var neu := DecoLib.auto(track, str(sky.get("world", "mond")), randi(), avoid, keep, only)
+	decos = keep + neu
+	deco_sel = -1
+	if only != "":
+		_rebuild()
+		_update_sel_ring()
+		_update_deco_bar()
+		_save()
+		_say("%d %s neu verteilt – nochmal drücken = neu würfeln" % [neu.size(), PLURAL.get(only, only)])
+		return
+	_rebuild()
+	_update_sel_ring()
+	_update_deco_bar()
+	_save()
+	_say("%d Deko-Teile verteilt – nochmal drücken = neu würfeln · antippen = versetzen" % neu.size())
+
+
+func clear_auto_deco() -> void:
+	var only := _auto_type()
+	if only == "zielbogen":
+		only = ""
+	var keep: Array = []
+	for e in decos:
+		if only != "":
+			if e.id != only:
+				keep.append(e)
+		elif not bool(e.get("auto", false)):
+			keep.append(e)
+	if keep.size() == decos.size():
+		_say("Keine automatische Deko da")
+		return
+	_push_undo()
+	decos = keep
+	deco_sel = -1
+	_rebuild()
+	_update_sel_ring()
+	_update_deco_bar()
+	_save()
+	placing = ""
+	_update_auto_btns()
+	_say("Alle %s entfernt" % PLURAL.get(only, only) if only != "" else "Automatische Deko entfernt – deine eigene bleibt")
 
 
 func _place_deco(id: String, p: Vector3) -> void:
@@ -1400,6 +1504,7 @@ func _tap_deco(sp: Vector2) -> void:
 
 func _update_deco_bar() -> void:
 	deco_bar.visible = tab == "deko" and deco_sel >= 0
+	_update_auto_btns()
 	if deco_sel >= 0:
 		var e: Dictionary = decos[deco_sel]
 		if str(DecoLib.CAT[e.id].rule) == "onroad" or (str(DecoLib.CAT[e.id].rule) == "road" and str(e.get("mode", "")) == "track"):
