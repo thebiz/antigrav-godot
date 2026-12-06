@@ -2,7 +2,8 @@
 # Achsen: y oben, z vorwärts. „lat“ ist der seitliche Abstand zur Mitte, positiv = rechts auf dem Bildschirm.
 extends RefCounted
 
-const LAP := 700.0
+static var LAP := 700.0   # Rundenlänge (eigene Strecke: so lang wie gebaut)
+static var PN := 20       # Feld-Plätze je Runde (alle 35)
 const ZST := 20.0
 const LAPS := 5
 const TW := 2.4  # halbe Fahrbahnbreite
@@ -43,6 +44,7 @@ static var CB := PackedFloat32Array()   # Neigung
 static var CW := PackedFloat32Array()   # Breite (1 = normal)
 static var CTUN: Array = []
 const CS := 0.5
+const KCAP := 0.018
 # Neu verlegt (John: „zu langweilig“): große Steilkurve um die Antenne, Beschleunigungstunnel, Sturz über die
 # Kraterkante mit langem Flug, Glasröhre mit Kurve am Kraterboden, Aufstieg, schnurgerade Gabelung
 const SEG_M := [[72.0, 125.0, -24.0], [207.0, 80.0, 8.0], [392.0, 78.0, 16.0]]
@@ -159,7 +161,7 @@ static func seg() -> Array:
 
 
 static func lz(z: float) -> float:
-	return fposmod(z - 20.0, 700.0) + 20.0
+	return fposmod(z - 20.0, LAP) + 20.0
 
 
 static func s5(u: float) -> float:
@@ -386,7 +388,10 @@ static func dry(a: float, b: float) -> Array:
 # Krümmung für die Fahrphysik (Kurve läuft dem Gleiter davon, wenn man nicht lenkt)
 static func kap(z: float) -> float:
 	if C:
-		return _cv(CK, z)
+		# eigene Strecke: enge Baukasten-Kurven ziehen nicht stärker nach außen als die engsten Kurven der festen Strecken
+		# (sonst kommt man mit Lenken nicht dagegen an und klebt an der Bande) – sanfte Kurven bleiben wie sie sind
+		var kr := _cv(CK, z)
+		return signf(kr) * KCAP * tanh(absf(kr) / KCAP)
 	var d := dpx(z)
 	return d2px(z) / pow(1.0 + d * d, 1.5)
 

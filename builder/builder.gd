@@ -1868,8 +1868,8 @@ func _save() -> void:
 	_export_race()
 
 
-# Rennversion: eine Runde wird auf 700 Rennmeter umgerechnet (so rechnet das Spiel). Fahrbahn im Rennen ist 4,8 breit,
-# im Baukasten 16 – Abstände werden mit k = 700/Länge verkleinert, Modelle mit MS = 4,8/16 (passend zum Gleiter).
+# Rennversion: maßstabsgetreu – Fahrbahn im Rennen 4,8 breit, im Baukasten 16, also alles × 0,3. Die Rundenlänge wird
+# nur auf ein Vielfaches von 70 gerundet (so liegen die Feld-Plätze des Spiels in jeder Runde gleich), mindestens 280.
 func _export_race() -> void:
 	var L := track.get_length()
 	var out := {"v": 1, "closed": closed and bad.is_empty() and L > 100.0}
@@ -1879,9 +1879,10 @@ func _export_race() -> void:
 			f0.store_var(out)
 			f0.close()
 		return
-	var k := 700.0 / L
+	var lap := maxf(280.0, roundf(L * 0.3 / 70.0) * 70.0)
+	var k := lap / L
 	var CSZ := 0.5
-	var n := int(700.0 / CSZ)
+	var n := int(lap / CSZ)
 	var cc := PackedVector3Array()
 	var cf := PackedVector3Array()
 	var cr := PackedVector3Array()
@@ -1922,7 +1923,7 @@ func _export_race() -> void:
 			var o0 := track.closest_offset(g.E) * k + 20.0
 			var o1 := track.closest_offset(g.segs[g.segs.size() - 1].pos) * k + 20.0
 			if o1 < o0:
-				o1 = 720.0
+				o1 = 20.0 + lap
 			tun.append([o0, o1])
 	# zusammenhängende Tunnelstücke zusammenfassen
 	tun.sort_custom(func(x, y): return float(x[0]) < float(y[0]))
@@ -1948,7 +1949,7 @@ func _export_race() -> void:
 		if f2.origin.y > 2.5:
 			piers.append(f2.origin * k)
 		o2 += 22.0
-	out.merge({"k": k, "len": L, "cc": cc, "cf": cf, "cr": cr, "cu": cu, "ck": ck, "cb": cb, "cw": cw, "tun": tm,
+	out.merge({"k": k, "lap": lap, "len": L, "cc": cc, "cf": cf, "cr": cr, "cu": cu, "ck": ck, "cb": cb, "cw": cw, "tun": tm,
 		"decos": dl, "sky": SkyLib.merged(sky), "piers": piers})
 	var f := FileAccess.open(RACE_FILE, FileAccess.WRITE)
 	if f:

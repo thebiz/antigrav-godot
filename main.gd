@@ -397,6 +397,8 @@ func _ready() -> void:
 	if _ev("TRK") != "":
 		cfg.trk = int(_ev("TRK"))   # nur zum Testen: 0 Classic, 1 Extreme
 	T.J = false
+	T.LAP = 700.0
+	T.PN = 20
 	if _ev("CUSTOM") != "":
 		custom_on = true   # nur zum Testen am Rechner
 	T.C = custom_on and _custom_load()
@@ -1458,7 +1460,7 @@ func _heart_gates_build() -> void:
 		(ln as Node3D).add_child(hold)
 		heart_gates.append(hold)
 		var z = 30.0
-		while z < 715.0:
+		while z < T.LAP + 15.0:
 			if not (T.in_tun(z, 8.0) or T.in_pipe(z, 8.0)):
 				var fr = T.frame(z)
 				var mi = MeshInstance3D.new()
@@ -3260,7 +3262,7 @@ func _build_track() -> void:
 	var prev = []
 	var uprev = []
 	var z = 20.0
-	while z <= 720.0 + 0.001:
+	while z <= 20.0 + T.LAP + 0.001:
 		st_z = z - 0.25
 		var road = _st("road")
 		var f = T.frame(z)
@@ -3294,7 +3296,7 @@ func _build_track() -> void:
 		z += 0.5
 	# Leitplanken: Metallwand innen, Deckel, Neonband (links Cyan, rechts Magenta)
 	for sd in ([] if _jungle() else [-1.0, 1.0]):   # Dschungel: keine Leitplanken, der Erdwall begrenzt die Piste
-		for dz in T.dry(20.0, 720.0):   # über dem See keine Bande
+		for dz in T.dry(20.0, 20.0 + T.LAP):   # über dem See keine Bande
 			# Mond: die Bande folgt dem Fahrbahnrand (an der Gabelung wird es breiter)
 			var eg = (func(zq, o): return T.edge_l(zq) - o) if sd < 0 else (func(zq, o): return T.edge_r(zq) + o)
 			var e0 = eg.bind(0.0) if T.M else sd * TW
@@ -3311,7 +3313,7 @@ func _build_track() -> void:
 		_moon_track()
 	# Mittellinie, gestrichelt (im Dschungel nicht)
 	var zz = 20.0 if not _jungle() else 9999.0
-	while zz < 720.0:
+	while zz < 20.0 + T.LAP:
 		if not T.in_water(zz, 1.5) and not T.in_pipe(zz, 1.5) and not T.in_fork(zz, 1.5):
 			_strip("line", zz, zz + 1.5, -0.012, 0.012, 0.005, 0.005)
 		zz += 3.33
@@ -3320,7 +3322,7 @@ func _build_track() -> void:
 	if not _jungle():
 		var zp = 21.0
 		var pk = 0
-		while zp < 719.0:
+		while zp < T.LAP + 19.0:
 			for sd in ([] if T.in_water(zp, 2.0) or T.in_pipe(zp, 2.0) or T.in_fork(zp, 2.0) else [-1.0, 1.0]):
 				var pm = "postL" if sd < 0 else "postR"
 				_mark(pm, zp, zp + 0.09, sd * (TW - 0.014), sd * (TW - 0.014), 0.05, 0.25)
@@ -3602,23 +3604,23 @@ void fragment(){
 	# Startlinie
 	_strip("start", 19.5, 20.5, -TW, TW, 0.007, 0.007)
 	# Boost-Felder
-	for k in range(1, 21):
+	for k in range(1, T.PN + 1):
 		var zc = _bzp(k)
-		if zc < 25.0 or zc > 715.0 or T.gap(zc + 1.4) or T.gap(zc) or T.gap(zc + 3.0) or not _pad_ok(zc):
+		if zc < 25.0 or zc > T.LAP + 15.0 or T.gap(zc + 1.4) or T.gap(zc) or T.gap(zc + 3.0) or not _pad_ok(zc):
 			continue
 		var bx = _bpx(k)
 		_strip("pad", zc, zc + 3.0, bx - PAD_HW, bx + PAD_HW, 0.008 + _jrh(bx - PAD_HW), 0.008 + _jrh(bx + PAD_HW))
 	# Waffenfelder: bunter Ring auf jedem zweiten Feld
-	for wk in range(0, 21, 2):
+	for wk in range(0, T.PN + 1, 2):
 		var zw = _wzp(wk)
-		if zw < 25.0 or zw > 715.0 or T.gap(zw + 1.0) or not _pad_ok(zw):
+		if zw < 25.0 or zw > T.LAP + 15.0 or T.gap(zw + 1.0) or not _pad_ok(zw):
 			continue
 		var wx = _wpx(wk)
 		_strip("wpad", zw - 0.25, zw + 2.25, wx - PAD_HW, wx + PAD_HW, 0.009 + _jrh(wx - PAD_HW), 0.009 + _jrh(wx + PAD_HW))
 		wpads.append([zw + 1.0, wx])
 	# Tore mit Lampen (nicht im Tunnel), Werbetafeln, Stützen
 	var gk = 1
-	while gk * 28 + 7 < 720:
+	while gk * 28 + 7 < 20.0 + T.LAP:
 		var zc = gk * 28.0 + 7.0
 		if zc > 20.0 and _jungle():
 			lights.append([zc, _neo(gk * 0.29)])   # Dschungel: nur die schwebenden Irrlichter
@@ -3634,9 +3636,9 @@ void fragment(){
 			_box(key, zc, 0.0, 1.245, TW + 0.2, 0.012, 0.05)
 			lights.append([zc, col])
 		gk += 1
-	for k in range(1, 36):
+	for k in range(1, int(T.LAP / 20.0) + 1):
 		var zc = k * 20.0 + 10.0
-		if zc > 715.0 or T.in_tun(zc, 2.0) or _jungle() or zc < 56.0 or zc > 684.0 or T.in_pipe(zc, 2.0) or T.in_fork(zc, 2.0):
+		if zc > T.LAP + 15.0 or T.in_tun(zc, 2.0) or _jungle() or zc < 56.0 or zc > T.LAP - 16.0 or T.in_pipe(zc, 2.0) or T.in_fork(zc, 2.0):
 			continue
 		var sd = 1.0 if k % 2 == 0 else -1.0
 		if _noir():
@@ -3649,9 +3651,9 @@ void fragment(){
 		_tribunes()
 		_blimp_make()
 	_props_make()
-	for k in range(2, 51):
+	for k in range(2, int(T.LAP / 14.0) + 1):
 		var zc = k * 14.0 + 7.0
-		if zc > 715.0 or T.in_tun(zc, 1.0) or T.gap(zc) or _jungle() or T.in_water(zc, 1.0) or T.in_pipe(zc, 6.0):
+		if zc > T.LAP + 15.0 or T.in_tun(zc, 1.0) or T.gap(zc) or _jungle() or T.in_water(zc, 1.0) or T.in_pipe(zc, 6.0):
 			continue
 		if T.M and absf(T.bank(zc)) > 0.25:
 			continue   # Mond-Steilkurve: schräge Stütze ragte als schwarze Fläche seitlich heraus
@@ -8656,6 +8658,10 @@ func _rear_draw(c: Control) -> void:
 
 # ---------------------------------------------------------------- Tribünen am Ziel (beide Seiten), Zuschauer, Jubel, Stadionsprecher
 const TRIB_Z = [[22.0, 54.0], [686.0, 718.0]]   # Abschnitte vor und hinter der Ziellinie
+
+
+func _trib_z() -> Array:
+	return [[22.0, 54.0], [T.LAP - 14.0, T.LAP + 18.0]]
 const TRIB_L0 = 1.25    # Abstand hinter der Leitplanke
 const TRIB_ROWS = 12
 const TRIB_SD = 0.22    # Stufentiefe (≈ 90 cm)
@@ -8695,7 +8701,7 @@ func _tribunes() -> void:
 	var depth = TRIB_ROWS * TRIB_SD
 	var top = TRIB_BASE + TRIB_ROWS * TRIB_RISE
 	var roof_h = top + 0.95
-	for seg in TRIB_Z:
+	for seg in _trib_z():
 		for sd in [1.0, -1.0]:
 			var z = seg[0]
 			while z < seg[1] - 0.01:
@@ -9395,7 +9401,7 @@ func _blimp_make() -> void:
 	# Bahn: Ellipse um die Mitte der Strecke
 	var lo = Vector3(1e9, 1e9, 1e9)
 	var hi = -lo
-	for i in range(0, 700, 20):
+	for i in range(0, int(T.LAP), 20):
 		var c: Vector3 = T.frame(20.0 + i).c
 		lo = Vector3(minf(lo.x, c.x), minf(lo.y, c.y), minf(lo.z, c.z))
 		hi = Vector3(maxf(hi.x, c.x), maxf(hi.y, c.y), maxf(hi.z, c.z))
@@ -12870,7 +12876,7 @@ func _pads_gen() -> void:
 	rng.seed = pad_seed
 	var lim = 0.8   # nicht zu nah an den Rand
 	var prev_b = 99.0
-	for k in range(20):
+	for k in range(T.PN):
 		# Boost-Feld: etwas vor/zurück, gern auf der Innenseite der kommenden Kurve, nie direkt hinter dem vorigen
 		pb_off.append(rng.randf_range(-5.0, 5.0))
 		var c = signf(T.d2px(k * 35.0 + 6.0))
@@ -12882,7 +12888,7 @@ func _pads_gen() -> void:
 		pb_lat.append(lat)
 		prev_b = lat
 	var prev_w = 99.0
-	for k in range(20):
+	for k in range(T.PN):
 		pw_off.append(rng.randf_range(-6.0, 6.0))
 		var lat = 0.0
 		for _t in range(12):
@@ -12917,30 +12923,30 @@ func _lane_snap(v: float) -> float:
 
 
 func _bpx0(k: int) -> float:
-	return T.bpx(k) if pad_seed == 0 else pb_lat[posmod(k, 20)]
+	return T.bpx(k) if pad_seed == 0 else pb_lat[posmod(k, T.PN)]
 
 
 func _bzp(k: int) -> float:
-	return k * 35.0 + (0.0 if pad_seed == 0 else pb_off[posmod(k, 20)])
+	return k * 35.0 + (0.0 if pad_seed == 0 else pb_off[posmod(k, T.PN)])
 
 
 func _wzp(k: int) -> float:
-	return k * 35.0 + 17.0 + (0.0 if pad_seed == 0 else pw_off[posmod(k, 20)])
+	return k * 35.0 + 17.0 + (0.0 if pad_seed == 0 else pw_off[posmod(k, T.PN)])
 
 
 # gibt es das Feld auf der Strecke wirklich? (nicht am Start, nicht über der Sprunglücke)
 func _pad_ok(z: float) -> bool:
 	if T.C and pad_seed != 0:
 		return cust_ok.has(int(round(z * 100.0)))
-	var zl = fposmod(z - 20.0, 700.0) + 20.0
+	var zl = fposmod(z - 20.0, T.LAP) + 20.0
 	var fk_ok = not T.in_fork(zl, 4.0) or (T.dvk(zl - 1.0) > 0.999 and T.dvk(zl + 4.0) > 0.999)   # Gabelung: nur wo sie ganz geteilt ist
-	return zl >= 25.0 and zl <= 715.0 and not T.gap(zl + 1.0) and fk_ok and not T.gap(zl + 3.0) and not T.gap(zl)
+	return zl >= 25.0 and zl <= T.LAP + 15.0 and not T.gap(zl + 1.0) and fk_ok and not T.gap(zl + 3.0) and not T.gap(zl)
 
 
 func _wpx0(k: int) -> float:
 	if pad_seed != 0:
-		return pw_lat[posmod(k, 20)]
-	return -0.55 * sin(posmod(k, 20) * 1.3 + 0.4) * T.TW / 1.6
+		return pw_lat[posmod(k, T.PN)]
+	return -0.55 * sin(posmod(k, T.PN) * 1.3 + 0.4) * T.TW / 1.6
 
 
 func _pick_w() -> String:
@@ -18303,7 +18309,7 @@ func _rp_cam(dt: float) -> bool:
 		# an den Tribünen nicht zwischen die Zuschauer stellen, sondern direkt an die Bande
 		var lzs = T.lz(float(rp.sp))
 		var trib = false
-		for tz in TRIB_Z:
+		for tz in _trib_z():
 			if lzs > tz[0] - 2.0 and lzs < tz[1] + 2.0:
 				trib = true
 		ro = T.world(rp.sp, rp.sk * (T.TW * 0.8 if inT else (T.TW + 0.55 if trib else T.TW + 1.5)), 1.3 if inT else (1.15 if trib else 0.9))
@@ -19461,7 +19467,7 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 		inp *= 0.35   # nach einem Treffer: Lenkung greift kurz kaum
 	s.u += (inp - s.u) * (1.0 - exp(-dt / (0.03 if is_p else 0.08)))
 	var turn: float = T.kap(z) * s.spd
-	if T.M:
+	if T.M or T.C:
 		turn *= 1.0 - 0.75 * clampf(absf(T.bank(z)) / 0.95, 0.0, 1.0)   # Steilkurve trägt einen durch die Kurve
 	var yk = YAW_P * float(fx.steer.power) if is_p else YAW_AI
 	if is_p:
@@ -20744,6 +20750,8 @@ func _process(delta: float) -> void:
 		g.lat = float(_ev("PLAT"))   # nur zum Testen: Spieler auf feste Stelle der Röhre (Wand, Decke)
 	if _ev("SPDT") != "" and racing:
 		g.boost = float(_ev("SPDT"))   # nur zum Testen: fester Boost-Wert (Tempo-Effekte ansehen)
+	if _ev("LATDBG") != "" and Engine.get_process_frames() % 10 == 0 and racing:
+		print("LAT z=", snappedf(T.lz(g.z), 0.1), " lat=", snappedf(g.lat, 0.01), " lim=", snappedf(T.lim(g.z), 0.01), " kap=", snappedf(T.kap(g.z), 0.0001), " bank=", snappedf(T.bank(g.z), 0.01), " spd=", snappedf(g.spd, 0.1))
 	if _ev("BOT") != "" and Engine.get_process_frames() % 300 == 0:
 		var outs = 0
 		for o in ships:
@@ -24913,6 +24921,15 @@ func _camera_main(dt: float) -> void:
 	var uc: Vector3 = (Vector3.UP * 0.25 * (1.0 - twk) + f.uu * (0.75 + 0.25 * twk)).normalized()
 	var ro: Vector3 = S0 - fc * (2.6 * float(fx.view.dist) + cam_d) + uc * (0.95 * float(fx.view.height) - 0.15 * cam_d) - f.uu * g.h * 0.5
 	var ta: Vector3 = S0 + fc * 7.0 + uc * 0.35
+	if T.C:
+		# eigene Strecke: enge Baukasten-Kurven – Kamera sitzt hinter dir auf der Bahn und schaut auf die Bahn voraus
+		# (geradeaus längs der Fahrtrichtung sähe man in Haarnadeln nur die Bande)
+		var cdist = 2.6 * float(fx.view.dist) + cam_d
+		var fb = T.frame(g.z - cdist)
+		var fa = T.frame(g.z + 5.5)
+		var ucb: Vector3 = (Vector3.UP * 0.25 + fb.uu * 0.75).normalized()
+		ro = fb.c + fb.rr * (g.lat * 0.85 - sin(cp) * cdist) + fb.uu * (0.16 + g.h * 0.5) + ucb * (0.95 * float(fx.view.height) - 0.15 * cam_d)
+		ta = fa.c + fa.rr * (g.lat * 0.5 + sin(cp) * 3.0) + fa.uu * (0.16 + g.h) + uc * 0.35
 	# Countdown: Blick leicht nach oben, damit das riesige Start-Mädel ganz ins Bild passt
 	var lift = 0.0
 	if state == "count":
@@ -25671,7 +25688,7 @@ func ck_hud_tick(dt: float, g: Dictionary) -> void:
 		var lzv = T.lz(float(g.z))
 		var lmp = int(floor((lzv - 24.0) / 6.0))
 		if lmp != int(ckh.lmp):
-			if int(ckh.lmp) >= 0 and lzv > 24.0 and lzv < 719.0:
+			if int(ckh.lmp) >= 0 and lzv > 24.0 and lzv < T.LAP + 19.0:
 				ckh.rf = 0.0
 				ckh.rc = Color(0.45, 0.95, 1.0) if lmp % 2 == 0 else Color(1.0, 0.4, 0.9)
 			ckh.lmp = lmp
@@ -28670,6 +28687,8 @@ func _custom_load() -> bool:
 	T.CB = d.cb
 	T.CW = d.cw
 	T.CTUN = d.tun
+	T.LAP = float(d.get("lap", 700.0))
+	T.PN = int(round(T.LAP / 35.0))
 	cust = d
 	return true
 
@@ -28684,7 +28703,7 @@ func _cust_has_pads() -> bool:
 # Boost-Felder und Waffensäulen aus dem Baukasten auf die festen Feld-Plätze des Rennens legen
 # (Boost: alle 35, Säulen: jeder zweite Platz) – der nächste freie Platz bekommt die genaue Stelle und Seite
 func _cust_pads_fill() -> void:
-	for k in range(20):
+	for k in range(T.PN):
 		pb_off.append(0.0)
 		pb_lat.append(0.0)
 		pw_off.append(0.0)
@@ -28696,25 +28715,25 @@ func _cust_pads_fill() -> void:
 		var z = float(e.get("z", 20.0))
 		var lat = clampf(float(e.get("lat", 0.0)), -0.8, 0.8) * T.TW * T.cwidth(z)
 		if id == "boostpad":
-			var k = posmod(int(round(z / 35.0)), 20)
+			var k = posmod(int(round(z / 35.0)), T.PN)
 			for tries in [0, 1, -1]:
-				var kk = posmod(k + tries, 20)
+				var kk = posmod(k + tries, T.PN)
 				if not used_b.has(kk):
 					used_b[kk] = true
 					var base = kk * 35.0
-					var off = wrapf(z - 4.0 - base, -350.0, 350.0)
+					var off = wrapf(z - 4.0 - base, -T.LAP * 0.5, T.LAP * 0.5)
 					pb_off[kk] = clampf(off, -17.0, 17.0)
 					pb_lat[kk] = lat
 					cust_ok[int(round((base + pb_off[kk]) * 100.0))] = true
 					break
 		elif id == "waffe":
-			var k = posmod(int(round((z - 17.0) / 70.0)) * 2, 20)
+			var k = posmod(int(round((z - 17.0) / 70.0)) * 2, T.PN)
 			for tries in [0, 2, -2]:
-				var kk = posmod(k + tries, 20)
+				var kk = posmod(k + tries, T.PN)
 				if not used_w.has(kk):
 					used_w[kk] = true
 					var base = kk * 35.0 + 17.0
-					var off = wrapf(z - 1.0 - base, -350.0, 350.0)
+					var off = wrapf(z - 1.0 - base, -T.LAP * 0.5, T.LAP * 0.5)
 					pw_off[kk] = clampf(off, -34.0, 34.0)
 					pw_lat[kk] = lat
 					cust_ok[int(round((base + pw_off[kk]) * 100.0))] = true
