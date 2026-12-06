@@ -482,12 +482,28 @@ static func auto(track: AGTrack, world: String, seed_v: int, avoid: Array, keep:
 	# 3) Boost-Felder: zuerst auf der Ideallinie am Kurvenausgang (außen raus beschleunigen – die Linie geht vom
 	#    Scheitel innen nach außen), stärkste Kurven zuerst; der Rest zufällig auf Geraden
 	var nb: int = cnt.call("boostpad", clampf(L / 250.0, 2.0, 6.0))
+	# Abstände (John): gleiche Sorte nicht zu dicht (Boost ≥ 40 m, Säulen ≥ 60 m – wird bei sehr vielen auf einer
+	# kurzen Strecke etwas enger), Boost und Säule nicht auf derselben Stelle (≥ 20 m); auch zu selbst gesetzten
 	var bz: Array = []
+	var wzl: Array = []
+	for e in keep:
+		if str(e.id) == "boostpad":
+			bz.append(float(e.get("off", 0.0)))
+		elif str(e.id) == "waffe":
+			wzl.append(float(e.get("off", 0.0)))
+	var cdist := func(a: float, b: float) -> float:
+		return absf(wrapf(a - b, -L * 0.5, L * 0.5))
+	var gap_b := minf(40.0, L / float(maxi(1, nb)) * 0.6)
 	var far_enough := func(o: float) -> bool:
+		if o <= 30.0 or o >= L - 15.0:
+			return false
 		for q in bz:
-			if absf(wrapf(o - float(q), -L * 0.5, L * 0.5)) < 25.0:
+			if cdist.call(o, float(q)) < gap_b:
 				return false
-		return o > 30.0 and o < L - 15.0
+		for q in wzl:
+			if cdist.call(o, float(q)) < 20.0:
+				return false
+		return true
 	var by_str := curves_l.duplicate()
 	by_str.sort_custom(func(x, y): return float(x[3]) > float(y[3]))
 	for cv in by_str:
@@ -507,11 +523,30 @@ static func auto(track: AGTrack, world: String, seed_v: int, avoid: Array, keep:
 			add.call({"id": "boostpad", "mode": "track", "off": o, "lat": [-0.45, 0.0, 0.45][rng.randi_range(0, 2)]})
 	# 4) Waffensäulen gleichmäßig verteilt
 	var wn: int = cnt.call("waffe", clampf(L / 260.0, 2.0, 6.0))
+	var gap_w := minf(60.0, L / float(maxi(1, wn)) * 0.6)
+	var spacing := L / float(maxi(1, wn))
 	for k in wn:
-		var o := fmod(L * (0.12 + float(k) / float(wn)) + rng.randf_range(-10.0, 10.0), L)
-		if o < 30.0:
-			o += 30.0
-		add.call({"id": "waffe", "mode": "track", "off": o, "lat": [-0.5, 0.0, 0.5][rng.randi_range(0, 2)]})
+		var base := L * 0.12 + float(k) * spacing
+		var placed_w := false
+		# um die gleichmäßige Stelle herum suchen, bis der Abstand zu allen anderen Feldern passt
+		for t in 24:
+			var o := fposmod(base + rng.randf_range(-0.15, 0.15) * spacing + (float(t) * 7.0 * (1.0 if t % 2 == 0 else -1.0)), L)
+			if o < 30.0 or o > L - 15.0:
+				continue
+			var ok := true
+			for q in wzl:
+				if cdist.call(o, float(q)) < gap_w:
+					ok = false
+			for q in bz:
+				if cdist.call(o, float(q)) < 20.0:
+					ok = false
+			if ok:
+				wzl.append(o)
+				add.call({"id": "waffe", "mode": "track", "off": o, "lat": [-0.5, 0.0, 0.5][rng.randi_range(0, 2)]})
+				placed_w = true
+				break
+		if not placed_w:
+			continue
 	# 5) Kurven: Kegel/Tonnen innen am Scheitel, außen Werbetafel (Stadt) oder Lampe
 	var per_curve := clampi(int(round(3.0 * den)), 1, 6)
 	for key in ["kegel", "tonne"]:

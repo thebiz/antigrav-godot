@@ -335,6 +335,27 @@ func _make_data() -> AGTrackData:
 		if start_piece > 0 and first_pt.has(start_piece):
 			var k: int = first_pt[start_piece]
 			pts = pts.slice(k) + pts.slice(0, k)
+	# Neigung weich übergeben: höchstens 1° pro Meter Unterschied zwischen Nachbarpunkten – z. B. Gerade nach links
+	# geneigt, danach Steilkurve nach rechts: dann dreht die Fahrbahn sanft um statt mit einem Ruck (wird nur beim
+	# Bauen gerechnet, kostet im Rennen nichts)
+	var nP := pts.size()
+	if nP > 2:
+		var rate := deg_to_rad(1.0)
+		var dist := PackedFloat32Array()
+		for i in nP:
+			var j := (i + 1) % nP
+			dist.append(((pts[i].pos as Vector3) - (pts[j].pos as Vector3)).length())
+		for _pass in 2:
+			for i in range(1, nP if closed else nP):
+				var a := i - 1
+				var lim := rate * dist[a]
+				pts[i].tilt = clampf(float(pts[i].tilt), float(pts[a].tilt) - lim, float(pts[a].tilt) + lim)
+			if closed:
+				pts[0].tilt = clampf(float(pts[0].tilt), float(pts[nP - 1].tilt) - rate * dist[nP - 1], float(pts[nP - 1].tilt) + rate * dist[nP - 1])
+			for i in range(nP - 2, -1, -1):
+				var b := i + 1
+				var lim2 := rate * dist[i]
+				pts[i].tilt = clampf(float(pts[i].tilt), float(pts[b].tilt) - lim2, float(pts[b].tilt) + lim2)
 	var c := Curve3D.new()
 	c.bake_interval = 0.5
 	var ws := PackedFloat32Array()
@@ -342,10 +363,10 @@ func _make_data() -> AGTrackData:
 		var t: Vector3 = p.tan
 		c.add_point(p.pos, -t * float(p.hin), t * float(p.hout))
 		c.set_point_tilt(c.point_count - 1, p.tilt)
-		ws.append(p.w)
+		ws.append(float(p.w) * _wf())
 	var d := AGTrackData.new()
 	d.track_name = "Baukasten-Strecke"
-	d.default_width = W
+	d.default_width = W * _wf()
 	d.closed = closed
 	d.curve = c
 	d.widths = ws   # erst nach Kurve und „closed“ setzen – sonst gleicht die Kurve die Breiten weg (Engstelle war sonst so breit wie eine Gerade)
@@ -555,11 +576,23 @@ func shift_sel(dh: float, dt: float) -> void:
 		return
 	_push_undo()
 	_sync_mods()
+	var turn_deg := -1.0
 	for k in range(sel_a, cursor + 1):
 		mods_h[k] = clampf(snappedf(float(mods_h[k]) + dh, 0.5), -36.0, 36.0)
-		mods_t[k] = clampf(float(mods_t[k]) + dt, -45.0, 45.0)
+		var pc: Dictionary = PIECES[pieces[k]]
+		if str(pc.kind) == "turn" and dt != 0.0:
+			# Kurven neigen sich immer nach innen: ⟳ = steiler, ⟲ = flacher (0° … 45°)
+			var b0 := float(pc.bank)
+			var dd := int(pc.d)
+			var m := clampf(float(mods_t[k]) * dd + (absf(dt) if dt > 0.0 else -absf(dt)), -b0, 45.0 - b0)
+			mods_t[k] = m * dd
+			turn_deg = b0 + m
+		else:
+			mods_t[k] = clampf(float(mods_t[k]) + dt, -45.0, 45.0)
 	_rebuild()
 	_save()
+	if turn_deg >= 0.0:
+		_say("Kurve neigt sich %d° nach innen · ⟳ steiler · ⟲ flacher" % int(round(turn_deg)))
 	if bad.is_empty() and dh != 0.0 and absf(float(mods_h[sel_a])) >= 10.0:
 		_say("Hoch genug für eine Brücke")
 
@@ -1292,8 +1325,7 @@ func _build_ui() -> void:
 	sg.add_theme_constant_override("v_separation", 2)
 	psv.add_child(sg)
 	for d in [["p_size", "Erde: Größe"], ["p_bright", "Erde: Helligkeit"], ["p_az", "Erde: Richtung"], ["p_el", "Erde: Höhe"],
-			["haze", "Dunst"], ["stars", "Sterne"], ["tod", "Tageszeit"], ["sun_az", "Sonnenrichtung"], ["dust", "Rennen: Partikel in der Luft"],
-			["r_size", "Rennen: Streckengröße"], ["r_width", "Rennen: Fahrbahnbreite"]]:
+			["haze", "Dunst"], ["stars", "Sterne"], ["tod", "Tageszeit"], ["sun_az", "Sonnenrichtung"], ["dust", "Rennen: Partikel in der Luft"]]:
 		var vb := VBoxContainer.new()
 		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var lb := Label.new()
@@ -1942,7 +1974,6 @@ func _export_race() -> void:
 		return
 	var skm := SkyLib.merged(sky)
 	var scl := lerpf(0.8, 2.0, float(skm.get("r_size", 0.333)))   # Regler „Rennen: Streckengröße“
-	var wf := lerpf(0.7, 1.5, float(skm.get("r_width", 0.375)))   # Regler „Rennen: Fahrbahnbreite“
 	var lap := maxf(420.0, roundf(L * scl / 70.0) * 70.0)
 	var k := lap / L
 	var CSZ := 0.5
@@ -1961,7 +1992,7 @@ func _export_race() -> void:
 		cr.append(f.basis.x.normalized())
 		cu.append(f.basis.y.normalized())
 		cb.append(asin(clampf(f.basis.x.normalized().y, -1.0, 1.0)))
-		cw.append(track.width_at(o) / W * wf)
+		cw.append(track.width_at(o) / W)   # Breiten-Regler steckt schon in der Baukasten-Strecke
 	# Krümmung in Rennmetern (+ = nach links), leicht geglättet
 	var ck := PackedFloat32Array()
 	ck.resize(n)
@@ -2071,6 +2102,12 @@ func _load() -> void:
 					mods_h = (j.h as Array).duplicate()
 				if j.get("t") is Array:
 					mods_t = (j.t as Array).duplicate()
+					# Kurven: Neigung nur nach innen (ältere Stände konnten nach außen kippen)
+					for k in mini(mods_t.size(), pieces.size()):
+						var pc: Dictionary = PIECES[pieces[k]]
+						if str(pc.kind) == "turn":
+							var dd := int(pc.d)
+							mods_t[k] = clampf(float(mods_t[k]) * dd, -float(pc.bank), 45.0 - float(pc.bank)) * dd
 				if j.get("tun") is Array:
 					mods_tun = (j.tun as Array).duplicate()
 			elif not ok.is_empty():
@@ -2624,14 +2661,15 @@ func _open_tools() -> void:
 		["Alle Steilkurven → Bögen", func() -> void: _tool_swap_all({"steil_l": "bogen_l", "steil_r": "bogen_r"}, "Bögen")],
 		["Enge Kurven → weite Bögen", _tool_widen],
 		["Strecke verlängern", _tool_longer],
-		["Strecke verkürzen", _tool_shorter],
-		["Schließen", _close_list]]
+		["Strecke verkürzen", _tool_shorter]]
 	for d in defs:
 		var b := _btn(d[0], d[0] != "Schließen")
 		b.add_theme_font_size_override("font_size", 26)
 		b.custom_minimum_size.y = 80
 		b.pressed.connect(d[1])
 		v.add_child(b)
+	_tool_slider(v, "r_width", "Fahrbahnbreite", func(x: float) -> String: return "%d %%" % int(round(lerpf(70.0, 150.0, x))), true)
+	_tool_slider(v, "r_size", "Größe im Rennen", func(x: float) -> String: return ("×%.1f" % lerpf(0.8, 2.0, x)).replace(".", ",") + " (links kompakt und kurvig, rechts weit)", false)
 	var hint := Label.new()
 	hint.text = "Der Rundkurs bleibt immer geschlossen · „Zurück“ macht jedes Werkzeug rückgängig"
 	hint.add_theme_font_size_override("font_size", 18)
@@ -2639,6 +2677,37 @@ func _open_tools() -> void:
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(hint)
+	var bc := _btn("Schließen")
+	bc.add_theme_font_size_override("font_size", 26)
+	bc.custom_minimum_size.y = 72
+	bc.pressed.connect(_close_list)
+	v.add_child(bc)
+
+
+func _wf() -> float:
+	return lerpf(0.7, 1.5, float(SkyLib.merged(sky).get("r_width", 0.375)))
+
+
+func _tool_slider(v: VBoxContainer, key: String, title: String, fmt: Callable, live: bool) -> void:
+	var lb := Label.new()
+	lb.add_theme_font_size_override("font_size", 22)
+	v.add_child(lb)
+	var sl := HSlider.new()
+	sl.min_value = 0.0
+	sl.max_value = 1.0
+	sl.step = 0.005
+	sl.custom_minimum_size = Vector2(0, 52)
+	sl.value = float(SkyLib.merged(sky).get(key, 0.5))
+	lb.text = title + ": " + str(fmt.call(sl.value))
+	sl.value_changed.connect(func(x: float) -> void:
+		sky[key] = x
+		lb.text = title + ": " + str(fmt.call(x))
+		if live:
+			_rebuild())
+	sl.drag_ended.connect(func(_c: bool) -> void:
+		_rebuild()
+		_save())
+	v.add_child(sl)
 
 
 func _chain_ok(list: Array, mh: Array, mt: Array, need_closed: bool) -> bool:
