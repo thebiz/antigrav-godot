@@ -3687,6 +3687,9 @@ void fragment(){
 		while z2 <= tu[1] + 0.001:
 			st_z = z2 - 0.5
 			var f = T.frame(z2)
+			if T.C:
+				R = TW * T.cwidth(z2) + 0.25   # eigene Strecke: Röhre so breit wie die (evtl. verbreiterte) Fahrbahn
+				am = acos(maxf(-1.0, -0.56 / R))
 			var ring = []
 			for i in range(na + 1):
 				var ph = -am + 2.0 * am * i / na
@@ -19601,7 +19604,7 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 	# Schutzschild-Röhre um die Strecke: wer über die Leitplanke hinausfliegt oder zu hoch springt, prallt ab –
 	# Schild blitzt auf, kleiner Energieverlust, etwas Tempo weg
 	if s.air and not s.out:
-		var slim = T.TW + 0.1
+		var slim = (T.lim(s.z) + 0.1) if T.C else T.TW + 0.1
 		if absf(s.lat) > slim and signf(s.lat) == signf(sin(s.vpsi)):
 			var sd = signf(s.lat)
 			s.lat = sd * slim
@@ -19614,6 +19617,10 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 			s.h = SHIELD_H - 0.25
 			s.vy = -s.vy * 0.4
 			_ship_shield_hit(s, Vector3(0.0, 1.0, 0.0))
+		# eigene Strecke: im Tunnel stößt man an die Decke statt hindurchzufliegen
+		if T.C and T.in_tun(T.lz(s.z)) and s.h > 1.1 and s.vy > 0.0:
+			s.h = 1.1
+			s.vy = -s.vy * 0.4
 	if s.get("rsT", 0.0) > 0.0:
 		# Glitch beim Erscheinen: Schiff flackert ein paar Mal
 		s.rsT -= dt
