@@ -3154,6 +3154,14 @@ func move_sel(d: int) -> void:
 
 # Höhen glätten: aus Sprüngen werden Rampen mit höchstens ~12 % Steigung. Hohe Stellen bleiben hoch, die Teile davor
 # und dahinter werden angehoben (bzw. bei Senken abgesenkt), bis der Übergang sanft ist.
+# Kuppe, Berg hoch/runter sind schon von sich aus Hügel – die kann das Glätten nicht wegnehmen, nur Tauschen
+func _wave_hint(si: Array) -> String:
+	for i in si:
+		if str(pieces[int(i)]) in ["kuppe", "hoch", "runter"]:
+			return " – Kuppe/Berg-Teile bleiben Hügel: zum Entfernen gegen Gerade tauschen"
+	return ""
+
+
 func _tool_smooth() -> void:
 	_sync_mods()
 	var n := pieces.size()
@@ -3174,6 +3182,42 @@ func _tool_smooth() -> void:
 	if si.size() >= 2:
 		for i in si:
 			only[int(i)] = true
+		# Markierung: Wellen ganz raus – die Höhe läuft gleichmäßig vom Teil vor der Markierung bis zum Teil danach
+		# (nach Länge verteilt). Der Start bleibt, wo er ist.
+		var first := int(si[0])
+		var last := int(si[si.size() - 1])
+		var pa := first - 1
+		var pb := last + 1
+		if not closed:
+			pa = maxi(pa, -1)
+			pb = mini(pb, n)
+		var ha := float(mods_h[posmod(pa, n)]) if (closed or pa >= 0) else float(mods_h[first])
+		var hb := float(mods_h[posmod(pb, n)]) if (closed or pb < n) else float(mods_h[last])
+		var la := float(lens[posmod(pa, n)]) * 0.5 if (closed or pa >= 0) else 0.0
+		var xs: Array = []
+		var x := la
+		for i in si:
+			x += float(lens[int(i)]) * 0.5
+			xs.append(x)
+			x += float(lens[int(i)]) * 0.5
+		var X := x + (float(lens[posmod(pb, n)]) * 0.5 if (closed or pb < n) else 0.0)
+		var mh2: Array = mods_h.duplicate()
+		var ch2 := 0
+		for k in si.size():
+			var i := int(si[k])
+			if i == 0:
+				continue
+			var v := snappedf(lerpf(ha, hb, float(xs[k]) / maxf(1.0, X)), 0.5)
+			if absf(v - float(mods_h[i])) > 0.01:
+				ch2 += 1
+			mh2[i] = v
+		_close_list()
+		if ch2 == 0:
+			_say("Markierte Teile sind schon eben" + _wave_hint(si))
+			return
+		_tool_commit(pieces.duplicate(), mh2, mods_t.duplicate(), mods_tun.duplicate(), range(n), start_piece)
+		_say("Geglättet: %d markierte Teile zu einer gleichmäßigen Rampe%s%s" % [ch2, _wave_hint(si), "" if bad.is_empty() else " – rot: dort kreuzt sich jetzt etwas"])
+		return
 	for _pass in 3:
 		for i in n:
 			if not only.is_empty() and not only.has(i):
@@ -3218,6 +3262,7 @@ func _tool_smooth() -> void:
 					steep = true
 	var wo := "markierte " if not only.is_empty() else ""
 	if changed == 0:
+		_close_list()
 		_say(("Markierte Teile sind schon glatt" if not only.is_empty() else "Schon glatt – keine Sprünge gefunden") + (" – für eine flachere Rampe mehr Teile markieren" if steep else ""))
 		return
 	var idx: Array = range(n)
