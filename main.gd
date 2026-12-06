@@ -28795,6 +28795,11 @@ func _custom_build() -> void:
 	var gm = ground.material_override
 	if gm is StandardMaterial3D:
 		(gm as StandardMaterial3D).uv1_scale = Vector3.ONE / (36.0 * MS)
+	# schwebende Partikel in der Luft (Regler im Baukasten, Reiter Himmel): hängen an der Kamera, bleiben aber in der Welt
+	# stehen (local_coords aus) – so fliegt man durch sie hindurch, das gibt Tempo-Gefühl. Wenige Vierecke, kaum Last.
+	var dust = float(sk.get("dust", 0.4))
+	if dust > 0.01:
+		_cust_dust.call_deferred(dust, str(sk.get("world", "mond")) == "stadt")
 	# Stützen unter angehobener Fahrbahn
 	var piers: Array = cust.get("piers", [])
 	if not piers.is_empty():
@@ -28871,3 +28876,42 @@ func _custom_build() -> void:
 			xf = Transform3D(face * rot * Basis().scaled(Vector3.ONE * sc), p)
 		node.transform = xf
 		root.add_child(node)
+
+
+func _cust_dust(dust: float, city: bool) -> void:
+	if cam == null:
+		return
+	var pp = CPUParticles3D.new()
+	pp.name = "CustDust"
+	pp.amount = int(30 + 170 * dust)
+	pp.lifetime = 2.6
+	pp.preprocess = 2.6
+	pp.local_coords = false
+	pp.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	pp.emission_box_extents = Vector3(7.0, 3.0, 16.0)
+	pp.position = Vector3(0, 0.5, -15.0)
+	pp.direction = Vector3(0, 0.3, 0)
+	pp.spread = 180.0
+	pp.gravity = Vector3.ZERO
+	pp.initial_velocity_min = 0.1
+	pp.initial_velocity_max = 0.6
+	pp.scale_amount_min = 0.5
+	pp.scale_amount_max = 1.5
+	var qm = QuadMesh.new()
+	qm.size = Vector2(0.075, 0.075)
+	var mat = StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	mat.vertex_color_use_as_albedo = true
+	qm.material = mat
+	pp.mesh = qm
+	var g = Gradient.new()
+	var c = Color(1.0, 0.82, 0.6) if city else Color(0.78, 0.86, 1.0)
+	g.set_color(0, Color(c, 0.0))
+	g.set_color(1, Color(c, 0.0))
+	g.add_point(0.25, Color(c, 0.75))
+	g.add_point(0.75, Color(c, 0.75))
+	pp.color_ramp = g
+	cam.add_child(pp)

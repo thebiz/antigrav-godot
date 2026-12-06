@@ -108,6 +108,8 @@ var pal_deco: Control
 var pal_sky: Control
 var deco_grid: GridContainer
 var auto_btns: Array = []
+var auto_den := 1.0          # Deko-Automatik: Dichte für „alles“ (Weniger/Mehr ohne gewählten Typ)
+var auto_n: Dictionary = {}  # Deko-Automatik: feste Anzahl je Typ (Weniger/Mehr mit gewähltem Typ)
 var deco_bar: Control
 var deco_lbl: Label
 var tools_bar: Control
@@ -1236,6 +1238,18 @@ func _build_ui() -> void:
 		ab.pressed.connect(d[1])
 		arow.add_child(ab)
 		auto_btns.append(ab)
+	var mrow := HBoxContainer.new()
+	mrow.add_theme_constant_override("separation", 6)
+	pdv.add_child(mrow)
+	for d in [["− Weniger", -1], ["+ Mehr", 1]]:
+		var mb := _btn(d[0])
+		mb.add_theme_font_size_override("font_size", 22)
+		mb.custom_minimum_size.y = 52
+		mb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var dvv: int = d[1]
+		mb.pressed.connect(func() -> void: auto_amount(dvv))
+		mrow.add_child(mb)
+		auto_btns.append(mb)
 	deco_grid = GridContainer.new()
 	deco_grid.columns = 5
 	deco_grid.add_theme_constant_override("h_separation", 6)
@@ -1271,7 +1285,7 @@ func _build_ui() -> void:
 	sg.add_theme_constant_override("v_separation", 2)
 	psv.add_child(sg)
 	for d in [["p_size", "Erde: Größe"], ["p_bright", "Erde: Helligkeit"], ["p_az", "Erde: Richtung"], ["p_el", "Erde: Höhe"],
-			["haze", "Dunst"], ["stars", "Sterne"], ["tod", "Tageszeit"], ["sun_az", "Sonnenrichtung"]]:
+			["haze", "Dunst"], ["stars", "Sterne"], ["tod", "Tageszeit"], ["sun_az", "Sonnenrichtung"], ["dust", "Partikel in der Luft (Rennen)"]]:
 		var vb := VBoxContainer.new()
 		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var lb := Label.new()
@@ -1379,6 +1393,10 @@ func _update_auto_btns() -> void:
 	else:
 		auto_btns[0].text = "✦ %s verteilen" % PLURAL.get(t, t)
 		auto_btns[1].text = "Alle %s weg" % PLURAL.get(t, t)
+	if auto_btns.size() >= 4:
+		var w: String = "" if (t == "" or t == "zielbogen") else " " + str(PLURAL.get(t, t))
+		auto_btns[2].text = "− Weniger" + w
+		auto_btns[3].text = "+ Mehr" + w
 
 
 func _deco_article(id: String) -> String:
@@ -1388,6 +1406,33 @@ func _deco_article(id: String) -> String:
 	if id in ["habitat", "hochhaus", "luftschiff"]:
 		return "das " + nm
 	return "der " + nm
+
+
+# Weniger/Mehr: mit gewähltem Typ (z. B. Waffensäulen) dessen Anzahl ±1, sonst die Dichte von allem – dann gleich neu verteilen
+func auto_amount(dv: int) -> void:
+	if track.get_length() < 60.0:
+		_say("Erst ein Stück Strecke bauen")
+		return
+	var t := _auto_type()
+	if t == "zielbogen":
+		t = ""
+	if t != "":
+		var cur := 0
+		for e in decos:
+			if str(e.id) == t:
+				cur += 1
+		var step := 1 if str(DecoLib.CAT[t].rule) != "ground" or float(DecoLib.CAT[t].h) > 20.0 else 2
+		auto_n[t] = clampi(int(auto_n.get(t, cur)) + dv * step, 0, 40)
+		auto_deco()
+		var now := 0
+		for e in decos:
+			if str(e.id) == t:
+				now += 1
+		_say("%s: %d – nochmal Weniger/Mehr zum Feinjustieren" % [PLURAL.get(t, t), now])
+	else:
+		auto_den = clampf(auto_den + 0.25 * float(dv), 0.25, 2.5)
+		auto_deco()
+		_say("Deko-Menge: %d %% – nochmal Weniger/Mehr zum Feinjustieren" % int(round(auto_den * 100.0)))
 
 
 # Knopf „Automatisch verteilen“: würfelt neue Deko für die ganze Strecke; selbst gesetzte bleibt stehen
@@ -1411,7 +1456,7 @@ func auto_deco() -> void:
 		if _is_tunnel(i):
 			var g: Dictionary = geo[i]
 			avoid.append([track.closest_offset(g.E), track.closest_offset(g.segs[g.segs.size() - 1].pos)])
-	var neu := DecoLib.auto(track, str(sky.get("world", "mond")), randi(), avoid, keep, only)
+	var neu := DecoLib.auto(track, str(sky.get("world", "mond")), randi(), avoid, keep, only, auto_den, auto_n)
 	decos = keep + neu
 	deco_sel = -1
 	if only != "":
@@ -1868,7 +1913,7 @@ func _save() -> void:
 	DirAccess.make_dir_recursive_absolute(SAVE_DIR)
 	var f := FileAccess.open(SAVE_FILE, FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"v": 3, "pieces": pieces, "h": mods_h, "t": mods_t, "tun": mods_tun, "decos": decos, "sky": sky, "start": start_piece}))
+		f.store_string(JSON.stringify({"v": 3, "pieces": pieces, "h": mods_h, "t": mods_t, "tun": mods_tun, "decos": decos, "sky": sky, "start": start_piece, "auto_den": auto_den, "auto_n": auto_n}))
 		f.close()
 	if not geo.is_empty():
 		ResourceSaver.save(_make_data(), TRACK_FILE)
@@ -1992,6 +2037,10 @@ func _load() -> void:
 			decos = (j.decos as Array).duplicate(true)
 		if j is Dictionary and j.has("start"):
 			start_piece = int(j.start)
+		if j is Dictionary and j.has("auto_den"):
+			auto_den = float(j.auto_den)
+		if j is Dictionary and j.get("auto_n") is Dictionary:
+			auto_n = (j.auto_n as Dictionary).duplicate()
 		if j is Dictionary and j.get("sky") is Dictionary:
 			sky = (j.sky as Dictionary).duplicate()
 		if j is Dictionary and j.get("pieces") is Array:

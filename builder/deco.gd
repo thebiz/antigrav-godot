@@ -388,7 +388,7 @@ static func resolve(track: AGTrack, e: Dictionary) -> Transform3D:
 ## Deko automatisch verteilen (Knopf „Automatisch“). Gibt nur die neuen Einträge zurück, alle mit "auto": true.
 ## avoid = Liste von [von, bis] in Strecken-Metern (Tunnel): dort nichts neben die Fahrbahn stellen.
 ## keep = schon vorhandene Deko (wird nicht überdeckt).
-static func auto(track: AGTrack, world: String, seed_v: int, avoid: Array, keep: Array, only: String = "") -> Array:
+static func auto(track: AGTrack, world: String, seed_v: int, avoid: Array, keep: Array, only: String = "", den: float = 1.0, counts: Dictionary = {}) -> Array:
 	var out: Array = []
 	var L := track.get_length()
 	if L < 60.0:
@@ -457,79 +457,123 @@ static func auto(track: AGTrack, world: String, seed_v: int, avoid: Array, keep:
 			if (i - i0) * step >= 50.0:
 				straights.append([i0, i - i0])
 			i0 = -1
-	# 3) Boost-Felder am Anfang längerer Geraden (höchstens 3)
 	var sorted_st := straights.duplicate()
 	sorted_st.sort_custom(func(x, y): return int(x[1]) > int(y[1]))
-	var boosts := 0
-	for s in sorted_st:
-		if boosts >= 3:
-			break
-		var o := float(s[0]) * step + 18.0
-		if o < 40.0 or o > L - 25.0:
+	# Anzahl je Typ: fester Wert vom Regler (counts) oder Grundmenge × Dichte (den)
+	var cnt := func(id: String, base: float) -> int:
+		if counts.has(id):
+			return maxi(0, int(counts[id]))
+		return maxi(0, int(round(base * den)))
+	# Kurven finden: [Anfang, Ende, innen (+1 rechts / -1 links), Stärke]
+	var curves_l: Array = []
+	var ci := 0
+	while ci < n:
+		var c0: float = smooth.call(ci)
+		if absf(c0) < 0.008:
+			ci += 1
 			continue
-		add.call({"id": "boostpad", "mode": "track", "off": o, "lat": [-0.45, 0.0, 0.45][rng.randi_range(0, 2)]})
-		boosts += 1
+		var cj := ci
+		var strength := 0.0
+		while cj < n and absf(float(smooth.call(cj))) >= 0.006:
+			strength += absf(float(smooth.call(cj)))
+			cj += 1
+		curves_l.append([ci, cj, 1.0 if c0 > 0.0 else -1.0, strength])
+		ci = cj + 1
+	# 3) Boost-Felder: zuerst auf der Ideallinie am Kurvenausgang (außen raus beschleunigen – die Linie geht vom
+	#    Scheitel innen nach außen), stärkste Kurven zuerst; der Rest zufällig auf Geraden
+	var nb: int = cnt.call("boostpad", clampf(L / 250.0, 2.0, 6.0))
+	var bz: Array = []
+	var far_enough := func(o: float) -> bool:
+		for q in bz:
+			if absf(wrapf(o - float(q), -L * 0.5, L * 0.5)) < 25.0:
+				return false
+		return o > 30.0 and o < L - 15.0
+	var by_str := curves_l.duplicate()
+	by_str.sort_custom(func(x, y): return float(x[3]) > float(y[3]))
+	for cv in by_str:
+		if bz.size() >= nb:
+			break
+		var o := float(cv[1]) * step + 6.0
+		if far_enough.call(o):
+			bz.append(o)
+			add.call({"id": "boostpad", "mode": "track", "off": o, "lat": -float(cv[2]) * 0.5})
+	var tries_b := 0
+	while bz.size() < nb and tries_b < 200 and not sorted_st.is_empty():
+		tries_b += 1
+		var s0: Array = sorted_st[rng.randi_range(0, sorted_st.size() - 1)]
+		var o := float(s0[0]) * step + rng.randf_range(10.0, maxf(12.0, float(s0[1]) * step - 15.0))
+		if far_enough.call(o):
+			bz.append(o)
+			add.call({"id": "boostpad", "mode": "track", "off": o, "lat": [-0.45, 0.0, 0.45][rng.randi_range(0, 2)]})
 	# 4) Waffensäulen gleichmäßig verteilt
-	var wn := clampi(int(round(L / 260.0)), 2, 6)
+	var wn: int = cnt.call("waffe", clampf(L / 260.0, 2.0, 6.0))
 	for k in wn:
-		var o := fmod(L * (0.12 + float(k) / float(wn)) + rng.randf_range(-15.0, 15.0), L)
+		var o := fmod(L * (0.12 + float(k) / float(wn)) + rng.randf_range(-10.0, 10.0), L)
 		if o < 30.0:
 			o += 30.0
 		add.call({"id": "waffe", "mode": "track", "off": o, "lat": [-0.5, 0.0, 0.5][rng.randi_range(0, 2)]})
-	# 5) Kurven: Kegel innen an der Ideallinie, Werbetafel/Tonnen außen
-	var i := 0
+	# 5) Kurven: Kegel/Tonnen innen am Scheitel, außen Werbetafel (Stadt) oder Lampe
+	var per_curve := clampi(int(round(3.0 * den)), 1, 6)
+	for key in ["kegel", "tonne"]:
+		if counts.has(key) and not curves_l.is_empty():
+			per_curve = clampi(int(ceil(float(counts[key]) / float(curves_l.size()))), 0, 8)
 	var curves := 0
-	while i < n:
-		var c: float = smooth.call(i)
-		if absf(c) < 0.008:
-			i += 1
+	for cv in curves_l:
+		var o_mid := float((int(cv[0]) + int(cv[1])) / 2) * step
+		var inner := float(cv[2])
+		if in_tunnel.call(o_mid) or o_mid <= 20.0:
 			continue
-		var j := i
-		while j < n and absf(float(smooth.call(j))) >= 0.006:
-			j += 1
-		var mid := (i + j) / 2
-		var o_mid := float(mid) * step
-		var inner := 1.0 if c > 0.0 else -1.0   # Rechtskurve: innen = rechts
-		if not in_tunnel.call(o_mid) and o_mid > 20.0:
-			curves += 1
-			# Kegel am Scheitel innen (3 Stück)
-			for q in 3:
-				var oq := o_mid + (q - 1) * 5.0
-				var cid := "kegel" if (curves % 2 == 0 or not moon) else "tonne"
-				if only in ["kegel", "tonne"]:
-					cid = only
-				add.call({"id": cid, "mode": "track", "off": oq, "lat": 0.9 * inner})
-			# außen: Werbetafel (Stadt) oder Lampe
-			var oid := "werbetafel" if not moon else "lampe"
-			if only in ["werbetafel", "lampe"]:
-				oid = only
-			add.call({"id": oid, "mode": "track", "off": o_mid, "side": -inner})
-		i = j + 1
-	# 6) Geraden: Tribüne an der längsten, Lampen an den anderen
+		curves += 1
+		for q in per_curve:
+			var oq := o_mid + (float(q) - float(per_curve - 1) * 0.5) * 5.0
+			var cid := "kegel" if (curves % 2 == 0 or not moon) else "tonne"
+			if only in ["kegel", "tonne"]:
+				cid = only
+			add.call({"id": cid, "mode": "track", "off": oq, "lat": 0.9 * inner})
+		var oid := "werbetafel" if not moon else "lampe"
+		if only in ["werbetafel", "lampe"]:
+			oid = only
+		add.call({"id": oid, "mode": "track", "off": o_mid, "side": -inner})
+	# 6) Geraden: Tribünen an den längsten, Lampen gleichmäßig auf allen Geraden
+	var nt: int = cnt.call("tribuene", minf(2.0, float(sorted_st.size())))
 	var trib := 0
+	var trib_st := {}
 	for s in sorted_st:
+		if trib >= nt:
+			break
 		var o0 := float(s[0]) * step
 		var ln := float(s[1]) * step
-		if trib < 2 and ln >= 70.0 and not in_tunnel.call(o0 + ln * 0.5) and absf(o0 + ln * 0.5 - 30.0) > 25.0:
+		if ln >= 60.0 and not in_tunnel.call(o0 + ln * 0.5) and absf(o0 + ln * 0.5 - 30.0) > 25.0:
 			add.call({"id": "tribuene", "mode": "track", "off": o0 + ln * 0.5, "side": [-1.0, 1.0][rng.randi_range(0, 1)]})
 			trib += 1
-			continue
-		var o := o0 + 15.0
+			trib_st[s[0]] = true
+	var total := 0.0
+	for s in straights:
+		total += float(s[1]) * step
+	var nl: int = cnt.call("lampe", total / 45.0)
+	if nl > 0 and total > 0.0:
+		var gap := total / float(nl)
+		var acc := gap * 0.5
 		var sd := 1.0
-		while o < o0 + ln - 10.0:
-			if not in_tunnel.call(o):
-				add.call({"id": "lampe", "mode": "track", "off": o, "side": sd})
-			sd = -sd
-			o += 45.0
+		for s in straights:
+			var o0 := float(s[0]) * step
+			var ln := float(s[1]) * step
+			while acc < ln:
+				var o := o0 + acc
+				if not in_tunnel.call(o):
+					add.call({"id": "lampe", "mode": "track", "off": o, "side": sd})
+				sd = -sd
+				acc += gap
+			acc -= ln
 	# 7) Boden-Objekte rund um die Strecke
 	var near: Array = ["felsen", "antenne", "habitat"] if moon else ["baum", "baum", "felsen"]
 	var big: Array = ["rakete", "schuessel", "habitat"] if moon else ["hochhaus", "hochhaus", "baum"]
-	var count := clampi(int(L / 45.0), 6, 30)
+	var count := int(round(clampf(L / 45.0, 6.0, 30.0) * den))
 	if only != "":
 		if str(CAT[only].rule) == "ground":
 			near = [only, only, only]
 			big = [only, only, only]
-			count = clampi(int(L / 120.0), 3, 10) if float(CAT[only].h) > 20.0 else clampi(int(L / 50.0), 5, 20)
+			count = cnt.call(only, clampf(L / 120.0, 3.0, 10.0) if float(CAT[only].h) > 20.0 else clampf(L / 50.0, 5.0, 20.0))
 		else:
 			count = 0
 	var tries := 0

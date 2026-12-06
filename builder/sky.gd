@@ -12,6 +12,7 @@ const DEFAULT := {
 	"tod": 0.5,           # Tageszeit: 0 Nacht · 0.5 Goldene Stunde · 1 Tag
 	"sun_az": 0.62,       # Sonnenrichtung (0…1)
 	"stars": 0.7,         # Sterne (0…1)
+	"dust": 0.4,          # schwebende Partikel in der Luft im Rennen (0…1) – fürs Geschwindigkeitsgefühl
 }
 
 const SKY_CODE := """
