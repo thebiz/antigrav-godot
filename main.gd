@@ -19555,6 +19555,10 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 	if not s.get("air", false):
 		var se = signf(sl0) * maxf(0.0, absf(sl0) - 0.03)
 		s.mom = clampf(float(s.get("mom", 0.0)) + (-se * 0.75 - float(s.get("mom", 0.0)) / 1.6) * dt, -0.25, 0.45)
+		# in der Kurve baut sich der Bergab-Schwung schneller ab (der Gleiter radiert ihn weg) – mit vollem Schwung
+		# drängt die Kurve einen ohnehin stärker nach außen, weil die Fliehkraft mit dem Tempo wächst
+		if float(s.mom) > 0.0:
+			s.mom = float(s.mom) * exp(-clampf(absf(T.kap(s.z)) * s.spd * 0.6, 0.0, 1.5) * dt)
 	else:
 		s.mom = float(s.get("mom", 0.0)) * exp(-dt / 3.0)
 	s.grav = 1.0 + float(s.mom)
