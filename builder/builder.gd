@@ -693,8 +693,18 @@ func _update_status() -> void:
 	else:
 		var e: Dictionary = geo[geo.size() - 1].next
 		var dist: int = absi(e.c.x) + absi(e.c.y)
-		status.text = _cur_name() + " · " + "Noch offen · %s · %d Teile · Ende %d Felder vom Start" % [km, n, dist]
-		status.modulate = Color(1, 1, 1, 0.85)
+		var why := ""
+		if dist == 0 and int(e.h) == 0 and int(e.l) != 0:
+			# sieht von oben geschlossen aus, liegt aber eine Etage zu hoch/tief
+			why = "Ende liegt %d Stufe%s zu %s → Werkzeuge: Höhe ausgleichen" % [absi(int(e.l)), "" if absi(int(e.l)) == 1 else "n", "hoch" if int(e.l) > 0 else "tief"]
+		elif dist == 0 and int(e.h) != 0:
+			why = "Ende ist am Start, zeigt aber in die falsche Richtung"
+		elif dist <= 1 and int(e.l) != 0:
+			why = "Ende %d Feld vom Start und %d Stufe%s zu %s" % [dist, absi(int(e.l)), "" if absi(int(e.l)) == 1 else "n", "hoch" if int(e.l) > 0 else "tief"]
+		else:
+			why = "Ende %d Felder vom Start" % dist
+		status.text = _cur_name() + " · Noch offen · %s · %s" % [km, why]
+		status.modulate = Color(1, 0.85, 0.55)
 
 
 func _update_highlights() -> void:
@@ -771,11 +781,15 @@ func _update_ctx() -> void:
 			tilt_txt = "Neigung 0°"
 		else:
 			tilt_txt = "Neigung %d° nach %s" % [int(round(absf(tt))), "rechts" if tt > 0.0 else "links"]
-		txt += " · Höhe %s m · %s" % [_signed(hh), tilt_txt]
+		# echte Höhe: Etage (durch „Berg hoch/runter“) plus eigenes Anheben
+		var lvl := int(geo[sel_a].start.l)
+		var real_h := float(lvl) * H + hh
+		var lvl_txt := "" if lvl == 0 else " (Etage %d%s)" % [lvl, "" if absf(hh) < 0.01 else ", angehoben %s m" % _signed(hh)]
+		txt += " · Höhe %s m%s · %s" % [_signed(real_h), lvl_txt, tilt_txt]
 	ctx_lbl.text = txt
 	# Höhe im Bild anzeigen
 	var g: Dictionary = geo[cursor]
-	hlabel.text = ("%s m" % _signed(hh)) if same else "…"
+	hlabel.text = ("%s m" % _signed(float(int(geo[sel_a].start.l)) * H + hh)) if same else "…"
 	hlabel.global_position = (g.segs[g.segs.size() - 1].pos as Vector3) + Vector3.UP * 14.0
 
 
@@ -2756,7 +2770,8 @@ func _open_tools() -> void:
 		["Enge Kurven → weite Bögen", _tool_widen],
 		["Strecke verlängern", _tool_longer],
 		["Strecke verkürzen", _tool_shorter],
-		["Höhen glätten (sanfte Rampen)", _tool_smooth]]
+		["Höhen glätten (sanfte Rampen)", _tool_smooth],
+		["Höhe am Ende ausgleichen", _tool_level]]
 	for d in defs:
 		var b := _btn(d[0], d[0] != "Schließen")
 		b.add_theme_font_size_override("font_size", 26)
@@ -3137,3 +3152,62 @@ func _tool_smooth() -> void:
 	_tool_commit(pieces.duplicate(), mh, mods_t.duplicate(), mods_tun.duplicate(), idx, start_piece)
 	_close_list()
 	_say("Geglättet: %d Teile zu Rampen angepasst%s" % [changed, "" if bad.is_empty() else " – rot: dort kreuzt sich jetzt etwas"])
+
+
+# Ende liegt eine oder mehrere Etagen zu hoch/tief: gerade Stücke werden zu „Berg runter“ bzw. „Berg hoch“
+# (gleich lang: „Lang“ ↔ Berg, oder zwei „Gerade“ hintereinander ↔ ein Berg), bis der Rundkurs aufgeht.
+func _tool_level() -> void:
+	_sync_mods()
+	var e: Dictionary = geo[geo.size() - 1].next
+	var dl := int(e.l)
+	if dl == 0:
+		_say("Die Höhe am Ende passt schon" + ("" if closed else " – offen ist die Strecke woanders"))
+		_close_list()
+		return
+	var want := "runter" if dl > 0 else "hoch"
+	var list := pieces.duplicate()
+	var mh := mods_h.duplicate()
+	var mt := mods_t.duplicate()
+	var mtun := mods_tun.duplicate()
+	var o2n: Array = range(pieces.size())
+	var need := absi(dl)
+	var done := 0
+	var extra := "hoch" if dl > 0 else "runter"   # davon ist eins zu viel drin
+	# 1) überzähliges „Berg hoch“ (bzw. „runter“) wird wieder flach – gleich lang, ändert die Form nicht
+	# 2) „Lang“ wird zum Berg   3) zwei „Gerade“ hintereinander werden ein Berg   4) Kuppe wird zum Berg
+	for rule in ["extra", "lang", "pair", "kuppe"]:
+		var i := list.size() - 1
+		while i >= 1 and done < need:
+			if rule == "extra" and list[i] == extra:
+				list[i] = "lang"
+				done += 1
+			elif rule == "lang" and list[i] == "lang":
+				list[i] = want
+				done += 1
+			elif rule == "kuppe" and list[i] == "kuppe":
+				list[i] = want
+				done += 1
+			elif rule == "pair" and list[i] == "gerade" and i - 1 >= 1 and list[i - 1] == "gerade":
+				list[i - 1] = want
+				list.remove_at(i)
+				mh.remove_at(i)
+				mt.remove_at(i)
+				mtun.remove_at(i)
+				for k in o2n.size():
+					if int(o2n[k]) >= i:
+						o2n[k] = maxi(0, int(o2n[k]) - 1)
+				done += 1
+				i -= 1
+			i -= 1
+	if done < need:
+		_say("Keine passenden Geraden gefunden – setz von Hand ein „Berg %s“ ein" % ("runter" if dl > 0 else "hoch"))
+		_close_list()
+		return
+	var ch := _chain(list, mh, mt)
+	if not ch.closed:
+		_say("Höhe ausgeglichen – offen ist die Strecke aber noch woanders")
+	var ns := start_piece if start_piece < list.size() else 0
+	_tool_commit(list, mh, mt, mtun, o2n, ns)
+	_close_list()
+	if closed:
+		_say("Höhe ausgeglichen – Rundkurs geschlossen ✓")
