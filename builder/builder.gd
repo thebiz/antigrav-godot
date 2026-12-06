@@ -945,7 +945,7 @@ func _stage_input(e: InputEvent) -> void:
 			var an := (b - a).angle()
 			var mid := (a + b) * 0.5
 			if mode3d and tab != "himmel":
-				_rotate_cam(-wrapf(an - _ang, -PI, PI), (mid.y - _mid.y) * 0.004)
+				_rotate_cam(wrapf(an - _ang, -PI, PI), (mid.y - _mid.y) * 0.004)   # Drehrichtung wie John sie will (umgekehrt)
 			_ang = an
 			_mid = mid
 		else:
