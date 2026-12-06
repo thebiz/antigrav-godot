@@ -22120,7 +22120,7 @@ func _tunnel(dt: float) -> void:
 	var fd = lerpf((cust_base[1] if T.C else (0.03 if _jungle() else (0.012 if _noir() else (0.0035 if _moon() else 0.016)))) * float(fx.env.fog), 0.0, tun_k)
 	if absf(wenv.fog_density - fd) > 0.00002:
 		wenv.fog_density = fd
-	var fog_on = float(fx.env.fog) > 0.01 and (not T.C or cust_base[1] > 0.0)
+	var fog_on = float(fx.env.fog) > 0.01 and (not T.C or cust_base[1] > 0.0 or wenv.fog_height_density > 0.0)
 	if wenv.fog_enabled != fog_on:
 		wenv.fog_enabled = fog_on
 	var tg = tun_k * (1.0 - chill_gold)   # Golden Hour: Tunnel/Röhre dunkeln Himmel, Sonne und Häuser nicht ab
@@ -22133,6 +22133,8 @@ func _tunnel(dt: float) -> void:
 	_lamps_cull()
 	_neon_lights()
 	_city_live()
+	if T.C:
+		_cust_blob_step()
 	_neon_live(get_process_delta_time())
 	_blimp_live(get_process_delta_time())
 	_starter_live()
@@ -28843,12 +28845,25 @@ func _custom_build() -> void:
 	SkyLibR.build(sk, wenv, moon, ground)
 	moon.directional_shadow_max_distance = 45.0
 	wenv.fog_density = wenv.fog_density / maxf(0.15, k) if wenv.fog_enabled else 0.0
+	# Tiefendunst: je tiefer unter der Fahrbahn, desto mehr Dunst – der Boden tief unten wirkt dadurch weit weg
+	var maxy = 0.0
+	for c in T.CC:
+		maxy = maxf(maxy, c.y)
+	if maxy - gy > 8.0 and _ev("NOHAZE") == "":
+		wenv.fog_enabled = true
+		wenv.fog_height = gy + minf(6.0, (maxy - gy) * 0.15)
+		wenv.fog_height_density = 0.06
+		if str(sk.get("world", "mond")) == "mond":
+			wenv.fog_light_color = Color(0.2, 0.21, 0.25)
 	cust_base = [wenv.ambient_light_energy, wenv.fog_density, moon.light_energy]
+	if _ev("CDBG") != "":
+		print("CUST gy=", gy, " maxy=", maxy, " ext=", mx - mn)
 	var gm = ground.material_override
 	if gm is StandardMaterial3D:
 		(gm as StandardMaterial3D).uv1_scale = Vector3.ONE / (36.0 * MS)
 	# schwebende Partikel in der Luft (Regler im Baukasten, Reiter Himmel): hängen an der Kamera, bleiben aber in der Welt
 	# stehen (local_coords aus) – so fliegt man durch sie hindurch, das gibt Tempo-Gefühl. Wenige Vierecke, kaum Last.
+	_cust_ground_detail(root, gy, mn, mx, str(sk.get("world", "mond")) == "mond", gm)
 	var dust = float(sk.get("dust", 0.4))
 	if dust > 0.01:
 		_cust_dust.call_deferred(dust, str(sk.get("world", "mond")) == "stadt")
@@ -28929,6 +28944,172 @@ func _custom_build() -> void:
 			xf = Transform3D(face * rot * Basis().scaled(Vector3.ONE * sc), p)
 		node.transform = xf
 		root.add_child(node)
+
+
+# Bezugspunkte am Boden (John: „von oben sieht der Boden überall aus wie eine graue Wand“): Krater und Felsen in sehr
+# verschiedenen Größen, ein Schatten unter jedem Gleiter, der unten mitwandert, und Dunst, der mit der Tiefe zunimmt.
+# Erst dadurch kann das Auge Höhe und Gefälle schätzen. Alles in wenigen MultiMeshes (je ein Zeichenaufruf), ohne Schatten.
+var cust_gy = 0.0
+var cust_blobs = []
+func _cust_ground_detail(root: Node3D, gy: float, mn: Vector3, mx: Vector3, moon_w: bool, gm) -> void:
+	cust_gy = gy
+	var rng = RandomNumberGenerator.new()
+	rng.seed = hash(T.CC.size()) ^ int(mn.x * 13.0 + mx.z * 7.0)
+	# wo die Fahrbahn bodennah liegt, kommt nichts hin (Raster 6 Einheiten)
+	var G = 6.0
+	var low = {}
+	for i in range(0, T.CC.size(), 2):
+		var c: Vector3 = T.CC[i]
+		if c.y - gy < 4.0:
+			var hw = T.TW * 1.6 + 2.0
+			for dx in [-hw, 0.0, hw]:
+				for dz in [-hw, 0.0, hw]:
+					low[Vector2i(int(floor((c.x + dx) / G)), int(floor((c.z + dz) / G)))] = true
+	var pad = 260.0
+	var a0 = Vector2(mn.x - pad, mn.z - pad)
+	var a1 = Vector2(mx.x + pad, mx.z + pad)
+	var base_c: Color = Color(0.5, 0.52, 0.56) if moon_w else Color(0.2, 0.21, 0.23)
+	var tex = (gm as StandardMaterial3D).albedo_texture if gm is StandardMaterial3D else null
+	var uvs = (gm as StandardMaterial3D).uv1_scale if gm is StandardMaterial3D else Vector3.ONE
+	var pick = func(r_min: float, r_max: float, pw: float) -> Array:
+		# kleine sind häufig, große selten (Potenzverteilung) – wie echte Kraterfelder
+		for _t in 12:
+			var x = rng.randf_range(a0.x, a1.x)
+			var z = rng.randf_range(a0.y, a1.y)
+			var r = lerpf(r_min, r_max, pow(rng.randf(), pw))
+			var free = true
+			var cr = int(ceil(r / G))
+			for ix in range(-cr, cr + 1):
+				for iz in range(-cr, cr + 1):
+					if low.has(Vector2i(int(floor(x / G)) + ix, int(floor(z / G)) + iz)):
+						free = false
+			if free:
+				return [x, z, r]
+		return []
+	var mk_mat = func(dark: float) -> StandardMaterial3D:
+		var m = StandardMaterial3D.new()
+		m.vertex_color_use_as_albedo = true
+		m.albedo_color = Color(dark, dark, dark)
+		if tex != null:
+			m.albedo_texture = tex
+			m.uv1_triplanar = true
+			m.uv1_world_triplanar = true
+			m.uv1_scale = uvs
+		m.roughness = 0.95
+		return m
+	var area = (a1.x - a0.x) * (a1.y - a0.y)
+	# Felsen: unregelmäßig gestauchte Kugeln, 0,3 bis 7 Einheiten
+	var nr = clampi(int(area / 900.0), 150, 700)
+	var rm = SphereMesh.new()
+	rm.radial_segments = 7
+	rm.rings = 4
+	rm.material = mk_mat.call(1.0)
+	var mmr = MultiMesh.new()
+	mmr.transform_format = MultiMesh.TRANSFORM_3D
+	mmr.use_colors = true
+	mmr.mesh = rm
+	var rx = []
+	for i in nr:
+		var q = pick.call(0.25, 7.0, 3.2)
+		if q.is_empty():
+			continue
+		var r = float(q[2])
+		var b = Basis(Vector3.UP, rng.randf() * TAU) * Basis(Vector3.RIGHT, rng.randf_range(-0.3, 0.3))
+		b = b.scaled(Vector3(r * rng.randf_range(0.8, 1.5), r * rng.randf_range(0.35, 0.8), r * rng.randf_range(0.8, 1.4)))
+		var l = rng.randf_range(0.55, 1.0)
+		rx.append([Transform3D(b, Vector3(float(q[0]), gy + r * 0.1, float(q[1]))), base_c * Color(l, l, l * 1.02)])
+	mmr.instance_count = rx.size()
+	for i in rx.size():
+		mmr.set_instance_transform(i, rx[i][0])
+		mmr.set_instance_color(i, rx[i][1])
+	var mi = MultiMeshInstance3D.new()
+	mi.multimesh = mmr
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(mi)
+	if not moon_w:
+		return
+	# Krater: eine Schüssel mit sanftem Ringwall, der in den Boden ausläuft (echte Wölbung, die Sonne schattiert sie),
+	# 2 bis 45 Einheiten groß
+	var nc = clampi(int(area / 6000.0), 30, 160)
+	var st = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var NR = 9
+	var NA = 22
+	var rad = func(k: int) -> float: return 1.5 * pow(float(k) / NR, 0.85)
+	var hgt = func(r: float) -> float:
+		if r < 1.0:
+			return -0.22 * (1.0 - r * r) + 0.07 * r * r * r * r
+		return 0.07 * exp(-(r - 1.0) * 5.0) * (1.0 - smoothstep(1.2, 1.5, r))
+	for k in NR:
+		for j in NA:
+			var q = [[k, j], [k + 1, j], [k + 1, j + 1], [k, j], [k + 1, j + 1], [k, j + 1]]
+			for e in q:
+				var rr: float = rad.call(e[0])
+				var an = TAU * float(e[1]) / NA
+				var sh = 0.78 + 0.22 * smoothstep(0.7, 1.1, rr)   # Boden etwas dunkler
+				st.set_color(Color(sh, sh, sh))
+				st.add_vertex(Vector3(cos(an) * rr, hgt.call(rr), sin(an) * rr))
+	st.generate_normals()
+	var cmesh = st.commit()
+	cmesh.surface_set_material(0, mk_mat.call(1.0))
+	var mmt = MultiMesh.new()
+	mmt.transform_format = MultiMesh.TRANSFORM_3D
+	mmt.use_colors = true
+	mmt.mesh = cmesh
+	var cx = []
+	for i in nc:
+		var q = pick.call(2.0, 45.0, 2.6)
+		if q.is_empty():
+			continue
+		cx.append(q)
+	mmt.instance_count = cx.size()
+	for i in cx.size():
+		var r = float(cx[i][2])
+		var p = Vector3(float(cx[i][0]), gy + 0.02, float(cx[i][1]))
+		mmt.set_instance_transform(i, Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(r, r, r)), p))
+		mmt.set_instance_color(i, base_c)
+	var mi2 = MultiMeshInstance3D.new()
+	mi2.multimesh = mmt
+	mi2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(mi2)
+
+
+# Schatten-Fleck unter jedem Gleiter auf dem Boden: je höher, desto größer und blasser – so sieht man, wie tief es runtergeht
+func _cust_blob_step() -> void:
+	if cust_blobs.is_empty():
+		var sh = Shader.new()
+		sh.code = """shader_type spatial;
+render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, shadows_disabled;
+uniform float a = 0.5;
+void fragment(){ float d = length(UV - vec2(.5)) * 2.; ALBEDO = vec3(0.); ALPHA = a * smoothstep(1., .25, d); }"""
+		for s in ships:
+			var mi = MeshInstance3D.new()
+			var pm = PlaneMesh.new()
+			pm.size = Vector2(1, 1)
+			mi.mesh = pm
+			var m = ShaderMaterial.new()
+			m.shader = sh
+			mi.material_override = m
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(mi)
+			cust_blobs.append(mi)
+	for i in mini(ships.size(), cust_blobs.size()):
+		var s = ships[i]
+		var mi: MeshInstance3D = cust_blobs[i]
+		if not is_instance_valid(s.node):
+			mi.visible = false
+			continue
+		var p: Vector3 = (s.node as Node3D).global_position
+		var h = p.y - cust_gy
+		# auf bodennaher Fahrbahn wirft die Sonne den echten Schatten, der Fleck erst ab etwas Höhe
+		var vis = clampf((h - 3.0) / 4.0, 0.0, 1.0) * clampf(1.0 - h / 260.0, 0.0, 1.0)
+		mi.visible = vis > 0.01
+		if mi.visible:
+			var sz = 1.6 + h * 0.06
+			var bz: Vector3 = (s.node as Node3D).global_transform.basis.z
+			var bb = Basis(Vector3.UP, atan2(bz.x, bz.z)) * Basis().scaled(Vector3(sz * 1.4, 1, sz * 2.0))
+			mi.global_transform = Transform3D(bb, Vector3(p.x, cust_gy + 0.06, p.z))
+			(mi.material_override as ShaderMaterial).set_shader_parameter("a", 0.55 * vis / (1.0 + h * 0.012))
 
 
 func _cust_dust(dust: float, city: bool) -> void:
