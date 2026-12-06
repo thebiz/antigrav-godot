@@ -2790,7 +2790,7 @@ func _open_tools() -> void:
 		["Enge Kurven → weite Bögen", _tool_widen],
 		["Strecke verlängern", _tool_longer],
 		["Strecke verkürzen", _tool_shorter],
-		["Höhen glätten (sanfte Rampen)", _tool_smooth],
+		[("Markierte Teile glätten (%d)" % _sel_indices().size()) if _sel_indices().size() >= 2 else "Höhen glätten (ganze Strecke)", _tool_smooth],
 		["Höhe am Ende ausgleichen", _tool_level]]
 	for d in defs:
 		var b := _btn(d[0], d[0] != "Schließen")
@@ -3142,8 +3142,16 @@ func _tool_smooth() -> void:
 		up.append(maxf(0.0, float(mods_h[i])))
 		dn.append(minf(0.0, float(mods_h[i])))
 	var grade := 0.12
+	# Sind mindestens zwei Teile markiert, werden nur diese angepasst (John) – der Rest der Strecke bleibt, wie er ist
+	var only := {}
+	var si := _sel_indices()
+	if si.size() >= 2:
+		for i in si:
+			only[int(i)] = true
 	for _pass in 3:
 		for i in n:
+			if not only.is_empty() and not only.has(i):
+				continue
 			var j := i - 1
 			if j < 0:
 				if not closed:
@@ -3153,6 +3161,8 @@ func _tool_smooth() -> void:
 			up[i] = maxf(float(up[i]), float(up[j]) - lim)
 			dn[i] = minf(float(dn[i]), float(dn[j]) + lim)
 		for i in range(n - 1, -1, -1):
+			if not only.is_empty() and not only.has(i):
+				continue
 			var j := i + 1
 			if j >= n:
 				if not closed:
@@ -3170,13 +3180,24 @@ func _tool_smooth() -> void:
 		if absf(v - float(mods_h[i])) > 0.01:
 			changed += 1
 		mh.append(v)
+	# bleibt an den Rändern der Markierung noch ein Sprung, reicht die markierte Länge für eine flache Rampe nicht
+	var steep := false
+	if not only.is_empty():
+		for i in only.keys():
+			for j in [int(i) - 1, int(i) + 1]:
+				var jj := posmod(j, n)
+				if (j < 0 or j >= n) and not closed:
+					continue
+				if absf(float(mh[i]) - float(mh[jj])) > grade * float(lens[i]) * 2.5 + 0.6:
+					steep = true
+	var wo := "markierte " if not only.is_empty() else ""
 	if changed == 0:
-		_say("Schon glatt – keine Sprünge gefunden")
+		_say(("Markierte Teile sind schon glatt" if not only.is_empty() else "Schon glatt – keine Sprünge gefunden") + (" – für eine flachere Rampe mehr Teile markieren" if steep else ""))
 		return
 	var idx: Array = range(n)
 	_tool_commit(pieces.duplicate(), mh, mods_t.duplicate(), mods_tun.duplicate(), idx, start_piece)
 	_close_list()
-	_say("Geglättet: %d Teile zu Rampen angepasst%s" % [changed, "" if bad.is_empty() else " – rot: dort kreuzt sich jetzt etwas"])
+	_say("Geglättet: %d %sTeile zu Rampen angepasst%s%s" % [changed, wo, " – noch steil: mehr Teile markieren" if steep else "", "" if bad.is_empty() else " – rot: dort kreuzt sich jetzt etwas"])
 
 
 # Ende liegt eine oder mehrere Etagen zu hoch/tief: gerade Stücke werden zu „Berg runter“ bzw. „Berg hoch“
