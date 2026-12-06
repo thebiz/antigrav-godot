@@ -966,9 +966,10 @@ func _stage_input(e: InputEvent) -> void:
 
 
 func _tap(sp: Vector2) -> void:
-	var p := _screen_to_ground(sp)
+	# auf dem Bildschirm messen, wo die Fahrbahn wirklich ist (auch hoch oben auf Brücken) – nicht am Boden darunter
 	var best := -1
-	var bd := C * 0.75
+	var bd := 70.0 * (get_viewport().get_visible_rect().size.x / 720.0)
+	var bdepth := INF
 	for i in geo.size():
 		var g: Dictionary = geo[i]
 		var pts: Array = [g.E]
@@ -978,10 +979,15 @@ func _tap(sp: Vector2) -> void:
 			var a: Vector3 = pts[k]
 			var b: Vector3 = pts[k + 1]
 			for t in [0.0, 0.25, 0.5, 0.75, 1.0]:
-				var q := a.lerp(b, t)
-				var dd := Vector2(q.x - p.x, q.z - p.z).length()
-				if dd < bd:
-					bd = dd
+				var q := a.lerp(b, t) + Vector3.UP * 0.5
+				if cam.is_position_behind(q):
+					continue
+				var dd := cam.unproject_position(q).distance_to(sp)
+				var depth := cam.global_position.distance_to(q)
+				# bei Überlappung (Brücke über Strecke) gewinnt das Teil, das näher an der Kamera liegt
+				if dd < bd - 6.0 or (dd < bd + 6.0 and depth < bdepth - 5.0):
+					bd = minf(bd, dd)
+					bdepth = depth
 					best = i
 	if best >= 0 and cursor >= 0 and Input.is_key_pressed(KEY_SHIFT):
 		# Shift: Markierung bis hierher erweitern
@@ -1142,11 +1148,29 @@ func _build_ui() -> void:
 	ctx_bar = cb
 	var cv := VBoxContainer.new()
 	cb.add_child(cv)
+	var crow := HBoxContainer.new()
+	crow.add_theme_constant_override("separation", 6)
+	cv.add_child(crow)
+	var bprev := _btn("◂")
+	bprev.add_theme_font_size_override("font_size", 28)
+	bprev.custom_minimum_size = Vector2(90, 56)
+	bprev.tooltip_text = "Markierung ein Teil zurück"
+	bprev.pressed.connect(func() -> void: move_sel(-1))
+	crow.add_child(bprev)
 	ctx_lbl = Label.new()
 	ctx_lbl.add_theme_font_size_override("font_size", 20)
 	ctx_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ctx_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	ctx_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ctx_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ctx_lbl.modulate = Color(1, 0.85, 0.6)
-	cv.add_child(ctx_lbl)
+	crow.add_child(ctx_lbl)
+	var bnext := _btn("▸")
+	bnext.add_theme_font_size_override("font_size", 28)
+	bnext.custom_minimum_size = Vector2(90, 56)
+	bnext.tooltip_text = "Markierung ein Teil vor"
+	bnext.pressed.connect(func() -> void: move_sel(1))
+	crow.add_child(bnext)
 	var ch := HBoxContainer.new()
 	ch.add_theme_constant_override("separation", 6)
 	cv.add_child(ch)
@@ -2731,7 +2755,8 @@ func _open_tools() -> void:
 		["Alle Steilkurven → Bögen", func() -> void: _tool_swap_all({"steil_l": "bogen_l", "steil_r": "bogen_r"}, "Bögen")],
 		["Enge Kurven → weite Bögen", _tool_widen],
 		["Strecke verlängern", _tool_longer],
-		["Strecke verkürzen", _tool_shorter]]
+		["Strecke verkürzen", _tool_shorter],
+		["Höhen glätten (sanfte Rampen)", _tool_smooth]]
 	for d in defs:
 		var b := _btn(d[0], d[0] != "Schließen")
 		b.add_theme_font_size_override("font_size", 26)
@@ -3026,3 +3051,89 @@ func _hold_start(act: Callable) -> void:
 func _hold_stop() -> void:
 	if _hold_timer != null:
 		_hold_timer.stop()
+
+
+# Markierung wandern lassen (◂ ▸): gleiche Länge, ein Teil weiter – praktisch bei hohen Brücken, die man schwer antippt
+func move_sel(d: int) -> void:
+	var n := pieces.size()
+	if n < 2:
+		return
+	if cursor < 0:
+		cursor = 1 if d > 0 else n - 1
+		sel_a = cursor
+	else:
+		var span := cursor - sel_a
+		var nc := cursor + d
+		var na := sel_a + d
+		if closed:
+			if na < 0 or nc >= n:
+				# am Ende rundherum weiter (Rundkurs)
+				na = posmod(na, n)
+				nc = na + span
+				if nc >= n:
+					nc = n - 1
+					na = nc - span
+		else:
+			na = clampi(na, 0, n - 1 - span)
+			nc = na + span
+		sel_a = na
+		cursor = nc
+	_update_highlights()
+	# Kamera folgt der Markierung
+	var g: Dictionary = geo[cursor]
+	var pz: Vector3 = g.segs[g.segs.size() / 2].pos
+	cam_center = Vector3(pz.x, 0.0, pz.z)
+	_say("%s markiert" % PIECES[pieces[cursor]].name)
+
+
+# Höhen glätten: aus Sprüngen werden Rampen mit höchstens ~12 % Steigung. Hohe Stellen bleiben hoch, die Teile davor
+# und dahinter werden angehoben (bzw. bei Senken abgesenkt), bis der Übergang sanft ist.
+func _tool_smooth() -> void:
+	_sync_mods()
+	var n := pieces.size()
+	if n < 3:
+		return
+	var lens: Array = []
+	for i in n:
+		lens.append(maxf(C, float((geo[i].cells as Array).size()) * C))
+	var up: Array = []
+	var dn: Array = []
+	for i in n:
+		up.append(maxf(0.0, float(mods_h[i])))
+		dn.append(minf(0.0, float(mods_h[i])))
+	var grade := 0.12
+	for _pass in 3:
+		for i in n:
+			var j := i - 1
+			if j < 0:
+				if not closed:
+					continue
+				j = n - 1
+			var lim := grade * float(lens[i])
+			up[i] = maxf(float(up[i]), float(up[j]) - lim)
+			dn[i] = minf(float(dn[i]), float(dn[j]) + lim)
+		for i in range(n - 1, -1, -1):
+			var j := i + 1
+			if j >= n:
+				if not closed:
+					continue
+				j = 0
+			var lim := grade * float(lens[i])
+			up[i] = maxf(float(up[i]), float(up[j]) - lim)
+			dn[i] = minf(float(dn[i]), float(dn[j]) + lim)
+	var mh: Array = []
+	var changed := 0
+	for i in n:
+		var v := snappedf(float(up[i]) + float(dn[i]), 0.5)
+		if i == 0:
+			v = float(mods_h[0])   # Start bleibt, wo er ist
+		if absf(v - float(mods_h[i])) > 0.01:
+			changed += 1
+		mh.append(v)
+	if changed == 0:
+		_say("Schon glatt – keine Sprünge gefunden")
+		return
+	var idx: Array = range(n)
+	_tool_commit(pieces.duplicate(), mh, mods_t.duplicate(), mods_tun.duplicate(), idx, start_piece)
+	_close_list()
+	_say("Geglättet: %d Teile zu Rampen angepasst%s" % [changed, "" if bad.is_empty() else " – rot: dort kreuzt sich jetzt etwas"])
