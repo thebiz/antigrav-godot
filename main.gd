@@ -19568,12 +19568,16 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 	s.spd *= s.grav
 	# Last am Talboden / Leichtigkeit auf der Kuppe: Krümmung der Fahrbahn nach oben × Tempo² (in „g“, ~1 = deutlich)
 	var kv = (_slope_at(s.z + 1.5) - _slope_at(s.z - 1.5)) / 3.0
-	var gl_t = 0.0 if s.get("air", false) else clampf(kv * s.spd * s.spd / 3.3, -2.5, 3.0)
+	var gr = kv * s.spd * s.spd / 3.3
+	# kleine Wellen nicht anrechnen (John: „schaukelt bei jedem Hubbel“) – nur echte Täler und Kuppen wirken
+	var gl_t = 0.0 if s.get("air", false) else clampf(signf(gr) * maxf(0.0, absf(gr) - 0.45), -2.5, 3.0)
 	s.gld = float(s.get("gld", 0.0)) + (gl_t - float(s.get("gld", 0.0))) * (1.0 - exp(-dt / 0.08))
 	# Federung: Gleiter wird in die Fahrbahn gedrückt (bzw. hebt auf der Kuppe leicht ab) und federt nach
 	var ct = clampf(float(s.gld) * 0.32, -0.3, 0.55)
-	s.cmv = float(s.get("cmv", 0.0)) + (196.0 * (ct - float(s.get("cmp", 0.0))) - 2.0 * 0.32 * 14.0 * float(s.get("cmv", 0.0))) * dt
+	s.cmv = float(s.get("cmv", 0.0)) + (196.0 * (ct - float(s.get("cmp", 0.0))) - 2.0 * 0.65 * 14.0 * float(s.get("cmv", 0.0))) * dt
 	s.cmp = clampf(float(s.get("cmp", 0.0)) + float(s.cmv) * dt, -0.35, 0.6)
+	if is_p and T.C and state == "race":
+		_cust_diag(s, sl0, dt)
 	if is_p and racing and not s.out:
 		var gk = float(s.gld)
 		if gk > 0.6 and race_t - float(s.get("gpk", -9.0)) > 0.8:
@@ -22282,7 +22286,7 @@ func _pose_all(dt: float) -> void:
 		var ang = asin(clampf(float(f.fw.y), -0.99, 0.99))
 		if state != "replay" and absf(ang - float(s.get("pla", ang))) < 1.0:
 			var pdt = minf(dt, 0.05)
-			s.plv = float(s.get("plv", 0.0)) + (25.0 * (ang - float(s.get("pla", ang))) - 2.0 * 0.4 * 5.0 * float(s.get("plv", 0.0))) * pdt
+			s.plv = float(s.get("plv", 0.0)) + (25.0 * (ang - float(s.get("pla", ang))) - 2.0 * 0.75 * 5.0 * float(s.get("plv", 0.0))) * pdt
 			s.pla = float(s.get("pla", ang)) + float(s.plv) * pdt
 		else:
 			s.pla = ang
@@ -24928,6 +24932,43 @@ func _mc_cam(dt: float) -> bool:
 
 
 # Steigung (Sinus des Winkels) an der Stelle z – eigene Strecke aus der Tabelle, feste Strecken aus der Formel
+# Messanzeige auf der eigenen Strecke (John merkte auf dem Handy nichts von Schwung/Einfedern/Beben – so sehen wir,
+# was dort wirklich ankommt): Version, Steigung, Schwung, Last (höchster Wert der letzten 2 s), Beben-Zustand
+var cdiag = {}
+func _cust_diag(s: Dictionary, sl: float, dt: float) -> void:
+	if not hud.has("layer") or not is_instance_valid(hud.layer):
+		return
+	if not cdiag.has("l") or not is_instance_valid(cdiag.l):
+		var l = _lbl("", 20)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.set_anchors_preset(Control.PRESET_TOP_WIDE)
+		l.offset_top = get_viewport().get_visible_rect().size.y * 0.2
+		l.add_theme_color_override("font_color", Color(1, 1, 0.75))
+		l.add_theme_color_override("font_outline_color", Color(0, 0, 0))
+		l.add_theme_constant_override("outline_size", 6)
+		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		(hud.layer as CanvasLayer).add_child(l)
+		cdiag = {"l": l, "t": 0.0, "gm": 0.0, "gt": 0.0, "mm": 0.0}
+	var g = float(s.get("gld", 0.0))
+	cdiag.gt = float(cdiag.gt) + dt
+	if absf(g) > absf(float(cdiag.gm)) or float(cdiag.gt) > 2.0:
+		cdiag.gm = g
+		cdiag.gt = 0.0
+	cdiag.t = float(cdiag.t) + dt
+	if float(cdiag.t) < 0.15:
+		return
+	cdiag.t = 0.0
+	var qs = "aus"
+	if quake != null and not (quake as Dictionary).is_empty():
+		qs = "läuft"
+	var cq = "?"
+	if mats.has("road") and mats.road is ShaderMaterial:
+		cq = str(snappedf(float((mats.road as ShaderMaterial).get_shader_parameter("cq")), 0.1))
+	(cdiag.l as Label).text = "Messung v%s · Beben %s (cq %s)\nSteigung %+d %% · Schwung %+d %% · Last %s g" % [
+		str(ProjectSettings.get_setting("application/config/version", "?")), qs, cq, int(round(sl * 100.0)), int(round(float(s.get("mom", 0.0)) * 100.0)),
+		str(snappedf(float(cdiag.gm), 0.1)).replace(".", ",")]
+
+
 func _slope_at(z: float) -> float:
 	if T.C:
 		return float(T.frame(z).fw.y)
@@ -25046,7 +25087,7 @@ func _camera_main(dt: float) -> void:
 	# und schwingt dann hoch, auf der Kuppe umgekehrt. Dadurch sieht man den Übergang, statt nur einer Geraden.
 	if state in ["race", "replay"] and absf(sa - cam_pa) < 1.2:
 		var ddt = minf(dt, 0.05)
-		cam_pv += (12.25 * (sa - cam_pa) - 2.0 * 0.5 * 3.5 * cam_pv) * ddt
+		cam_pv += (12.25 * (sa - cam_pa) - 2.0 * 0.8 * 3.5 * cam_pv) * ddt
 		cam_pa += cam_pv * ddt
 	else:
 		cam_pa = sa
@@ -25071,7 +25112,7 @@ func _camera_main(dt: float) -> void:
 	# in Kurven drückt die Fliehkraft sie nach außen und kippt sie leicht – in Steilkurven drückt es mehr nach unten
 	if state == "race" or state == "replay":
 		var gt2 = float(g.get("cmp", 0.0))
-		cam_svv += (90.0 * (gt2 - cam_sv) - 2.0 * 0.4 * 9.5 * cam_svv) * dt
+		cam_svv += (90.0 * (gt2 - cam_sv) - 2.0 * 0.75 * 9.5 * cam_svv) * dt
 		cam_sv = clampf(cam_sv + cam_svv * dt, -0.4, 0.7)
 		var f2 = T.frame(g.z + 3.0)
 		var turn = ((f2.fw as Vector3) - f.fw).dot(f.rr) / 3.0
@@ -25126,11 +25167,11 @@ func _camera_main(dt: float) -> void:
 		var cl = cd.length()
 		if cl > 0.01:
 			var dn = cd / cl
-			var dl = clampf(cam_pa - sa, -0.35, 0.35) * 1.3
+			var dl = clampf(cam_pa - sa, -0.3, 0.3) * 0.8
 			var upp = (SU - dn * SU.dot(dn)).normalized()
 			ta = ro + (dn * cos(dl) + upp * sin(dl)) * cl
 		ro += -SU * cam_sv * 0.35 - f.rr * cam_lg * 0.06
-		ta += -SU * cam_sv * 1.4
+		ta += -SU * cam_sv * 0.8
 	if _ev("DCDBG") != "":
 		print("DC f=", Engine.get_process_frames(), " on=", not dcam.is_empty(), " ts=", Engine.time_scale, " shots=", shots.size(), " t=", (shots[0].t if shots.size() > 0 else -1), " drp=", (shots[0].get("drp", -1) if shots.size() > 0 else -1), " ckm=", ckm, " state=", state)
 	if not dcam.is_empty():
