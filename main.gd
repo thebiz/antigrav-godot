@@ -399,6 +399,7 @@ func _ready() -> void:
 	T.J = false
 	T.LAP = 700.0
 	T.PN = 20
+	T.LAPS = 5
 	if _ev("CUSTOM") != "":
 		custom_on = true   # nur zum Testen am Rechner
 	T.C = custom_on and _custom_load()
@@ -28659,7 +28660,7 @@ func _vib(ms: int, amp: float) -> void:
 const DecoLibR = preload("res://builder/deco.gd")
 const SkyLibR = preload("res://builder/sky.gd")
 const CUST_FILE = "user://builder/rennen.dat"
-const CUST_VER = 3   # muss zu RACE_VER im Baukasten passen
+const CUST_VER = 4   # muss zu RACE_VER im Baukasten passen
 const CUST_MS = 0.3   # Modellgröße: Rennfahrbahn 4,8 breit, Baukasten 16
 var cust = {}
 var cust_ok = {}      # freigeschaltete Feld-Stellen (z·100)
@@ -28686,6 +28687,7 @@ func _custom_load() -> bool:
 	T.CTUN = d.tun
 	T.LAP = float(d.get("lap", 700.0))
 	T.PN = int(round(T.LAP / 35.0))
+	T.LAPS = clampi(int(round(3500.0 / T.LAP)), 2, 5)
 	cust = d
 	return true
 

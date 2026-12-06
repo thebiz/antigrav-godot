@@ -5,7 +5,7 @@ extends RefCounted
 static var LAP := 700.0   # Rundenlänge (eigene Strecke: so lang wie gebaut)
 static var PN := 20       # Feld-Plätze je Runde (alle 35)
 const ZST := 20.0
-const LAPS := 5
+static var LAPS := 5   # eigene Strecke: so viele Runden, dass das Rennen etwa so lang dauert wie sonst
 const TW := 2.4  # halbe Fahrbahnbreite
 const W := 0.0089759790  # 2π / 700
 # Neon Night wie im alten Spiel: wenige lange, runde Kurven, sanfte Hügel
