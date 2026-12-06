@@ -365,6 +365,9 @@ var touches = {}
 var hud = {}
 var cam_psi = 0.0
 var cam_d = 0.0
+var cam_sv = 0.0   # Kamera-Federung (Talboden: sackt nach, Kuppe: schwebt)
+var cam_svv = 0.0
+var cam_lg = 0.0   # Fliehkraft in Kurven (Kamera wird nach außen gedrückt)
 var cam_sl = 0.0   # geglättete Steigung (Winkel) für die Kamera: bergab/bergauf soll man die Neigung sehen
 
 
@@ -19544,14 +19547,41 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 	if s.slowT > 0.0:
 		s.slowT -= dt
 	s.spd = base_spd * s.sk * (1.0 + 0.6 * s.boost) * s.slow * (0.75 if s.slowT > 0.0 else 1.0) if (racing or state == "done") and not party_on else 0.0
-	# Schwerkraft: bergab zieht es den Gleiter schneller, bergauf kostet es etwas (für alle gleich, auf jeder Strecke;
-	# sanfte Hügel unter ~3 % merkt man nicht). Baut sich wie Schwung auf und klingt wieder ab.
-	var dpy: float = float(T.frame(s.z).fw.y) if T.C else T.dpy(s.z)
-	var gt = clampf(1.0 - signf(dpy) * maxf(0.0, absf(dpy) - 0.03) * 0.9, 0.82, 1.3) if not s.get("air", false) else float(s.get("grav", 1.0))
-	s.grav = float(s.get("grav", 1.0)) + (gt - float(s.get("grav", 1.0))) * (1.0 - exp(-dt / 0.7))
+	# Fahrphysik an Steigungen (John: „man muss spüren, dass es runtergeht“) – für alle Gleiter, auf jeder Strecke gleich:
+	# Schwung: bergab sammelt sich Tempo an, das auf der Geraden danach langsam wieder abklingt (der Gleiter fängt es ab),
+	# bergauf kostet es Tempo. Sanfte Hügel unter ~3 % merkt man kaum.
+	var sl0 = _slope_at(s.z)
+	var dpy = sl0
+	if not s.get("air", false):
+		var se = signf(sl0) * maxf(0.0, absf(sl0) - 0.03)
+		s.mom = clampf(float(s.get("mom", 0.0)) + (-se * 0.75 - float(s.get("mom", 0.0)) / 1.6) * dt, -0.25, 0.45)
+	else:
+		s.mom = float(s.get("mom", 0.0)) * exp(-dt / 3.0)
+	s.grav = 1.0 + float(s.mom)
 	s.spd *= s.grav
+	# Last am Talboden / Leichtigkeit auf der Kuppe: Krümmung der Fahrbahn nach oben × Tempo² (in „g“, ~1 = deutlich)
+	var kv = (_slope_at(s.z + 1.5) - _slope_at(s.z - 1.5)) / 3.0
+	var gl_t = 0.0 if s.get("air", false) else clampf(kv * s.spd * s.spd / 3.3, -2.5, 3.0)
+	s.gld = float(s.get("gld", 0.0)) + (gl_t - float(s.get("gld", 0.0))) * (1.0 - exp(-dt / 0.08))
+	# Federung: Gleiter wird in die Fahrbahn gedrückt (bzw. hebt auf der Kuppe leicht ab) und federt nach
+	var ct = clampf(float(s.gld) * 0.13, -0.16, 0.36)
+	s.cmv = float(s.get("cmv", 0.0)) + (196.0 * (ct - float(s.get("cmp", 0.0))) - 2.0 * 0.32 * 14.0 * float(s.get("cmv", 0.0))) * dt
+	s.cmp = clampf(float(s.get("cmp", 0.0)) + float(s.cmv) * dt, -0.2, 0.4)
+	if is_p and racing and not s.out:
+		var gk = float(s.gld)
+		if gk > 0.8 and race_t - float(s.get("gpk", -9.0)) > 0.8:
+			s.gpk = race_t
+			_snd("land", linear_to_db(clampf(0.35 + gk * 0.3, 0.3, 1.0)), randf_range(0.8, 0.95))
+			shake = maxf(shake, clampf(gk * 0.22, 0.0, 0.7))
+			_vib(int(clampf(40.0 + gk * 50.0, 40.0, 180.0)), clampf(0.3 + gk * 0.25, 0.3, 1.0))
+			if gk > 1.3 and is_instance_valid(s.node):
+				_fx_res()
+				var bp: Vector3 = (s.node as Node3D).global_position
+				_burst(bp - Vector3(0, 0.12, 0), fxr.spark, int(clampf(gk * 10.0, 12.0, 34.0)), 0.5, 2.5, 7.0, 75.0, Vector3(0, -9, 0), 0.6, 0.5, 1.0,
+					_ramp([[0.0, Color(9, 6, 2.5, 1)], [0.6, Color(4, 1.2, 0.2, 1)], [1.0, Color(1, 0.2, 0.05, 0)]]), null, true, false, 0.3)
+				_snd("crash_scrape", -10.0, randf_range(0.9, 1.1))
 	if is_p and _ev("SLDBG") != "" and Engine.get_process_frames() % 15 == 0:
-		print("SL z=", snappedf(s.z, 0.1), " dpy=", snappedf(dpy, 0.001), " grav=", snappedf(s.grav, 0.01), " camsl=", snappedf(rad_to_deg(cam_sl), 0.1))
+		print("SL z=", snappedf(s.z, 0.1), " dpy=", snappedf(dpy, 0.001), " grav=", snappedf(s.grav, 0.01), " g=", snappedf(float(s.gld), 0.01), " cmp=", snappedf(float(s.cmp), 0.01), " camsl=", snappedf(rad_to_deg(cam_sl), 0.1))
 	if chill and state == "done":
 		s.spd *= 0.95   # Neon Cruise: einen Hauch gemächlicher
 	if on_w:
@@ -22239,6 +22269,7 @@ func _pose_all(dt: float) -> void:
 		var hr = float(s.get("xr", 0.0))
 		if absf(hr) > 0.0001:
 			BB = Basis(BB.z.normalized(), hr) * BB
+		pos -= up * float(s.get("cmp", 0.0))   # Federung am Talboden / Kuppe (siehe Fahrphysik an Steigungen)
 		nd.global_transform = Transform3D(BB, pos)
 		# Nase hoch beim Gasgeben; „Nose trim“ kippt die ganze Grundhaltung nach vorn (Nase Richtung Boden)
 		var pitch_t = -float(s.get("pit", 0.0)) + float(SX.trim) * 0.25
@@ -24878,6 +24909,14 @@ func _mc_cam(dt: float) -> bool:
 	return true
 
 
+# Steigung (Sinus des Winkels) an der Stelle z – eigene Strecke aus der Tabelle, feste Strecken aus der Formel
+func _slope_at(z: float) -> float:
+	if T.C:
+		return float(T.frame(z).fw.y)
+	var d = T.dpy(z)
+	return d / sqrt(1.0 + d * d)
+
+
 func _camera(dt: float) -> void:
 	_camera_main(dt)
 	_seq_shake()
@@ -25001,6 +25040,19 @@ func _camera_main(dt: float) -> void:
 	if hb < 0.6:
 		ro += (fbk.uu as Vector3) * (0.6 - hb)
 	var ta: Vector3 = S0 + fc * 7.0 + uc * 0.35
+	# Kräfte spürbar machen: am Talboden sackt die Kamera nach (und federt zurück), auf der Kuppe schwebt sie kurz hoch;
+	# in Kurven drückt die Fliehkraft sie nach außen und kippt sie leicht – in Steilkurven drückt es mehr nach unten
+	if state == "race" or state == "replay":
+		var gt2 = float(g.get("cmp", 0.0))
+		cam_svv += (90.0 * (gt2 - cam_sv) - 2.0 * 0.4 * 9.5 * cam_svv) * dt
+		cam_sv = clampf(cam_sv + cam_svv * dt, -0.25, 0.45)
+		var f2 = T.frame(g.z + 3.0)
+		var turn = ((f2.fw as Vector3) - f.fw).dot(f.rr) / 3.0
+		var lt = clampf(turn * float(g.spd) * float(g.spd) / 6.0, -2.0, 2.0)
+		cam_lg += (lt - cam_lg) * (1.0 - exp(-dt / 0.18))
+		var bk = absf(T.bank(g.z))
+		ro += -uc * cam_sv * 2.2 - f.rr * cam_lg * 0.14 * (1.0 - 0.6 * minf(1.0, bk * 1.5)) - uc * absf(cam_lg) * 0.12 * minf(1.0, bk * 1.5)
+		ta += -uc * cam_sv * 0.5 - f.rr * cam_lg * 0.07
 	# Countdown: Blick leicht nach oben, damit das riesige Start-Mädel ganz ins Bild passt
 	var lift = 0.0
 	if state == "count":
@@ -25113,6 +25165,7 @@ func _camera_main(dt: float) -> void:
 		cam.fov = CK_FOV * minf(1.35, 1.0 + 0.08 * minf(1.5, g.boost) + 0.25 * post_spd)
 		return
 	cam.rotate_object_local(Vector3(0, 0, 1), -g.u * 0.05)   # leichtes Mitneigen beim Lenken
+	cam.rotate_object_local(Vector3(0, 0, 1), cam_lg * 0.025)   # Fliehkraft: Bild kippt leicht nach außen
 
 
 # ---------------------------------------------------------------- Funkbilder: Gegner melden sich per wackeliger Videoverbindung
