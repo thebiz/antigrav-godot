@@ -365,6 +365,7 @@ var touches = {}
 var hud = {}
 var cam_psi = 0.0
 var cam_d = 0.0
+var cam_sl = 0.0   # geglättete Steigung (Winkel) für die Kamera: bergab/bergauf soll man die Neigung sehen
 
 
 var rpf = {}   # geladenes Replay aus einer Datei
@@ -19543,6 +19544,14 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 	if s.slowT > 0.0:
 		s.slowT -= dt
 	s.spd = base_spd * s.sk * (1.0 + 0.6 * s.boost) * s.slow * (0.75 if s.slowT > 0.0 else 1.0) if (racing or state == "done") and not party_on else 0.0
+	# Schwerkraft: bergab zieht es den Gleiter schneller, bergauf kostet es etwas (für alle gleich, auf jeder Strecke;
+	# sanfte Hügel unter ~3 % merkt man nicht). Baut sich wie Schwung auf und klingt wieder ab.
+	var dpy: float = float(T.frame(s.z).fw.y) if T.C else T.dpy(s.z)
+	var gt = clampf(1.0 - signf(dpy) * maxf(0.0, absf(dpy) - 0.03) * 0.9, 0.82, 1.3) if not s.get("air", false) else float(s.get("grav", 1.0))
+	s.grav = float(s.get("grav", 1.0)) + (gt - float(s.get("grav", 1.0))) * (1.0 - exp(-dt / 0.7))
+	s.spd *= s.grav
+	if is_p and _ev("SLDBG") != "" and Engine.get_process_frames() % 15 == 0:
+		print("SL z=", snappedf(s.z, 0.1), " dpy=", snappedf(dpy, 0.001), " grav=", snappedf(s.grav, 0.01), " camsl=", snappedf(rad_to_deg(cam_sl), 0.1))
 	if chill and state == "done":
 		s.spd *= 0.95   # Neon Cruise: einen Hauch gemächlicher
 	if on_w:
@@ -24970,7 +24979,25 @@ func _camera_main(dt: float) -> void:
 	# in der Röhre rollt die Kamera ganz mit: wo du fährst, ist unten – die Welt dreht sich um dich
 	var twk = clampf(T.pipe_k(g.z) * 2.5, 0.0, 1.0)
 	var uc: Vector3 = (Vector3.UP * 0.25 * (1.0 - twk) + f.uu * (0.75 + 0.25 * twk)).normalized()
+	# Gefälle spüren (John): die Kamera kippt nur zu 40 % mit der Steigung mit. Bergab schaut man so in die Tiefe,
+	# bergauf ragt die Wand vor einem auf. Der Gleiter bleibt dabei an derselben Stelle im Bild.
+	var sa = asin(clampf(fc.y, -0.99, 0.99))
+	cam_sl += (sa - cam_sl) * (1.0 - exp(-dt / 0.3))
+	var sk2 = (float(_ev("CAMSLK")) if _ev("CAMSLK") != "" else 0.6) * (1.0 - twk)
+	if absf(cam_sl * sk2) > 0.002:
+		var hz = Vector3(fc.x, 0.0, fc.z)
+		if hz.length() > 0.05:
+			hz = hz.normalized()
+			var a2 = sa - cam_sl * sk2
+			var fc2: Vector3 = (hz * cos(a2) + Vector3.UP * sin(a2)).normalized()
+			uc = (Quaternion(fc, fc2) * uc).normalized()
+			fc = fc2
 	var ro: Vector3 = S0 - fc * (2.6 * float(fx.view.dist) + cam_d) + uc * (0.95 * float(fx.view.height) - 0.15 * cam_d) - f.uu * g.h * 0.5
+	# nicht in die Fahrbahn hinter dem Gleiter tauchen (bergab liegt sie höher)
+	var fbk = T.frame(g.z - 2.6 * float(fx.view.dist))
+	var hb = (ro - (fbk.c as Vector3)).dot(fbk.uu)
+	if hb < 0.6:
+		ro += (fbk.uu as Vector3) * (0.6 - hb)
 	var ta: Vector3 = S0 + fc * 7.0 + uc * 0.35
 	# Countdown: Blick leicht nach oben, damit das riesige Start-Mädel ganz ins Bild passt
 	var lift = 0.0
