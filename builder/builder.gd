@@ -9,6 +9,7 @@ const W := 16.0          # Fahrbahnbreite
 const SAVE_DIR := "user://builder"
 const OLD_SAVE := "user://builder/strecke1.json"   # Stand vor der Streckenliste – wird beim ersten Start zu „Strecke 1“
 const INDEX_FILE := "user://builder/strecken.json"  # Streckenliste: {"cur": id, "list": [{"id", "name"}]}
+const MAX_BANK := 75.0   # steilste Kurvenneigung nach innen (Grad)
 const RACE_VER := 5        # Stand der Rennversion – ältere Dateien baut das Spiel automatisch neu
 static var auto_race := false   # vom Hauptmenü: Rennversion neu speichern und gleich losfahren
 # Rennen: Streckengröße und Fahrbahnbreite stellt John im Reiter Himmel ein (Standard ×1,2: Kurven etwa wie auf dem Mond)
@@ -335,12 +336,12 @@ func _make_data() -> AGTrackData:
 		if start_piece > 0 and first_pt.has(start_piece):
 			var k: int = first_pt[start_piece]
 			pts = pts.slice(k) + pts.slice(0, k)
-	# Neigung weich übergeben: höchstens 1° pro Meter Unterschied zwischen Nachbarpunkten – z. B. Gerade nach links
+	# Neigung weich übergeben: höchstens 1,5° pro Meter Unterschied zwischen Nachbarpunkten – z. B. Gerade nach links
 	# geneigt, danach Steilkurve nach rechts: dann dreht die Fahrbahn sanft um statt mit einem Ruck (wird nur beim
 	# Bauen gerechnet, kostet im Rennen nichts)
 	var nP := pts.size()
 	if nP > 2:
-		var rate := deg_to_rad(1.0)
+		var rate := deg_to_rad(1.5)
 		var dist := PackedFloat32Array()
 		for i in nP:
 			var j := (i + 1) % nP
@@ -581,10 +582,10 @@ func shift_sel(dh: float, dt: float) -> void:
 		mods_h[k] = clampf(snappedf(float(mods_h[k]) + dh, 0.5), -36.0, 36.0)
 		var pc: Dictionary = PIECES[pieces[k]]
 		if str(pc.kind) == "turn" and dt != 0.0:
-			# Kurven neigen sich immer nach innen: ⟳ = steiler, ⟲ = flacher (0° … 45°)
+			# Kurven neigen sich immer nach innen: ⟳ = steiler, ⟲ = flacher (0° … 75°)
 			var b0 := float(pc.bank)
 			var dd := int(pc.d)
-			var m := clampf(float(mods_t[k]) * dd + (absf(dt) if dt > 0.0 else -absf(dt)), -b0, 45.0 - b0)
+			var m := clampf(float(mods_t[k]) * dd + (absf(dt) if dt > 0.0 else -absf(dt)), -b0, MAX_BANK - b0)
 			mods_t[k] = m * dd
 			turn_deg = b0 + m
 		else:
@@ -756,7 +757,20 @@ func _update_ctx() -> void:
 			same = false
 	var txt := "%d %s markiert" % [n, "Teil" if n == 1 else "Teile"]
 	if same:
-		txt += " · Höhe %s m · Neigung %s°" % [_signed(hh), _signed(tt)]
+		var pc: Dictionary = PIECES[pieces[sel_a]]
+		var all_turn := true
+		for k in range(sel_a, cursor + 1):
+			if str(PIECES[pieces[k]].kind) != "turn" or float(PIECES[pieces[k]].bank) != float(pc.bank):
+				all_turn = false
+		var tilt_txt := ""
+		if all_turn:
+			# Kurve: echte Neigung nach innen (Grundneigung + Einstellung), nie negativ
+			tilt_txt = "Neigung %d° nach innen" % int(round(float(pc.bank) + tt * int(pc.d)))
+		elif absf(tt) < 0.5:
+			tilt_txt = "Neigung 0°"
+		else:
+			tilt_txt = "Neigung %d° nach %s" % [int(round(absf(tt))), "rechts" if tt > 0.0 else "links"]
+		txt += " · Höhe %s m · %s" % [_signed(hh), tilt_txt]
 	ctx_lbl.text = txt
 	# Höhe im Bild anzeigen
 	var g: Dictionary = geo[cursor]
@@ -2107,7 +2121,7 @@ func _load() -> void:
 						var pc: Dictionary = PIECES[pieces[k]]
 						if str(pc.kind) == "turn":
 							var dd := int(pc.d)
-							mods_t[k] = clampf(float(mods_t[k]) * dd, -float(pc.bank), 45.0 - float(pc.bank)) * dd
+							mods_t[k] = clampf(float(mods_t[k]) * dd, -float(pc.bank), MAX_BANK - float(pc.bank)) * dd
 				if j.get("tun") is Array:
 					mods_tun = (j.tun as Array).duplicate()
 			elif not ok.is_empty():
