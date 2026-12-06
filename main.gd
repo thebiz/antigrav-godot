@@ -25120,6 +25120,17 @@ func _camera_main(dt: float) -> void:
 		# Fliehkraft: beim Boost in den Sitz gedrückt (Blick weicht zurück), beim Aufsetzen ein Ruck nach unten
 		ro += -SF * 0.16 * float(ckh.push) - SU * 0.06 * float(ckh.lj)
 		ta += -SU * 0.6 * float(ckh.lj)
+		# Kräfte auch im Cockpit (John fährt evtl. im Cockpit): Kopf mit Trägheit – im Tal schaut man kurz weiter nach
+		# unten und wird dann hochgezogen, beim Einfedern sackt man in den Sitz, in Kurven drückt es zur Seite
+		var cd = ta - ro
+		var cl = cd.length()
+		if cl > 0.01:
+			var dn = cd / cl
+			var dl = clampf(cam_pa - sa, -0.35, 0.35) * 1.3
+			var upp = (SU - dn * SU.dot(dn)).normalized()
+			ta = ro + (dn * cos(dl) + upp * sin(dl)) * cl
+		ro += -SU * cam_sv * 0.35 - f.rr * cam_lg * 0.06
+		ta += -SU * cam_sv * 1.4
 	if _ev("DCDBG") != "":
 		print("DC f=", Engine.get_process_frames(), " on=", not dcam.is_empty(), " ts=", Engine.time_scale, " shots=", shots.size(), " t=", (shots[0].t if shots.size() > 0 else -1), " drp=", (shots[0].get("drp", -1) if shots.size() > 0 else -1), " ckm=", ckm, " state=", state)
 	if not dcam.is_empty():
@@ -25639,6 +25650,8 @@ func _ck_on() -> bool:
 	if ships.is_empty():
 		return false
 	if state == "race" or state == "count":
+		if _ev("CKVIEW") != "":
+			cfg.view = int(_ev("CKVIEW"))   # nur zum Testen
 		return int(cfg.get("view", 0)) >= 1 and not ships[0].out and mc.is_empty()
 	return state == "replay" and not rp.is_empty() and RP_CAMS[rp.ci][0] == "cock"
 
