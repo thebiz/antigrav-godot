@@ -7,8 +7,8 @@ const C := 40.0          # Rastergröße (Meter je Feld)
 const H := 6.0           # Höhenstufe (Meter)
 const W := 16.0          # Fahrbahnbreite
 const SAVE_DIR := "user://builder"
-const SAVE_FILE := "user://builder/strecke1.json"
-const TRACK_FILE := "user://builder/strecke1.tres"
+const OLD_SAVE := "user://builder/strecke1.json"   # Stand vor der Streckenliste – wird beim ersten Start zu „Strecke 1“
+const INDEX_FILE := "user://builder/strecken.json"  # Streckenliste: {"cur": id, "list": [{"id", "name"}]}
 const RACE_VER := 5        # Stand der Rennversion – ältere Dateien baut das Spiel automatisch neu
 static var auto_race := false   # vom Hauptmenü: Rennversion neu speichern und gleich losfahren
 # Rennen: Streckengröße und Fahrbahnbreite stellt John im Reiter Himmel ein (Standard ×1,2: Kurven etwa wie auf dem Mond)
@@ -149,6 +149,7 @@ func _ready() -> void:
 	add_child(cam)
 	cam.make_current()
 	_build_ui()
+	_index_load()
 	_load()
 	_apply_sky()
 	_rebuild()
@@ -649,15 +650,15 @@ func _update_status() -> void:
 	var km := ("%.1f km" % (L / 1000.0)).replace(".", ",")
 	var n := pieces.size()
 	if not bad.is_empty():
-		status.text = "Teile überschneiden sich (rot) · %s · %d Teile" % [km, n]
+		status.text = _cur_name() + " · " + "Teile überschneiden sich (rot) · %s · %d Teile" % [km, n]
 		status.modulate = Color(1.0, 0.55, 0.45)
 	elif closed:
-		status.text = "Rundkurs geschlossen ✓ · %s · %d Teile" % [km, n]
+		status.text = _cur_name() + " · " + "Rundkurs geschlossen ✓ · %s · %d Teile" % [km, n]
 		status.modulate = Color(0.6, 1.0, 0.65)
 	else:
 		var e: Dictionary = geo[geo.size() - 1].next
 		var dist: int = absi(e.c.x) + absi(e.c.y)
-		status.text = "Noch offen · %s · %d Teile · Ende %d Felder vom Start" % [km, n, dist]
+		status.text = _cur_name() + " · " + "Noch offen · %s · %d Teile · Ende %d Felder vom Start" % [km, n, dist]
 		status.modulate = Color(1, 1, 1, 0.85)
 
 
@@ -1157,7 +1158,7 @@ func _build_ui() -> void:
 	tools.add_theme_constant_override("separation", 8)
 	bot.add_child(tools)
 	tools_bar = tools
-	var defs := [["↶ Zurück", _undo], ["✕ Löschen", _tool_delete], ["⌂ Übersicht", _fit_view], ["3D", _toggle_3d], ["Neu", _ask_new]]
+	var defs := [["↶ Zurück", _undo], ["✕ Löschen", _tool_delete], ["⌂ Übersicht", _fit_view], ["3D", _toggle_3d], ["☰ Strecken", _open_list]]
 	for d in defs:
 		var b := _btn(d[0])
 		b.add_theme_font_size_override("font_size", 24)
@@ -1203,6 +1204,12 @@ func _build_ui() -> void:
 		b.pressed.connect(func() -> void: set_swap(on))
 		sw.add_child(b)
 		swap_btns[d[0]] = b
+	var btool := _btn("✦ Werkzeuge")
+	btool.add_theme_font_size_override("font_size", 22)
+	btool.custom_minimum_size.y = 56
+	btool.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btool.pressed.connect(_open_tools)
+	sw.add_child(btool)
 	var grid := GridContainer.new()
 	grid.columns = 8
 	grid.add_theme_constant_override("h_separation", 6)
@@ -1911,13 +1918,13 @@ func _unhandled_input(e: InputEvent) -> void:
 # ================================================================== Speichern
 
 func _save() -> void:
-	DirAccess.make_dir_recursive_absolute(SAVE_DIR)
-	var f := FileAccess.open(SAVE_FILE, FileAccess.WRITE)
+	DirAccess.make_dir_recursive_absolute(_tdir())
+	var f := FileAccess.open(_save_file(), FileAccess.WRITE)
 	if f:
 		f.store_string(JSON.stringify({"v": 3, "pieces": pieces, "h": mods_h, "t": mods_t, "tun": mods_tun, "decos": decos, "sky": sky, "start": start_piece, "auto_den": auto_den, "auto_n": auto_n}))
 		f.close()
 	if not geo.is_empty():
-		ResourceSaver.save(_make_data(), TRACK_FILE)
+		ResourceSaver.save(_make_data(), _tdir() + "strecke.tres")
 	_export_race()
 
 
@@ -2035,8 +2042,14 @@ func _load() -> void:
 		{"id": "schuessel", "mode": "abs", "x": 190.0, "z": -110.0, "rot": 0.0, "sc": 1.0},
 		{"id": "rakete", "mode": "abs", "x": -90.0, "z": -60.0, "rot": 0.0, "sc": 1.0}]
 	sky = {}
-	if FileAccess.file_exists(SAVE_FILE):
-		var j = JSON.parse_string(FileAccess.get_file_as_string(SAVE_FILE))
+	auto_den = 1.0
+	auto_n = {}
+	start_piece = 0
+	mods_h = []
+	mods_t = []
+	mods_tun = []
+	if FileAccess.file_exists(_save_file()):
+		var j = JSON.parse_string(FileAccess.get_file_as_string(_save_file()))
 		if j is Dictionary and j.get("decos") is Array:
 			decos = (j.decos as Array).duplicate(true)
 		if j is Dictionary and j.has("start"):
@@ -2350,3 +2363,504 @@ func _play_music() -> void:
 	music.stream = st
 	add_child(music)
 	music.play()
+
+
+# ================================================================== Streckenliste
+# Jede Strecke hat einen eigenen Ordner user://builder/tracks/<id>/ (strecke.json = Bauplan, strecke.tres = Kurve).
+# Die Rennversion der gerade gewählten Strecke liegt immer unter user://builder/rennen.dat (die liest das Spiel).
+# Später passen hier Teilen (Ordner als Datei), Bestzeiten je Strecke und ein Vorschaubild dazu, ohne Umbau.
+
+var cur_id := "s1"
+var tlist: Array = []          # [{"id", "name"}]
+var list_panel: Control = null
+var _del_armed := 0.0
+
+
+func _tdir(id: String = "") -> String:
+	return SAVE_DIR + "/tracks/" + (cur_id if id == "" else id) + "/"
+
+
+func _save_file() -> String:
+	return _tdir() + "strecke.json"
+
+
+func _cur_name() -> String:
+	for t in tlist:
+		if str(t.id) == cur_id:
+			return str(t.name)
+	return "Strecke"
+
+
+func _index_load() -> void:
+	DirAccess.make_dir_recursive_absolute(SAVE_DIR + "/tracks")
+	if FileAccess.file_exists(INDEX_FILE):
+		var j = JSON.parse_string(FileAccess.get_file_as_string(INDEX_FILE))
+		if j is Dictionary and j.get("list") is Array and not (j.list as Array).is_empty():
+			tlist = (j.list as Array).duplicate(true)
+			cur_id = str(j.get("cur", tlist[0].id))
+			return
+	# erster Start mit Streckenliste: bisherige Strecke wird „Strecke 1“ (nichts geht verloren)
+	tlist = [{"id": "s1", "name": "Strecke 1"}]
+	cur_id = "s1"
+	DirAccess.make_dir_recursive_absolute(_tdir())
+	if FileAccess.file_exists(OLD_SAVE):
+		DirAccess.copy_absolute(OLD_SAVE, _save_file())
+	_index_save()
+
+
+func _index_save() -> void:
+	var f := FileAccess.open(INDEX_FILE, FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify({"cur": cur_id, "list": tlist}))
+		f.close()
+
+
+func _switch_to(id: String) -> void:
+	if id == cur_id:
+		_close_list()
+		return
+	_save()
+	cur_id = id
+	_index_save()
+	_reload_track()
+	_close_list()
+	_say("„%s“ geöffnet" % _cur_name())
+
+
+func _reload_track() -> void:
+	_load()
+	undo_stack.clear()
+	cursor = -1
+	sel_a = -1
+	deco_sel = -1
+	placing = ""
+	_apply_sky()
+	_fill_deco_palette()
+	_sync_sliders()
+	_rebuild()
+	_fit_view()
+	_save()
+
+
+func _new_id() -> String:
+	var n := 1
+	while true:
+		var ok := true
+		for t in tlist:
+			if str(t.id) == "s%d" % n:
+				ok = false
+		if ok:
+			return "s%d" % n
+		n += 1
+	return "s1"
+
+
+func _list_new() -> void:
+	_save()
+	var id := _new_id()
+	tlist.append({"id": id, "name": "Strecke %d" % (tlist.size() + 1)})
+	cur_id = id
+	DirAccess.make_dir_recursive_absolute(_tdir())
+	var f := FileAccess.open(_save_file(), FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify({"v": 3, "pieces": ["ziel"], "h": [0.0], "t": [0.0], "tun": [false],
+			"decos": [{"id": "zielbogen", "mode": "track", "off": 6.0, "rot": 0.0, "sc": 1.0}], "sky": {}, "start": 0}))
+		f.close()
+	_index_save()
+	_reload_track()
+	_close_list()
+	_say("Neue Strecke – tippe unten auf Teile oder zieh sie an den grünen Pfeil")
+
+
+func _list_copy() -> void:
+	_save()
+	var src := _save_file()
+	var name := _cur_name() + " (Kopie)"
+	var id := _new_id()
+	DirAccess.make_dir_recursive_absolute(_tdir(id))
+	DirAccess.copy_absolute(src, _tdir(id) + "strecke.json")
+	tlist.append({"id": id, "name": name})
+	cur_id = id
+	_index_save()
+	_reload_track()
+	_close_list()
+	_say("Kopie angelegt: „%s“" % name)
+
+
+func _list_delete() -> void:
+	if tlist.size() <= 1:
+		_say("Die letzte Strecke bleibt – leg erst eine neue an")
+		return
+	if Time.get_ticks_msec() / 1000.0 - _del_armed > 3.0:
+		_del_armed = Time.get_ticks_msec() / 1000.0
+		_say("Nochmal „Löschen“ tippen, um „%s“ wirklich zu löschen" % _cur_name())
+		return
+	_del_armed = 0.0
+	var gone := _cur_name()
+	var d := _tdir()
+	for fn in ["strecke.json", "strecke.tres"]:
+		if FileAccess.file_exists(d + fn):
+			DirAccess.remove_absolute(d + fn)
+	DirAccess.remove_absolute(d.trim_suffix("/"))
+	for i in tlist.size():
+		if str(tlist[i].id) == cur_id:
+			tlist.remove_at(i)
+			break
+	cur_id = str(tlist[0].id)
+	_index_save()
+	_reload_track()
+	_close_list()
+	_say("„%s“ gelöscht" % gone)
+
+
+func _list_rename(nm: String) -> void:
+	nm = nm.strip_edges()
+	if nm == "":
+		return
+	for t in tlist:
+		if str(t.id) == cur_id:
+			t.name = nm.left(28)
+	_index_save()
+	_update_status()
+	_open_list()   # Liste neu zeichnen
+
+
+func _close_list() -> void:
+	if list_panel != null and is_instance_valid(list_panel):
+		list_panel.queue_free()
+	list_panel = null
+
+
+# Vollbild-Fenster mit dunklem Hintergrund (für Streckenliste und Werkzeuge)
+func _popup(title: String) -> VBoxContainer:
+	_close_list()
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_STOP
+	ui.add_child(root)
+	list_panel = root
+	var dim := ColorRect.new()
+	dim.color = Color(0, 0, 0, 0.6)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.gui_input.connect(func(e: InputEvent) -> void:
+		if (e is InputEventMouseButton and e.pressed) or (e is InputEventScreenTouch and e.pressed):
+			_close_list())
+	root.add_child(dim)
+	var pc := PanelContainer.new()
+	pc.add_theme_stylebox_override("panel", _style(Color(0.04, 0.05, 0.08, 0.97), Color(1, 0.62, 0.38, 0.8), 26))
+	pc.set_anchors_preset(Control.PRESET_FULL_RECT)
+	pc.offset_left = 30
+	pc.offset_right = -30
+	pc.offset_top = 170
+	pc.offset_bottom = -170
+	root.add_child(pc)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 10)
+	pc.add_child(v)
+	var hl := Label.new()
+	hl.text = title
+	hl.add_theme_font_size_override("font_size", 32)
+	hl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hl.modulate = Color(1, 0.75, 0.55)
+	v.add_child(hl)
+	return v
+
+
+func _open_list() -> void:
+	var v := _popup("Meine Strecken")
+	var sc := ScrollContainer.new()
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	v.add_child(sc)
+	var lv := VBoxContainer.new()
+	lv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lv.add_theme_constant_override("separation", 8)
+	sc.add_child(lv)
+	for t in tlist:
+		var id := str(t.id)
+		var b := _btn(("▶  " if id == cur_id else "") + str(t.name), id == cur_id)
+		b.add_theme_font_size_override("font_size", 28)
+		b.custom_minimum_size.y = 76
+		b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		b.pressed.connect(func() -> void: _switch_to(id))
+		lv.add_child(b)
+	var rn := HBoxContainer.new()
+	rn.add_theme_constant_override("separation", 8)
+	v.add_child(rn)
+	var le := LineEdit.new()
+	le.text = _cur_name()
+	le.placeholder_text = "Name der Strecke"
+	le.add_theme_font_size_override("font_size", 26)
+	le.custom_minimum_size.y = 66
+	le.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	le.text_submitted.connect(func(tx: String) -> void: _list_rename(tx))
+	rn.add_child(le)
+	var bok := _btn("✎ Umbenennen")
+	bok.add_theme_font_size_override("font_size", 22)
+	bok.custom_minimum_size.y = 66
+	bok.pressed.connect(func() -> void: _list_rename(le.text))
+	rn.add_child(bok)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+	v.add_child(row)
+	for d in [["＋ Neu", _list_new], ["⧉ Kopieren", _list_copy], ["✕ Löschen", _list_delete], ["Schließen", _close_list]]:
+		var b2 := _btn(d[0])
+		b2.add_theme_font_size_override("font_size", 22)
+		b2.custom_minimum_size.y = 66
+		b2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b2.pressed.connect(d[1])
+		row.add_child(b2)
+
+
+# ================================================================== Werkzeuge
+# Jedes Werkzeug arbeitet auf der Teileliste, prüft mit _chain (ohne Neuaufbau), ob der Rundkurs zu bleibt und nichts
+# kollidiert, und übernimmt nur dann. Deko auf der Strecke wandert mit ihrem Teil mit. Alles mit „Zurück“ umkehrbar.
+# Später passen hier z. B. „Hügel einstreuen“, „Spiegeln“ oder „Zufallsstrecke“ dazu.
+
+func _open_tools() -> void:
+	var v := _popup("Werkzeuge")
+	var defs := [
+		["Alle Bögen → Steilkurven", func() -> void: _tool_swap_all({"bogen_l": "steil_l", "bogen_r": "steil_r"}, "Steilkurven")],
+		["Alle Steilkurven → Bögen", func() -> void: _tool_swap_all({"steil_l": "bogen_l", "steil_r": "bogen_r"}, "Bögen")],
+		["Enge Kurven → weite Bögen", _tool_widen],
+		["Strecke verlängern", _tool_longer],
+		["Strecke verkürzen", _tool_shorter],
+		["Schließen", _close_list]]
+	for d in defs:
+		var b := _btn(d[0], d[0] != "Schließen")
+		b.add_theme_font_size_override("font_size", 26)
+		b.custom_minimum_size.y = 80
+		b.pressed.connect(d[1])
+		v.add_child(b)
+	var hint := Label.new()
+	hint.text = "Der Rundkurs bleibt immer geschlossen · „Zurück“ macht jedes Werkzeug rückgängig"
+	hint.add_theme_font_size_override("font_size", 18)
+	hint.modulate = Color(1, 1, 1, 0.6)
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(hint)
+
+
+func _chain_ok(list: Array, mh: Array, mt: Array, need_closed: bool) -> bool:
+	var ch := _chain(list, mh, mt)
+	return ch.bad.is_empty() and (ch.closed or not need_closed)
+
+
+# Deko auf der Strecke merkt sich ihr Teil und die Stelle darin (0…1), damit sie nach dem Umbau mitwandert
+func _deco_anchor() -> Array:
+	var rng := _piece_ranges()
+	var L := track.get_length()
+	var out: Array = []
+	for e in decos:
+		if str(e.get("mode", "abs")) != "track":
+			out.append(null)
+			continue
+		var o := float(e.get("off", 0.0))
+		var hit = null
+		for i in rng.size():
+			var a: float = rng[i][0]
+			var b: float = rng[i][1]
+			var ln := fposmod(b - a, L) if L > 0.0 else 0.0
+			var d := fposmod(o - a, L) if L > 0.0 else 0.0
+			if ln > 0.1 and d <= ln:
+				hit = [i, d / ln]
+				break
+		out.append(hit)
+	return out
+
+
+func _piece_ranges() -> Array:
+	var r: Array = []
+	for g in geo:
+		var segs: Array = g.segs
+		r.append([track.closest_offset(segs[0].pos), track.closest_offset(g.E)])
+	return r
+
+
+func _deco_reanchor(anch: Array, old_to_new: Array) -> void:
+	var rng := _piece_ranges()
+	var L := track.get_length()
+	for k in decos.size():
+		var a = anch[k] if k < anch.size() else null
+		if a == null:
+			continue
+		var ni: int = old_to_new[int(a[0])] if int(a[0]) < old_to_new.size() else -1
+		if ni < 0 or ni >= rng.size():
+			continue
+		var o0: float = rng[ni][0]
+		var ln := fposmod(float(rng[ni][1]) - o0, L)
+		decos[k].off = fposmod(o0 + ln * float(a[1]), L)
+
+
+# Teileliste übernehmen (nach erfolgreicher Prüfung): mods mitführen, Deko mitnehmen, neu aufbauen
+func _tool_commit(list: Array, mh: Array, mt: Array, mtun: Array, old_to_new: Array, new_start: int) -> void:
+	var anch := _deco_anchor()
+	_push_undo()
+	pieces = list
+	mods_h = mh
+	mods_t = mt
+	mods_tun = mtun
+	start_piece = new_start
+	cursor = -1
+	sel_a = -1
+	_rebuild()
+	_deco_reanchor(anch, old_to_new)
+	_rebuild()
+	_save()
+
+
+func _tool_swap_all(m: Dictionary, what: String) -> void:
+	var list := pieces.duplicate()
+	var n := 0
+	for i in list.size():
+		if m.has(list[i]):
+			list[i] = m[list[i]]
+			n += 1
+	if n == 0:
+		_say("Keine passenden Kurven in der Strecke")
+		return
+	_sync_mods()
+	var idx: Array = range(pieces.size())
+	_tool_commit(list, mods_h.duplicate(), mods_t.duplicate(), mods_tun.duplicate(), idx, start_piece)
+	_close_list()
+	_say("%d Kurven sind jetzt %s" % [n, what])
+
+
+# enge Kurven → weite Bögen: erst alle auf einmal, sonst paarweise, solange der Rundkurs zu bleibt
+func _tool_widen() -> void:
+	_sync_mods()
+	var mp := {"kurve_l": "bogen_l", "kurve_r": "bogen_r"}
+	var list := pieces.duplicate()
+	var all := list.duplicate()
+	var ks: Array = []
+	for i in list.size():
+		if mp.has(list[i]):
+			ks.append(i)
+			all[i] = mp[all[i]]
+	if ks.is_empty():
+		_say("Keine engen Kurven in der Strecke")
+		return
+	var need := closed
+	var n := 0
+	if _chain_ok(all, mods_h, mods_t, need):
+		list = all
+		n = ks.size()
+	else:
+		var left := ks.duplicate()
+		var progress := true
+		while progress:
+			progress = false
+			for a in range(left.size()):
+				for b in range(a + 1, left.size()):
+					var tl := list.duplicate()
+					tl[left[a]] = mp[tl[left[a]]]
+					tl[left[b]] = mp[tl[left[b]]]
+					if _chain_ok(tl, mods_h, mods_t, need):
+						list = tl
+						n += 2
+						left.remove_at(b)
+						left.remove_at(a)
+						progress = true
+						break
+				if progress:
+					break
+	if n == 0:
+		_say("Geht hier nicht, ohne dass der Rundkurs aufbricht – tausch einzelne Kurven von Hand")
+		return
+	var idx: Array = range(pieces.size())
+	_tool_commit(list, mods_h.duplicate(), mods_t.duplicate(), mods_tun.duplicate(), idx, start_piece)
+	_close_list()
+	_say("%d von %d engen Kurven sind jetzt weite Bögen" % [n, ks.size()])
+
+
+# verlängern: eine Gerade an zwei Stellen mit entgegengesetzter Fahrtrichtung einsetzen – so bleibt der Kurs zu
+func _tool_longer() -> void:
+	if not closed:
+		_say("Verlängern geht nur bei einem geschlossenen Rundkurs")
+		return
+	_sync_mods()
+	var cands: Array = []
+	for i in range(1, geo.size()):
+		for j in range(i + 1, geo.size()):
+			if posmod(int(geo[i].next.h) - int(geo[j].next.h), 4) == 2:
+				cands.append([i, j])
+	cands.shuffle()
+	for c in cands:
+		var i: int = c[0]
+		var j: int = c[1]
+		var list := pieces.duplicate()
+		var mh := mods_h.duplicate()
+		var mt := mods_t.duplicate()
+		var mtun := mods_tun.duplicate()
+		for at in [j + 1, i + 1]:
+			list.insert(at, "gerade")
+			mh.insert(at, mh[at - 1])
+			mt.insert(at, 0.0)
+			mtun.insert(at, bool(mtun[at - 1]) and at < list.size() - 1 and bool(mtun[mini(at, mtun.size() - 1)]))
+		if _chain_ok(list, mh, mt, true):
+			var o2n: Array = []
+			for k in pieces.size():
+				o2n.append(k + (1 if k > i else 0) + (1 if k > j else 0))
+			var ns := start_piece + (1 if start_piece > i else 0) + (1 if start_piece > j else 0)
+			_tool_commit(list, mh, mt, mtun, o2n, ns)
+			_close_list()
+			_say("Zwei Geraden eingesetzt – Strecke ist jetzt %s lang" % _km())
+			return
+	_say("Hier passt keine Verlängerung rein, ohne dass sich Teile kreuzen")
+
+
+# verkürzen: zwei Geraden mit entgegengesetzter Fahrtrichtung herausnehmen (oder zwei lange zu kurzen machen)
+func _tool_shorter() -> void:
+	if not closed:
+		_say("Verkürzen geht nur bei einem geschlossenen Rundkurs")
+		return
+	_sync_mods()
+	var st: Array = []
+	for i in range(1, pieces.size()):
+		if pieces[i] in ["gerade", "lang"] and not bool(mods_tun[i]):
+			st.append(i)
+	var cands: Array = []
+	for a in st.size():
+		for b in range(a + 1, st.size()):
+			var i: int = st[a]
+			var j: int = st[b]
+			if posmod(int(geo[i].start.h) - int(geo[j].start.h), 4) == 2 and pieces[i] == pieces[j]:
+				cands.append([i, j])
+	cands.shuffle()
+	for c in cands:
+		var i: int = c[0]
+		var j: int = c[1]
+		var list := pieces.duplicate()
+		var mh := mods_h.duplicate()
+		var mt := mods_t.duplicate()
+		var mtun := mods_tun.duplicate()
+		var o2n: Array = []
+		var ns := start_piece
+		if pieces[i] == "lang":
+			list[i] = "gerade"
+			list[j] = "gerade"
+			o2n = range(pieces.size())
+		else:
+			for at in [j, i]:
+				list.remove_at(at)
+				mh.remove_at(at)
+				mt.remove_at(at)
+				mtun.remove_at(at)
+			for k in pieces.size():
+				if k == i or k == j:
+					o2n.append(maxi(0, k - 1 - (1 if k > i and k == j else 0)))
+				else:
+					o2n.append(k - (1 if k > i else 0) - (1 if k > j else 0))
+			ns = start_piece - (1 if start_piece > i else 0) - (1 if start_piece > j else 0)
+			if start_piece == i or start_piece == j:
+				ns = 0
+		if _chain_ok(list, mh, mt, true):
+			_tool_commit(list, mh, mt, mtun, o2n, ns)
+			_close_list()
+			_say("Gekürzt – Strecke ist jetzt %s lang" % _km())
+			return
+	_say("Hier lässt sich nichts mehr kürzen, ohne die Form zu verändern")
+
+
+func _km() -> String:
+	return ("%.1f km" % (track.get_length() / 1000.0)).replace(".", ",")

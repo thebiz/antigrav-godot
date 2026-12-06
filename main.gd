@@ -2966,6 +2966,8 @@ static var shader_cache = {}   # bleibt beim Neustart erhalten: keine Neu-Kompil
 
 # Fahrbahn-Wert setzen – Bebenwelle auch für die Nass-Spiegelung (zweiter Durchgang), damit beide gleich gewölbt sind
 func _rset(p: StringName, v) -> void:
+	if T.C and String(p).begins_with("qz"):
+		v = T.lz(float(v))   # eigene Strecke: jede Runde liegt an derselben Stelle – Welle in Runden-Koordinaten
 	mats.road.set_shader_parameter(p, v)
 	if mats.has("pipe") and String(p).begins_with("q"):
 		(mats.pipe as ShaderMaterial).set_shader_parameter(p, v)   # Bebenwelle auch in der Röhre
@@ -3023,7 +3025,8 @@ uniform float qz=-1000.;uniform float qs=0.;uniform float qz2=-1000.;uniform flo
 uniform float wk=1.;uniform float wn=12.;
 float qw(float d,float s){return s*(1.6*exp(-pow(abs(d/2.6),2.))-.5*exp(-pow(abs((d+6.)/2.6),2.))+.22*exp(-pow(abs((d+12.)/2.4),2.)));}
 float quake(float z){return qw(z-qz,qs)+qw(qz2-z,qs2);}
-void vertex(){float wz=(MODEL_MATRIX*vec4(VERTEX,1.)).z;VERTEX+=NORMAL*(quake(wz)+.002);}
+uniform float cq=0.;
+void vertex(){float wz=cq>.5?UV2.x:(MODEL_MATRIX*vec4(VERTEX,1.)).z;VERTEX+=NORMAL*(quake(wz)+.002);}
 void fragment(){
 	vec3 r=vec3(0.);float ws=0.;
 	// kein Zufallsversatz mehr (der machte die Spiegelung körnig): stattdessen stärker geglättete Bildstufen,
@@ -3140,6 +3143,13 @@ func _st(key: String) -> SurfaceTool:
 
 
 func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, n: Vector3, ua = Vector2.ZERO, ub = Vector2.ZERO, uc = Vector2.ZERO) -> void:
+	if T.C:
+		# eigene Strecke: Streckenstelle in UV2.x – die Bebenwelle braucht sie (Weltkoordinate z ist hier nicht die Strecke)
+		var q2 = Vector2(st_z, 0.0)
+		st.set_normal(n); st.set_uv(ua); st.set_uv2(q2); st.add_vertex(a)
+		st.set_normal(n); st.set_uv(ub); st.set_uv2(q2); st.add_vertex(b)
+		st.set_normal(n); st.set_uv(uc); st.set_uv2(q2); st.add_vertex(c)
+		return
 	st.set_normal(n); st.set_uv(ua); st.add_vertex(a)
 	st.set_normal(n); st.set_uv(ub); st.add_vertex(b)
 	st.set_normal(n); st.set_uv(uc); st.add_vertex(c)
@@ -3370,7 +3380,8 @@ uniform float qz=-1000.;uniform float qs=0.;uniform float qz2=-1000.;uniform flo
 varying float qh;
 float qw(float d,float s){return s*(1.6*exp(-pow(abs(d/2.6),2.))-.5*exp(-pow(abs((d+6.)/2.6),2.))+.22*exp(-pow(abs((d+12.)/2.4),2.)));}
 float quake(float z){return qw(z-qz,qs)+qw(qz2-z,qs2);}
-void vertex(){wp=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;float wz=wp.z;qh=quake(wz);VERTEX+=NORMAL*qh;}
+uniform float cq=0.;
+void vertex(){wp=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;float wz=cq>.5?UV2.x:wp.z;qh=quake(wz);VERTEX+=NORMAL*qh;}
 float hd(vec2 p){p=abs(p);return max(dot(p,vec2(.5,.8660254)),p.x);}
 void fragment(){
 	float x=UV.x,z=UV.y;
@@ -3739,7 +3750,8 @@ uniform vec3 ncl=vec3(0.,.78,1.);uniform vec3 ncr=vec3(1.,.06,.42);uniform float
 varying float wz;varying float qh;
 float qw(float d,float s){return s*(1.6*exp(-pow(abs(d/2.6),2.))-.5*exp(-pow(abs((d+6.)/2.6),2.))+.22*exp(-pow(abs((d+12.)/2.4),2.)));}
 float quake(float z){return qw(z-qz,qs)+qw(qz2-z,qs2);}
-void vertex(){wz=(MODEL_MATRIX*vec4(VERTEX,1.)).z;qh=quake(wz);VERTEX+=NORMAL*qh;}
+uniform float cq=0.;
+void vertex(){wz=cq>.5?UV2.x:(MODEL_MATRIX*vec4(VERTEX,1.)).z;qh=quake(wz);VERTEX+=NORMAL*qh;}
 void fragment(){
 	float x=(UV.x-.5)*4.8,z=UV.y/.08;
 	vec2 pl=vec2(x/1.2,z/2.4),f=fract(pl);
@@ -3954,10 +3966,13 @@ func _smooth_st(st: SurfaceTool) -> SurfaceTool:
 	var arr = st.commit_to_arrays()
 	var vs: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
 	var uvs: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV]
+	var uv2s = arr[Mesh.ARRAY_TEX_UV2]
 	var s2 = SurfaceTool.new()
 	s2.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in range(vs.size()):
 		s2.set_uv(uvs[i])
+		if uv2s != null and (uv2s as PackedVector2Array).size() == vs.size():
+			s2.set_uv2(uv2s[i])
 		s2.add_vertex(vs[i])
 	s2.index()
 	s2.generate_normals()
@@ -20759,6 +20774,9 @@ func _process(delta: float) -> void:
 		g.lat = float(_ev("PLAT"))   # nur zum Testen: Spieler auf feste Stelle der Röhre (Wand, Decke)
 	if _ev("SPDT") != "" and racing:
 		g.boost = float(_ev("SPDT"))   # nur zum Testen: fester Boost-Wert (Tempo-Effekte ansehen)
+	if _ev("CQUAKE") != "" and racing and not has_meta("cquake") and t_state > 3.0:
+		set_meta("cquake", true)   # nur zum Testen: Beben auslösen
+		quake = _quake_make(g.z + 3.0, 1.0, quake)
 	if _ev("PADDBG") != "" and racing and not has_meta("paddbg"):
 		set_meta("paddbg", true)
 		for lapn in [0, 1, 2]:
@@ -28800,6 +28818,7 @@ func _custom_build() -> void:
 	var dust = float(sk.get("dust", 0.4))
 	if dust > 0.01:
 		_cust_dust.call_deferred(dust, str(sk.get("world", "mond")) == "stadt")
+	_cust_quake_on.call_deferred()
 	# Stützen unter angehobener Fahrbahn
 	var piers: Array = cust.get("piers", [])
 	if not piers.is_empty():
@@ -28915,3 +28934,12 @@ func _cust_dust(dust: float, city: bool) -> void:
 	g.add_point(0.75, Color(c, 0.75))
 	pp.color_ramp = g
 	cam.add_child(pp)
+
+
+# Bebenwelle auf eigenen Strecken: Fahrbahn-Shader nehmen die Streckenstelle aus UV2 statt aus der Welt-Position
+func _cust_quake_on() -> void:
+	for m in [mats.get("road"), mats.get("pipe"), road_wet]:
+		if m is ShaderMaterial:
+			(m as ShaderMaterial).set_shader_parameter("cq", 1.0)
+	if _ev("CQUAKE") != "":
+		print("CQ road=", mats.road.get_shader_parameter("cq"), " wet=", road_wet != null)
