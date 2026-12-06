@@ -469,8 +469,9 @@ func replace_sel(id: String) -> void:
 		_say("Der Start bleibt – tausche ein anderes Teil")
 		return
 	_push_undo()
-	for k in range(maxi(1, sel_a), cursor + 1):
-		pieces[k] = id
+	for k in _sel_indices():
+		if k >= 1:
+			pieces[k] = id
 	_rebuild()
 	_save()
 	_sfx_click()
@@ -500,6 +501,9 @@ func delete_piece() -> void:
 		return
 	_push_undo()
 	_sync_mods()
+	if sel_a > cursor:
+		_say("Über den Start hinweg löschen geht nicht – lösch die Teile vor und hinter dem Start einzeln")
+		return
 	if sel_a >= 1 and cursor >= sel_a and cursor - sel_a > 0:
 		# ganze Markierung löschen
 		for k in range(cursor, sel_a - 1, -1):
@@ -561,10 +565,10 @@ func toggle_tunnel() -> void:
 	_push_undo()
 	_sync_mods()
 	var all_on := true
-	for k in range(sel_a, cursor + 1):
+	for k in _sel_indices():
 		if not bool(mods_tun[k]):
 			all_on = false
-	for k in range(sel_a, cursor + 1):
+	for k in _sel_indices():
 		mods_tun[k] = not all_on
 	_rebuild()
 	_save()
@@ -579,7 +583,7 @@ func shift_sel(dh: float, dt: float) -> void:
 	_push_undo()
 	_sync_mods()
 	var turn_deg := -1.0
-	for k in range(sel_a, cursor + 1):
+	for k in _sel_indices():
 		mods_h[k] = clampf(snappedf(float(mods_h[k]) + dh, 0.5), -MAX_H, MAX_H)
 		var pc: Dictionary = PIECES[pieces[k]]
 		if str(pc.kind) == "turn" and dt != 0.0:
@@ -604,7 +608,7 @@ func reset_sel() -> void:
 		return
 	_push_undo()
 	_sync_mods()
-	for k in range(sel_a, cursor + 1):
+	for k in _sel_indices():
 		mods_h[k] = 0.0
 		mods_t[k] = 0.0
 	_rebuild()
@@ -638,14 +642,27 @@ func set_finish() -> void:
 
 
 func grow_sel(back: bool) -> void:
+	var n := pieces.size()
 	if cursor < 0:
-		cursor = pieces.size() - 1
+		cursor = n - 1
 		sel_a = cursor
+	elif _sel_indices().size() >= n:
+		pass   # schon alles markiert
 	elif back:
-		sel_a = maxi(0, sel_a - 1)
+		# beim Rundkurs über den Start hinweg nach hinten (letzte Teile vor dem Start)
+		sel_a = (n - 1 if closed else 0) if sel_a == 0 else sel_a - 1
 	else:
-		cursor = mini(pieces.size() - 1, cursor + 1)
+		cursor = (0 if closed else n - 1) if cursor == n - 1 else cursor + 1
 	_update_highlights()
+
+
+# markierte Teile in Fahrtrichtung; beim Rundkurs darf die Markierung über den Start reichen (z. B. 8, 9, 0, 1)
+func _sel_indices() -> Array:
+	if cursor < 0 or sel_a < 0:
+		return []
+	if sel_a <= cursor:
+		return range(sel_a, cursor + 1)
+	return range(sel_a, pieces.size()) + range(0, cursor + 1)
 
 
 func _rebuild() -> void:
@@ -658,7 +675,7 @@ func _rebuild() -> void:
 	closed = ch.closed
 	if cursor >= pieces.size():
 		cursor = -1
-	if cursor < 0 or sel_a > cursor or sel_a < 0:
+	if cursor < 0 or sel_a < 0 or sel_a >= pieces.size() or (sel_a > cursor and not closed):
 		sel_a = cursor
 	var d := _make_data()
 	track.data = d
@@ -687,9 +704,11 @@ func _update_status() -> void:
 	if not bad.is_empty():
 		status.text = _cur_name() + " · " + "Teile überschneiden sich (rot) · %s · %d Teile" % [km, n]
 		status.modulate = Color(1.0, 0.55, 0.45)
+		_update_gap_mark()
 	elif closed:
 		status.text = _cur_name() + " · " + "Rundkurs geschlossen ✓ · %s · %d Teile" % [km, n]
 		status.modulate = Color(0.6, 1.0, 0.65)
+		_update_gap_mark()
 	else:
 		var e: Dictionary = geo[geo.size() - 1].next
 		var dist: int = absi(e.c.x) + absi(e.c.y)
@@ -705,6 +724,7 @@ func _update_status() -> void:
 			why = "Ende %d Felder vom Start" % dist
 		status.text = _cur_name() + " · Noch offen · %s · %s" % [km, why]
 		status.modulate = Color(1, 0.85, 0.55)
+	_update_gap_mark()
 
 
 func _update_highlights() -> void:
@@ -713,7 +733,7 @@ func _update_highlights() -> void:
 		for ce in geo[i].cells:
 			quads.append([_cell_center(ce[0], ce[2]), Color(1.0, 0.2, 0.15, 0.45)])
 	if cursor >= 0 and cursor < geo.size():
-		for k in range(maxi(0, sel_a), cursor + 1):
+		for k in _sel_indices():
 			for ce in geo[k].cells:
 				quads.append([_cell_center(ce[0], 0) + Vector3.UP * float(geo[k].y1), Color(1.0, 0.6, 0.15, 0.35)])
 	if not preview.is_empty():
@@ -759,18 +779,18 @@ func _update_ctx() -> void:
 	if cursor < 0:
 		return
 	_sync_mods()
-	var n := cursor - sel_a + 1
+	var n := _sel_indices().size()
 	var hh: float = mods_h[sel_a]
 	var tt: float = mods_t[sel_a]
 	var same := true
-	for k in range(sel_a, cursor + 1):
+	for k in _sel_indices():
 		if float(mods_h[k]) != hh or float(mods_t[k]) != tt:
 			same = false
 	var txt := "%d %s markiert" % [n, "Teil" if n == 1 else "Teile"]
 	if same:
 		var pc: Dictionary = PIECES[pieces[sel_a]]
 		var all_turn := true
-		for k in range(sel_a, cursor + 1):
+		for k in _sel_indices():
 			if str(PIECES[pieces[k]].kind) != "turn" or float(PIECES[pieces[k]].bank) != float(pc.bank):
 				all_turn = false
 		var tilt_txt := ""
@@ -3055,6 +3075,11 @@ func _hold_start(act: Callable) -> void:
 	if _hold_timer == null:
 		_hold_timer = Timer.new()
 		_hold_timer.timeout.connect(func() -> void:
+			# Sicherheit: kein Finger/Maus mehr unten oder nichts markiert → aufhören (sonst läuft es ewig weiter)
+			var down := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)   # Touch erzeugt auf dem Handy auch Maus-Ereignisse
+			if not down or cursor < 0:
+				_hold_timer.stop()
+				return
 			_hold_timer.wait_time = 0.11
 			if _hold_act.is_valid():
 				_hold_act.call())
@@ -3211,3 +3236,58 @@ func _tool_level() -> void:
 	_close_list()
 	if closed:
 		_say("Höhe ausgeglichen – Rundkurs geschlossen ✓")
+
+
+# Rote Markierung „Hier offen“: wenn das Ende schon am Start ankommt, aber nicht passt (Etage oder Richtung) –
+# sonst sieht man von oben keine Lücke
+var gap_mark: Node3D = null
+
+
+func _update_gap_mark() -> void:
+	var show := false
+	var e: Dictionary = {}
+	if not closed and geo.size() > 1:
+		e = geo[geo.size() - 1].next
+		show = absi(int(e.c.x)) + absi(int(e.c.y)) <= 1
+	if not show:
+		if gap_mark != null and is_instance_valid(gap_mark):
+			gap_mark.visible = false
+		return
+	if gap_mark == null or not is_instance_valid(gap_mark):
+		gap_mark = Node3D.new()
+		world.add_child(gap_mark)
+		var col := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 9.0
+		cm.bottom_radius = 9.0
+		cm.height = 40.0
+		col.mesh = cm
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.albedo_color = Color(1.0, 0.15, 0.1, 0.55)
+		m.no_depth_test = true
+		col.material_override = m
+		col.position = Vector3(0, 20.0, 0)
+		gap_mark.add_child(col)
+		var lb := Label3D.new()
+		lb.name = "L"
+		lb.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		lb.no_depth_test = true
+		lb.fixed_size = true
+		lb.pixel_size = 0.0008
+		lb.font_size = 40
+		lb.outline_size = 12
+		lb.width = 420.0
+		lb.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lb.modulate = Color(1.0, 0.45, 0.35)
+		lb.position = Vector3(0, 44.0, 0)
+		gap_mark.add_child(lb)
+	gap_mark.visible = true
+	gap_mark.global_position = _socket_pos(e)
+	var why := "Hier offen"
+	if int(e.l) != 0:
+		why = "Hier offen: Ende %d Etage%s zu %s" % [absi(int(e.l)), "" if absi(int(e.l)) == 1 else "n", "hoch" if int(e.l) > 0 else "tief"]
+	elif int(e.h) != 0:
+		why = "Hier offen: falsche Richtung"
+	(gap_mark.get_node("L") as Label3D).text = why
