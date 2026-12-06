@@ -26678,9 +26678,13 @@ func _open_custom() -> void:
 		var f = FileAccess.open(CUST_FILE, FileAccess.READ)
 		if f != null:
 			var d = f.get_var()
-			ok = d is Dictionary and bool(d.get("closed", false))
+			ok = d is Dictionary and bool(d.get("closed", false)) and int(d.get("v", 1)) >= CUST_VER
 	if not ok:
-		_open_builder()   # noch keine fertige Strecke: erst bauen
+		# Rennversion fehlt oder ist veraltet: Baukasten speichert sie kurz neu und startet dann gleich das Rennen
+		# (ist die Strecke noch nicht fertig, bleibt man im Baukasten und sieht, was fehlt)
+		var B: GDScript = load("res://builder/builder.gd")
+		B.set("auto_race", true)
+		_open_builder()
 		return
 	custom_on = true
 	restart = true
@@ -28655,6 +28659,7 @@ func _vib(ms: int, amp: float) -> void:
 const DecoLibR = preload("res://builder/deco.gd")
 const SkyLibR = preload("res://builder/sky.gd")
 const CUST_FILE = "user://builder/rennen.dat"
+const CUST_VER = 2   # muss zu RACE_VER im Baukasten passen
 const CUST_MS = 0.3   # Modellgröße: Rennfahrbahn 4,8 breit, Baukasten 16
 var cust = {}
 var cust_ok = {}      # freigeschaltete Feld-Stellen (z·100)
@@ -28669,7 +28674,7 @@ func _custom_load() -> bool:
 		return false
 	var d = f.get_var()
 	f.close()
-	if not (d is Dictionary) or not bool(d.get("closed", false)) or not d.has("cc"):
+	if not (d is Dictionary) or not bool(d.get("closed", false)) or not d.has("cc") or int(d.get("v", 1)) < CUST_VER:
 		return false
 	T.CC = d.cc
 	T.CF = d.cf

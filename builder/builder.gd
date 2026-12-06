@@ -9,6 +9,8 @@ const W := 16.0          # Fahrbahnbreite
 const SAVE_DIR := "user://builder"
 const SAVE_FILE := "user://builder/strecke1.json"
 const TRACK_FILE := "user://builder/strecke1.tres"
+const RACE_VER := 2        # Stand der Rennversion – ältere Dateien baut das Spiel automatisch neu
+static var auto_race := false   # vom Hauptmenü: Rennversion neu speichern und gleich losfahren
 const RACE_SCALE := 1.0   # Baukasten-Meter → Renneinheiten (Fahrbahn im Rennen 4,8 breit, Gleiter dazu passend)
 const RACE_FILE := "user://builder/rennen.dat"   # fertig umgerechnet fürs echte Rennen (main.gd liest das)
 const DIRS := [Vector2i(0, -1), Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0)]
@@ -152,6 +154,10 @@ func _ready() -> void:
 	_set_tab("strecke")
 	set_swap(false)
 	_play_music()
+	_export_race()   # Rennversion immer auf dem neuesten Stand halten
+	if auto_race:
+		auto_race = false
+		_start_race.call_deferred()
 
 
 # ================================================================== Geometrie der Teile
@@ -1874,7 +1880,7 @@ func _save() -> void:
 # Feld-Plätze des Spiels in jeder Runde gleich), mindestens 420.
 func _export_race() -> void:
 	var L := track.get_length()
-	var out := {"v": 1, "closed": closed and bad.is_empty() and L > 100.0}
+	var out := {"v": RACE_VER, "closed": closed and bad.is_empty() and L > 100.0}
 	if not out.closed:
 		var f0 := FileAccess.open(RACE_FILE, FileAccess.WRITE)
 		if f0:
