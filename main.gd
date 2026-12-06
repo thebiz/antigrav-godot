@@ -2688,7 +2688,7 @@ const GLOW_NEW = {"i": 4.5, "s": 1.0, "b": 0.0, "t": 0.72, "l6": 0.0, "l1": 0.3,
 
 # Grafikstufe: 0 niedrig, 1 mittel, 2 hoch
 func _apply_cfg() -> void:
-	base_spd = BASE_DEF * float(cfg.speed)
+	base_spd = BASE_DEF * float(cfg.speed) * (float(_ev("CSPD")) if _ev("CSPD") != "" else 1.0)
 	Engine.max_fps = 60 if int(cfg.cap) == 1 else 0
 	if ui.has("fps"):
 		ui.fps.visible = int(cfg.fps) == 1
@@ -10244,6 +10244,11 @@ const PROP_SPOTS = [[130.0, 0.9, "b"], [132.0, 1.4, "b"], [131.0, 0.3, "c"], [27
 	[290.0, 0.2, "b"], [312.0, -0.6, "c"], [313.5, 0.0, "c"], [315.0, 0.6, "c"], [338.0, 1.7, "b"], [398.0, -1.4, "b"], [399.5, -0.8, "c"],
 	[452.0, 0.4, "c"], [453.0, 0.9, "b"], [470.0, -1.2, "c"], [471.5, -0.6, "b"], [500.0, 1.3, "b"], [600.0, -0.2, "c"], [601.0, 0.4, "c"], [646.0, -1.5, "b"]]
 const SHIELD_H = 2.6   # Höhe der Schutzröhre über der Fahrbahn
+# Schwebe-Physik nach Johns Prüfstand (Werte in Metern/Sekunden wie dort; 1 Spieleinheit = 3,33 m, 12 km/h je Einheit/s)
+const HV = {"grav": 30.0, "hover": 1.35, "range": 1.4, "freq": 4.8, "damp": 0.45, "pitchAir": 1.5, "pitchTgt": 0.15, "landBrake": 0.4, "thrust": 4.0, "airThrust": true}
+const HV_M = 3.333     # Meter je Spieleinheit
+const HV_HALF = 2.4    # Felder vorn/hinten, Meter von der Mitte
+const HV_I = 3.2       # Trägheit um die Querachse (m², Masse 1)
 var props = []
 var props0 = []
 var prop_res = {}
@@ -19569,6 +19574,10 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 		s.mom = float(s.get("mom", 0.0)) * exp(-dt / 3.0)
 	s.grav = 1.0 + float(s.mom)
 	s.spd *= s.grav
+	# Landebremse der Schwebe-Physik: harter Aufsetzer kostet Tempo, danach zieht der Schub es wieder hoch
+	if float(s.get("slb", 1.0)) < 1.0:
+		s.slb = minf(1.0, float(s.slb) + float(HV.thrust) * 9.81 / HV_M / maxf(4.0, base_spd) * dt)
+		s.spd *= float(s.slb)
 	# Last am Talboden / Leichtigkeit auf der Kuppe: Krümmung der Fahrbahn nach oben × Tempo² (in „g“, ~1 = deutlich)
 	var kv = (_slope_at(s.z + 1.5) - _slope_at(s.z - 1.5)) / 3.0
 	# Tempo geht nur einfach ein (nicht im Quadrat): sonst wäre bei 500 km/h jede kleine Welle ein harter Schlag
@@ -19587,7 +19596,7 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 		_cust_diag(s, sl0, dt)
 	if is_p and racing and not s.out:
 		var gk = float(s.gld)
-		if gk > 1.8 and race_t - float(s.get("gpk", -9.0)) > 0.9:
+		if false and gk > 1.8 and race_t - float(s.get("gpk", -9.0)) > 0.9:   # ersetzt durch die Schwebe-Physik
 			s.gpk = race_t
 			# Aufprall am Talboden: fester Ablauf statt Feder – Blick hart nach unten, einmal nachfedern, dann Ruhe
 			cam_imp_a = clampf((gk - 1.8) / 3.0, 0.3, 1.0)
@@ -19663,6 +19672,7 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 	# Sprung: über der Lücke fliegt er, Schwerkraft holt ihn zurück (Weite begrenzt)
 	if not s.air and T.gap(s.z):
 		s.air = true
+		s.hv = false
 		s.h = 0.45
 		var tf = maxf(8.5 / maxf(1.0, fwd), 0.6)  # flacher, gut sichtbarer Sprung, kurze Flugzeit
 		s.vy = (2.0 * tf * tf - s.h) / tf
@@ -19692,7 +19702,11 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 		var vis_on = s.rsT <= 0.0 or fmod(s.rsT, 0.09) > 0.035
 		if (s.node as Node3D).visible != vis_on:
 			(s.node as Node3D).visible = vis_on
-	if s.air:
+	if is_p and _ev("TELEZ") != "" and racing and not s.get("telez", false):
+		s.telez = true   # nur zum Testen: Spieler an eine Stelle der Strecke setzen
+		s.z = float(_ev("TELEZ"))
+	_hover_phys(s, dt, is_p, racing)
+	if s.air and not s.get("hv", false):
 		var drp = int(s.get("drop", 0))
 		var gv = 14.0 if drp > 0 else 4.0
 		if s.get("pl", false):
@@ -22295,21 +22309,9 @@ func _pose_all(dt: float) -> void:
 		var hr = float(s.get("xr", 0.0))
 		if absf(hr) > 0.0001:
 			BB = Basis(BB.z.normalized(), hr) * BB
-		pos -= up * float(s.get("cmp", 0.0))   # Federung am Talboden / Kuppe (siehe Fahrphysik an Steigungen)
-		# Nase mit Trägheit: im Tal zeigt sie noch kurz nach unten, zieht dann hoch und federt nach (Kuppe umgekehrt)
-		var ang = asin(clampf(float(f.fw.y), -0.99, 0.99))
-		if state != "replay" and absf(ang - float(s.get("pla", ang))) < 1.0:
-			var pdt = minf(dt, 0.05)
-			s.plv = float(s.get("plv", 0.0)) + (36.0 * (ang - float(s.get("pla", ang))) - 2.0 * 1.0 * 6.0 * float(s.get("plv", 0.0))) * pdt
-			s.pla = float(s.get("pla", ang)) + float(s.plv) * pdt
-		else:
-			s.pla = ang
-			s.plv = 0.0
-		var nlag = clampf(ang - float(s.pla), -0.35, 0.35)
-		nlag = signf(nlag) * maxf(0.0, absf(nlag) - 0.04)
 		nd.global_transform = Transform3D(BB, pos)
 		# Nase hoch beim Gasgeben; „Nose trim“ kippt die ganze Grundhaltung nach vorn (Nase Richtung Boden)
-		var pitch_t = -float(s.get("pit", 0.0)) + float(SX.trim) * 0.25 + nlag
+		var pitch_t = -float(s.get("pit", 0.0)) + float(SX.trim) * 0.25 - float(s.get("pa", 0.0))   # Nase aus der Schwebe-Physik (+ = hoch)
 		if absf(pitch_t) > 0.0001:
 			nd.rotate_object_local(Vector3(1, 0, 0), pitch_t)
 		_dmg_fx_step(s, nd)
@@ -25028,6 +25030,115 @@ func _vig_step() -> void:
 	(cam_vig.material as ShaderMaterial).set_shader_parameter("a", a)
 
 
+# Schwebe-Physik (Johns Prüfstand, ins Spiel übertragen): zwei Antigrav-Felder vorn und hinten tragen den Gleiter.
+# Höhe h und Nasenwinkel pa sind echte Größen mit Schwerkraft, Federung, Dämpfung und Fliehkraft der Strecke:
+# im Tal wird er hineingedrückt, auf der Kuppe hebt er ab, in der Luft richten Lagedüsen die Nase, beim Aufsetzen
+# federt er, harte Aufsetzer kosten Tempo. Er bleibt dabei auf seiner Strecke (keine Flüge in Tunnel oder Decken);
+# die Schutzröhre begrenzt die Höhe wie bisher.
+func _hover_phys(s: Dictionary, dt: float, is_p: bool, racing: bool) -> void:
+	if s.out or (s.air and not s.get("hv", false)) or state == "replay":
+		if s.out:
+			s.pa = 0.0
+			s.pw = 0.0
+		return
+	var M = HV_M
+	var g = float(HV.grav) / M
+	var hov = float(HV.hover) / M
+	var rng = hov * float(HV.range)
+	var om = TAU * float(HV.freq)
+	var k = 0.5 * om * om
+	var c = 2.0 * float(HV.damp) * sqrt(k * 0.5)
+	var half = HV_HALF / M
+	var iu = HV_I / (M * M)
+	var f0 = T.frame(s.z)
+	var uu: Vector3 = f0.uu
+	var c0: Vector3 = f0.c
+	# Fahrbahn unter Nase/Heck relativ zur Tangentialebene (Kanten, Rampenfuß)
+	var dnN = ((T.frame(s.z + half).c as Vector3) - c0).dot(uu)
+	var dnT = ((T.frame(s.z - half).c as Vector3) - c0).dot(uu)
+	var th0 = asin(clampf(float(f0.fw.y), -0.999, 0.999))
+	var kap = (_slope_at(s.z + 0.5) - _slope_at(s.z - 0.5)) / maxf(0.2, cos(th0))   # Krümmung nach oben (rad je Einheit)
+	var v = float(s.spd)
+	var gn = g * clampf(uu.y, 0.0, 1.0)
+	var n = 4
+	var h = float(s.h)
+	var vy = float(s.vy)
+	var pa = float(s.get("pa", 0.0))
+	var pw = float(s.get("pw", 0.0))
+	var was_air = s.get("hv", false) and s.air
+	var air = false
+	var hard = 0.0
+	var sd = dt / n
+	var dprev: Array = s.get("hvd", [])
+	for i in n:
+		var dN = hov + h + half * sin(pa) - dnN
+		var dT = hov + h - half * sin(pa) - dnT
+		var vN = vy + half * cos(pa) * pw
+		var vT = vy - half * cos(pa) * pw
+		var fN = 0.0
+		var fT = 0.0
+		var cnt = 0
+		if dN < rng:
+			fN = maxf(0.0, k * (hov - dN) * ((rng - dN) / (rng - hov) if dN > hov else 1.0) - c * vN)
+			cnt += 1
+		if dT < rng:
+			fT = maxf(0.0, k * (hov - dT) * ((rng - dT) / (rng - hov) if dT > hov else 1.0) - c * vT)
+			cnt += 1
+		if dN < 0.0:
+			fN += 60.0 * (-dN) - 6.0 * minf(0.0, vN)
+			hard = maxf(hard, -vN)
+		if dT < 0.0:
+			fT += 60.0 * (-dT) - 6.0 * minf(0.0, vT)
+			hard = maxf(hard, -vT)
+		air = cnt == 0
+		var ah = (fN + fT) * cos(pa) - gn - kap * v * v
+		var al = half * cos(pa) * (fN - fT) / iu
+		if air:
+			var tgt = float(HV.pitchTgt) * atan2(vy, maxf(1.0, v))
+			al += (-float(HV.pitchAir) * 4.0 * (pa - tgt) - float(HV.pitchAir) * 1.6 * pw) / HV_I
+		else:
+			al += -1.2 * pw / HV_I
+		vy += ah * sd
+		pw += al * sd
+		h += vy * sd
+		pa += pw * sd - kap * v * sd   # Fahrbahn dreht sich unter ihm weg, die Nase behält ihre Richtung
+		pa = clampf(pa, -1.2, 1.2)
+	# Schutzröhre/Tunnel begrenzen nach oben (wie bisher), nach unten nie unter die Fahrbahn
+	if h < -hov:
+		h = -hov
+		vy = maxf(vy, 0.0)
+	s.h = h
+	s.vy = vy
+	s.pa = pa
+	s.pw = pw
+	s.air = air
+	s.hv = air
+	if air:
+		s.hvT = float(s.get("hvT", 0.0)) + dt
+	elif was_air:
+		# Aufsetzen: harter Aufsetzer kostet Tempo (Landebremse), Rückmeldung je nach Wucht
+		var imp = maxf(0.0, -vy) * M
+		var air_t = float(s.get("hvT", 0.0))
+		s.hvT = 0.0
+		if air_t > 0.08:
+			var b = minf(1.0, imp / 25.0) * float(HV.landBrake)
+			s.slb = minf(float(s.get("slb", 1.0)), 1.0 - b)
+			if is_p and racing and imp > 3.0:
+				_snd("land", linear_to_db(clampf(imp / 20.0, 0.25, 1.0)) + 2.0, randf_range(0.8, 0.95))
+				shake = maxf(shake, clampf(imp / 30.0, 0.1, 0.9))
+				_vib(int(clampf(imp * 8.0, 40.0, 220.0)), clampf(imp / 20.0, 0.3, 1.0))
+	if hard * M > 6.0 and is_p and racing and race_t - float(s.get("hvS", -9.0)) > 0.4 and is_instance_valid(s.node):
+		# setzt mit dem Rumpf auf: Funken und Schrammen
+		s.hvS = race_t
+		_fx_res()
+		var bp: Vector3 = (s.node as Node3D).global_position
+		_burst(bp - Vector3(0, 0.12, 0), fxr.spark, int(clampf(hard * M, 10.0, 30.0)), 0.5, 2.5, 7.0, 75.0, Vector3(0, -9, 0), 0.6, 0.5, 1.0,
+			_ramp([[0.0, Color(9, 6, 2.5, 1)], [0.6, Color(4, 1.2, 0.2, 1)], [1.0, Color(1, 0.2, 0.05, 0)]]), null, true, false, 0.3)
+		_snd("crash_scrape", -8.0, randf_range(0.9, 1.1))
+	if is_p and _ev("HVDBG") != "" and Engine.get_process_frames() % 6 == 0:
+		print("HV t=", snappedf(race_t, 0.1), " z=", snappedf(s.z, 0.1), " h=", snappedf(h * M, 0.01), "m vy=", snappedf(vy * M, 0.1), " pa=", snappedf(rad_to_deg(pa), 0.1), " air=", air, " kap=", snappedf(kap, 0.0001), " v=", snappedf(v * 12.0, 1.0), "kmh slb=", snappedf(float(s.get("slb", 1.0)), 0.01))
+
+
 func _slope_at(z: float) -> float:
 	if T.C:
 		return float(T.frame(z).fw.y)
@@ -25156,9 +25267,7 @@ func _camera_main(dt: float) -> void:
 		var hz = Vector3(fc.x, 0.0, fc.z)
 		if hz.length() > 0.05:
 			hz = hz.normalized()
-			var pdz = cam_pa - sa
-			pdz = clampf(signf(pdz) * maxf(0.0, absf(pdz) - 0.05), -0.1, 0.1)   # kleine Wellen: kein Nicken; max ~6° Verzug, sonst schaut man in die Rampe
-			var a2 = sa + pdz - cam_sl * sk2
+			var a2 = sa - cam_sl * sk2
 			var fc2: Vector3 = (hz * cos(a2) + Vector3.UP * sin(a2)).normalized()
 			uc = (Quaternion(fc, fc2) * uc).normalized()
 			fc = fc2
@@ -25180,11 +25289,9 @@ func _camera_main(dt: float) -> void:
 		var lt = clampf(turn * float(g.spd) * float(g.spd) / 6.0, -2.0, 2.0)
 		cam_lg += (lt - cam_lg) * (1.0 - exp(-dt / 0.18))
 		var bk = absf(T.bank(g.z))
-		ro += -uc * cam_sv * 1.6 - f.rr * cam_lg * 0.14 * (1.0 - 0.6 * minf(1.0, bk * 1.5)) - uc * absf(cam_lg) * 0.12 * minf(1.0, bk * 1.5)
-		ta += -uc * cam_sv * 0.5 - f.rr * cam_lg * 0.07
-		var ie = _imp_env(dt)
-		ro += -uc * ie * 0.5
-		ta += -uc * ie * 2.2
+		ro += -f.rr * cam_lg * 0.14 * (1.0 - 0.6 * minf(1.0, bk * 1.5)) - uc * absf(cam_lg) * 0.12 * minf(1.0, bk * 1.5)
+		ta += -f.rr * cam_lg * 0.07
+		_imp_env(dt)
 		# nach Absacken/Aufprall: Kamera nie unter die Fahrbahn hinter dem Gleiter
 		var hb2 = (ro - (fbk.c as Vector3)).dot(fbk.uu)
 		if hb2 < 0.5:
@@ -25239,15 +25346,10 @@ func _camera_main(dt: float) -> void:
 		var cl = cd.length()
 		if cl > 0.01:
 			var dn = cd / cl
-			var dl = clampf(cam_pa - sa, -0.3, 0.3)
-			dl = clampf(signf(dl) * maxf(0.0, absf(dl) - 0.05) * 0.8, -0.1, 0.1)
+			var dl = 0.0
 			var upp = (SU - dn * SU.dot(dn)).normalized()
 			ta = ro + (dn * cos(dl) + upp * sin(dl)) * cl
-		ro += -SU * cam_sv * 0.35 - f.rr * cam_lg * 0.06
-		ta += -SU * cam_sv * 0.8
-		var ie2 = cam_imp_e
-		ro += -SU * ie2 * 0.25
-		ta += -SU * ie2 * 2.6   # Kopf wird beim Aufprall hart nach unten gedrückt
+		ro += -f.rr * cam_lg * 0.06
 	if _ev("DCDBG") != "":
 		print("DC f=", Engine.get_process_frames(), " on=", not dcam.is_empty(), " ts=", Engine.time_scale, " shots=", shots.size(), " t=", (shots[0].t if shots.size() > 0 else -1), " drp=", (shots[0].get("drp", -1) if shots.size() > 0 else -1), " ckm=", ckm, " state=", state)
 	if not dcam.is_empty():
