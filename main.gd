@@ -3612,7 +3612,7 @@ void fragment(){
 		var bx = _bpx(k)
 		_strip("pad", zc, zc + 3.0, bx - PAD_HW, bx + PAD_HW, 0.008 + _jrh(bx - PAD_HW), 0.008 + _jrh(bx + PAD_HW))
 	# Waffenfelder: bunter Ring auf jedem zweiten Feld
-	for wk in range(0, T.PN + 1, 2):
+	for wk in range(0, T.PN + 1, 1 if (T.C and pad_seed != 0) else 2):
 		var zw = _wzp(wk)
 		if zw < 25.0 or zw > T.LAP + 15.0 or T.gap(zw + 1.0) or not _pad_ok(zw):
 			continue
@@ -12938,10 +12938,18 @@ func _wzp(k: int) -> float:
 # gibt es das Feld auf der Strecke wirklich? (nicht am Start, nicht über der Sprunglücke)
 func _pad_ok(z: float) -> bool:
 	if T.C and pad_seed != 0:
-		return cust_ok.has(int(round(z * 100.0)))
+		return cust_ok.has(int(round(fposmod(z, T.LAP) * 100.0)))   # in jeder Runde (nicht nur der ersten)
+
 	var zl = fposmod(z - 20.0, T.LAP) + 20.0
 	var fk_ok = not T.in_fork(zl, 4.0) or (T.dvk(zl - 1.0) > 0.999 and T.dvk(zl + 4.0) > 0.999)   # Gabelung: nur wo sie ganz geteilt ist
 	return zl >= 25.0 and zl <= T.LAP + 15.0 and not T.gap(zl + 1.0) and fk_ok and not T.gap(zl + 3.0) and not T.gap(zl)
+
+
+# Waffensäulen-Platz? Normal jeder zweite Feld-Platz; eigene Strecke: jeder Platz (Säulen genau da, wo gebaut)
+func _wslot(k: int) -> bool:
+	if T.C and pad_seed != 0:
+		return true
+	return posmod(k, 2) == 0
 
 
 func _wpx0(k: int) -> float:
@@ -14910,11 +14918,11 @@ func _ai_weapons(o: Dictionary, dt: float, racing: bool) -> void:
 	if wz < 0.0 or not _pad_ok(_wzp(wk)):
 		wz = 9.0
 	var wwin = maxf(2.8, o.spd * dt * 1.3) / 35.0
-	if posmod(wk, 2) == 0 and wz < wwin and wk != o.wpK and o.wpn != "" and not o.get("sup", false):
+	if _wslot(wk) and wz < wwin and wk != o.wpK and o.wpn != "" and not o.get("sup", false):
 		o.wpK = wk
 		if randf() < 0.4:   # Gegner: Superwaffe nur mit etwas Glück
 			o.sup = true
-	if posmod(wk, 2) == 0 and wz < wwin and wk != o.wpK and o.wpn == "":
+	if _wslot(wk) and wz < wwin and wk != o.wpK and o.wpn == "":
 		o.wpK = wk
 		if randf() < 0.65:
 			var r = randf()
@@ -15663,7 +15671,7 @@ func _tips_check(g: Dictionary, racing: bool, dt: float) -> void:
 		var w0 = int(round((g.z - 17.0) / 35.0))
 		for k in [w0, w0 + 1, w0 + 2]:
 			var wz = _wzp(k)
-			if posmod(k, 2) == 0 and _pad_ok(wz) and wz - g.z > 4.0 and wz - g.z < 32.0 and t_state > 6.0:
+			if _wslot(k) and _pad_ok(wz) and wz - g.z > 4.0 and wz - g.z < 32.0 and t_state > 6.0:
 				_tip("wpad", "Ahead! Fly through the ring to pick up a weapon.")
 		if WN.has(g.wpn) and not tip_w.has(g.wpn):
 			tip_w[g.wpn] = true
@@ -16954,7 +16962,7 @@ func _weapons(dt: float, racing: bool) -> void:
 	var can_pick = g.wpn == "" or not g.get("mega", false)
 	if racing and can_pick and not g.air:
 		for kk in [wk, wk + 1]:
-			if posmod(kk, 2) != 0 or kk == g.wpK or not _pad_ok(_wzp(kk)):
+			if not _wslot(kk) or kk == g.wpK or not _pad_ok(_wzp(kk)):
 				continue
 			var dz = _wzp(kk) - zz
 			var dl = _wpx(kk) - float(g.lat)
@@ -16963,11 +16971,11 @@ func _weapons(dt: float, racing: bool) -> void:
 				var pull = (1.0 - clampf(dz / 16.0, 0.0, 1.0)) * (3.2 + 2.0 * T.pipe_k(zz))
 				g.lat = float(g.lat) + dl * clampf(pull * dt, 0.0, 0.5)
 	var hitw = float(fx.pillar.get("hitw", 0.5)) * (1.0 + 0.8 * T.pipe_k(zz))   # in der Röhre breiter
-	if racing and posmod(wk, 2) == 0 and wz < maxf(1.75, g.spd * dt * 1.3) / 35.0 and not g.air and absf(g.lat - _wpx(wk)) < hitw and wk != g.wpK and g.wpn != "" and g.get("mega", false):
+	if racing and _wslot(wk) and wz < maxf(1.75, g.spd * dt * 1.3) / 35.0 and not g.air and absf(g.lat - _wpx(wk)) < hitw and wk != g.wpK and g.wpn != "" and g.get("mega", false):
 		# Waffe schon MEGA: die Säule heilt stattdessen 10 % Energie (John)
 		g.wpK = wk
 		_heal(g, 0.10)
-	elif racing and posmod(wk, 2) == 0 and wz < maxf(1.75, g.spd * dt * 1.3) / 35.0 and not g.air and absf(g.lat - _wpx(wk)) < hitw and wk != g.wpK and (g.wpn == "" or not g.get("mega", false)):
+	elif racing and _wslot(wk) and wz < maxf(1.75, g.spd * dt * 1.3) / 35.0 and not g.air and absf(g.lat - _wpx(wk)) < hitw and wk != g.wpK and (g.wpn == "" or not g.get("mega", false)):
 		g.wpK = wk
 		if g.wpn == "":
 			g.wpn = _pick_w()
@@ -20751,8 +20759,24 @@ func _process(delta: float) -> void:
 		g.lat = float(_ev("PLAT"))   # nur zum Testen: Spieler auf feste Stelle der Röhre (Wand, Decke)
 	if _ev("SPDT") != "" and racing:
 		g.boost = float(_ev("SPDT"))   # nur zum Testen: fester Boost-Wert (Tempo-Effekte ansehen)
+	if _ev("PADDBG") != "" and racing and not has_meta("paddbg"):
+		set_meta("paddbg", true)
+		for lapn in [0, 1, 2]:
+			var bl = []
+			var wl = []
+			for kk in range(T.PN):
+				var k = kk + lapn * T.PN
+				if _pad_ok(_bzp(k)):
+					bl.append("%d@%.1f" % [kk, fposmod(_bzp(k), T.LAP)])
+				if _wslot(k) and _pad_ok(_wzp(k)):
+					wl.append("%d@%.1f" % [kk, fposmod(_wzp(k), T.LAP)])
+			print("PADDBG lap", lapn + 1, " boost=", bl, " waffe=", wl, " seed=", pad_seed)
+		for e in cust.get("decos", []):
+			if str(e.id) in ["boostpad", "waffe"]:
+				print("PADDBG soll ", e.id, " z=", snappedf(float(e.z), 0.1))
 	if _ev("LATDBG") != "" and Engine.get_process_frames() % 10 == 0 and racing:
 		print("SND eng=", snappedf(loops.engine.volume_db, 0.1) if loops.has("engine") else -999, " playing=", loops.engine.playing if loops.has("engine") else false, " Eng=", snappedf(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("Eng")), 0.1), " Game=", snappedf(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("Game")), 0.1), " mute=", AudioServer.is_bus_mute(AudioServer.get_bus_index("Eng")), " state=", state)
+		print("PADS wpK=", g.wpK, " padK=", g.padK, " lap=", int(floor((g.z - 20.0) / T.LAP)) + 1)
 		print("LAT z=", snappedf(T.lz(g.z), 0.1), " lat=", snappedf(g.lat, 0.01), " lim=", snappedf(T.lim(g.z), 0.01), " kap=", snappedf(T.kap(g.z), 0.0001), " bank=", snappedf(T.bank(g.z), 0.01), " spd=", snappedf(g.spd, 0.1))
 	if _ev("BOT") != "" and Engine.get_process_frames() % 300 == 0:
 		var outs = 0
@@ -27715,7 +27739,7 @@ func _assist(s: Dictionary, dt: float) -> void:
 	var k0 = int(floor(z / 35.0))
 	for k in [k0, k0 + 1]:
 		for kind in [0, 1]:
-			if kind == 1 and posmod(k, 2) != 0:
+			if kind == 1 and not _wslot(k):
 				continue
 			var zt = (_bzp(k) + 1.2) if kind == 0 else _wzp(k)
 			if not _pad_ok(zt):
@@ -28713,30 +28737,28 @@ func _cust_pads_fill() -> void:
 		var id = str(e.get("id", ""))
 		var z = float(e.get("z", 20.0))
 		var lat = clampf(float(e.get("lat", 0.0)), -0.8, 0.8) * T.TW * T.cwidth(z)
-		if id == "boostpad":
-			var k = posmod(int(round(z / 35.0)), T.PN)
-			for tries in [0, 1, -1]:
-				var kk = posmod(k + tries, T.PN)
-				if not used_b.has(kk):
-					used_b[kk] = true
-					var base = kk * 35.0
-					var off = wrapf(z - 4.0 - base, -T.LAP * 0.5, T.LAP * 0.5)
-					pb_off[kk] = clampf(off, -17.0, 17.0)
-					pb_lat[kk] = lat
-					cust_ok[int(round((base + pb_off[kk]) * 100.0))] = true
-					break
-		elif id == "waffe":
-			var k = posmod(int(round((z - 17.0) / 70.0)) * 2, T.PN)
-			for tries in [0, 2, -2]:
-				var kk = posmod(k + tries, T.PN)
-				if not used_w.has(kk):
-					used_w[kk] = true
-					var base = kk * 35.0 + 17.0
-					var off = wrapf(z - 1.0 - base, -T.LAP * 0.5, T.LAP * 0.5)
-					pw_off[kk] = clampf(off, -34.0, 34.0)
-					pw_lat[kk] = lat
-					cust_ok[int(round((base + pw_off[kk]) * 100.0))] = true
-					break
+		if id != "boostpad" and id != "waffe":
+			continue
+		# Feld-Plätze liegen alle 35; die Erkennung im Rennen findet ein Feld nur bis ±14 um seinen Platz herum
+		var zc = z - (4.0 if id == "boostpad" else 1.0)   # Mitte des Feldes
+		var base0 = 0.0 if id == "boostpad" else 17.0
+		var k = int(round((zc - base0) / 35.0))
+		var used = used_b if id == "boostpad" else used_w
+		for tries in [0, 1, -1, 2, -2]:
+			var kk = posmod(k + tries, T.PN)
+			if used.has(kk):
+				continue
+			used[kk] = true
+			var base = kk * 35.0 + base0
+			var off = clampf(wrapf(zc - base, -T.LAP * 0.5, T.LAP * 0.5), -14.0, 14.0)
+			if id == "boostpad":
+				pb_off[kk] = off
+				pb_lat[kk] = lat
+			else:
+				pw_off[kk] = off
+				pw_lat[kk] = lat
+			cust_ok[int(round(fposmod(base + off, T.LAP) * 100.0))] = true
+			break
 
 
 # Welt um die eigene Strecke: Himmel und Licht wie im Baukasten, Boden, Stützen, Deko
