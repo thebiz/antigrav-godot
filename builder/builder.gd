@@ -9,6 +9,7 @@ const W := 16.0          # Fahrbahnbreite
 const SAVE_DIR := "user://builder"
 const OLD_SAVE := "user://builder/strecke1.json"   # Stand vor der Streckenliste – wird beim ersten Start zu „Strecke 1“
 const INDEX_FILE := "user://builder/strecken.json"  # Streckenliste: {"cur": id, "list": [{"id", "name"}]}
+const MAX_H := 300.0      # höchste Anhebung (m) – praktisch so hoch, wie man will
 const MAX_BANK := 75.0   # steilste Kurvenneigung nach innen (Grad)
 const RACE_VER := 5        # Stand der Rennversion – ältere Dateien baut das Spiel automatisch neu
 static var auto_race := false   # vom Hauptmenü: Rennversion neu speichern und gleich losfahren
@@ -579,7 +580,7 @@ func shift_sel(dh: float, dt: float) -> void:
 	_sync_mods()
 	var turn_deg := -1.0
 	for k in range(sel_a, cursor + 1):
-		mods_h[k] = clampf(snappedf(float(mods_h[k]) + dh, 0.5), -36.0, 36.0)
+		mods_h[k] = clampf(snappedf(float(mods_h[k]) + dh, 0.5), -MAX_H, MAX_H)
 		var pc: Dictionary = PIECES[pieces[k]]
 		if str(pc.kind) == "turn" and dt != 0.0:
 			# Kurven neigen sich immer nach innen: ⟳ = steiler, ⟲ = flacher (0° … 75°)
@@ -1166,6 +1167,11 @@ func _build_ui() -> void:
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.pressed.connect(d[1])
 		ch.add_child(b)
+		if d[0] in ["▲", "▼", "⟲", "⟳"]:
+			# gedrückt halten = wiederholen (für große Höhen nicht 30-mal tippen)
+			var act: Callable = d[1]
+			b.button_down.connect(func() -> void: _hold_start(act))
+			b.button_up.connect(_hold_stop)
 	cb.visible = false
 	hlabel = Label3D.new()
 	hlabel.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -2997,3 +3003,26 @@ func _tool_shorter() -> void:
 
 func _km() -> String:
 	return ("%.1f km" % (track.get_length() / 1000.0)).replace(".", ",")
+
+
+# ▲ ▼ ⟲ ⟳ gedrückt halten: nach kurzer Pause wiederholt sich der Schritt, bis man loslässt
+var _hold_timer: Timer = null
+var _hold_act: Callable
+
+
+func _hold_start(act: Callable) -> void:
+	_hold_act = act
+	if _hold_timer == null:
+		_hold_timer = Timer.new()
+		_hold_timer.timeout.connect(func() -> void:
+			_hold_timer.wait_time = 0.11
+			if _hold_act.is_valid():
+				_hold_act.call())
+		add_child(_hold_timer)
+	_hold_timer.wait_time = 0.45
+	_hold_timer.start()
+
+
+func _hold_stop() -> void:
+	if _hold_timer != null:
+		_hold_timer.stop()
