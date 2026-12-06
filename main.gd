@@ -3269,9 +3269,9 @@ func _build_track() -> void:
 		var f = T.frame(z)
 		var row = []
 		var urow = []
-		var xl = T.edge_l(z) if T.M else -TW
-		var xr = T.edge_r(z) if T.M else TW
-		var dvz = T.dv(z) if T.M else 0.0
+		var xl = T.edge_l(z) if (T.M or T.C) else -TW
+		var xr = T.edge_r(z) if (T.M or T.C) else TW
+		var dvz = T.dv(z) if (T.M or T.C) else 0.0
 		# je Seite 4 Spalten bis zur Mitte bzw. zum Mittelrücken; der Shader sieht jede Spur wie eine halbe normale Fahrbahn
 		# (Randstreifen und Neon-Widerschein bleiben so an der Bande, auch wo die Gabelung breiter wird)
 		var xs = []
@@ -3300,13 +3300,13 @@ func _build_track() -> void:
 		for dz in T.dry(20.0, 20.0 + T.LAP):   # über dem See keine Bande
 			# Mond: die Bande folgt dem Fahrbahnrand (an der Gabelung wird es breiter)
 			var eg = (func(zq, o): return T.edge_l(zq) - o) if sd < 0 else (func(zq, o): return T.edge_r(zq) + o)
-			var e0 = eg.bind(0.0) if T.M else sd * TW
+			var e0 = eg.bind(0.0) if (T.M or T.C) else sd * TW
 			_strip("wall", dz[0], dz[1], e0, e0, -0.06, 0.46)
-			_strip("wallcap", dz[0], dz[1], e0, eg.bind(0.12) if T.M else sd * (TW + 0.12), 0.46, 0.46)
-			var en = eg.bind(0.012) if T.M else sd * (TW - 0.012)
+			_strip("wallcap", dz[0], dz[1], e0, eg.bind(0.12) if (T.M or T.C) else sd * (TW + 0.12), 0.46, 0.46)
+			var en = eg.bind(0.012) if (T.M or T.C) else sd * (TW - 0.012)
 			_strip("neonL" if sd < 0 else "neonR", dz[0], dz[1], en, en, 0.30, 0.36)
 			# Leuchtkante auf der Fahrbahn
-			_strip("neonL" if sd < 0 else "neonR", dz[0], dz[1], eg.bind(0.16) if T.M else sd * (TW - 0.16), eg.bind(0.11) if T.M else sd * (TW - 0.11), 0.006, 0.006)
+			_strip("neonL" if sd < 0 else "neonR", dz[0], dz[1], eg.bind(0.16) if (T.M or T.C) else sd * (TW - 0.16), eg.bind(0.11) if (T.M or T.C) else sd * (TW - 0.11), 0.006, 0.006)
 	if T.M:
 		if T.FORK:
 			_fork_build()
@@ -28684,7 +28684,7 @@ func _vib(ms: int, amp: float) -> void:
 const DecoLibR = preload("res://builder/deco.gd")
 const SkyLibR = preload("res://builder/sky.gd")
 const CUST_FILE = "user://builder/rennen.dat"
-const CUST_VER = 4   # muss zu RACE_VER im Baukasten passen
+const CUST_VER = 5   # muss zu RACE_VER im Baukasten passen
 const CUST_MS = 0.3   # Modellgröße: Rennfahrbahn 4,8 breit, Baukasten 16
 var cust = {}
 var cust_ok = {}      # freigeschaltete Feld-Stellen (z·100)

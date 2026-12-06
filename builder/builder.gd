@@ -9,9 +9,9 @@ const W := 16.0          # Fahrbahnbreite
 const SAVE_DIR := "user://builder"
 const SAVE_FILE := "user://builder/strecke1.json"
 const TRACK_FILE := "user://builder/strecke1.tres"
-const RACE_VER := 4        # Stand der Rennversion – ältere Dateien baut das Spiel automatisch neu
+const RACE_VER := 5        # Stand der Rennversion – ältere Dateien baut das Spiel automatisch neu
 static var auto_race := false   # vom Hauptmenü: Rennversion neu speichern und gleich losfahren
-const RACE_SCALE := 2.0   # Baukasten-Meter → Renneinheiten: so werden die Kurven so weit wie in der Stadt (gemessen), bei normalem Tempo
+# Rennen: Streckengröße und Fahrbahnbreite stellt John im Reiter Himmel ein (Standard ×1,2: Kurven etwa wie auf dem Mond)
 const RACE_FILE := "user://builder/rennen.dat"   # fertig umgerechnet fürs echte Rennen (main.gd liest das)
 const DIRS := [Vector2i(0, -1), Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0)]
 const DecoLib := preload("res://builder/deco.gd")
@@ -1285,7 +1285,8 @@ func _build_ui() -> void:
 	sg.add_theme_constant_override("v_separation", 2)
 	psv.add_child(sg)
 	for d in [["p_size", "Erde: Größe"], ["p_bright", "Erde: Helligkeit"], ["p_az", "Erde: Richtung"], ["p_el", "Erde: Höhe"],
-			["haze", "Dunst"], ["stars", "Sterne"], ["tod", "Tageszeit"], ["sun_az", "Sonnenrichtung"], ["dust", "Partikel in der Luft (Rennen)"]]:
+			["haze", "Dunst"], ["stars", "Sterne"], ["tod", "Tageszeit"], ["sun_az", "Sonnenrichtung"], ["dust", "Rennen: Partikel in der Luft"],
+			["r_size", "Rennen: Streckengröße"], ["r_width", "Rennen: Fahrbahnbreite"]]:
 		var vb := VBoxContainer.new()
 		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var lb := Label.new()
@@ -1932,7 +1933,10 @@ func _export_race() -> void:
 			f0.store_var(out)
 			f0.close()
 		return
-	var lap := maxf(420.0, roundf(L * RACE_SCALE / 70.0) * 70.0)
+	var skm := SkyLib.merged(sky)
+	var scl := lerpf(0.8, 2.0, float(skm.get("r_size", 0.333)))   # Regler „Rennen: Streckengröße“
+	var wf := lerpf(0.7, 1.5, float(skm.get("r_width", 0.375)))   # Regler „Rennen: Fahrbahnbreite“
+	var lap := maxf(420.0, roundf(L * scl / 70.0) * 70.0)
 	var k := lap / L
 	var CSZ := 0.5
 	var n := int(lap / CSZ)
@@ -1950,7 +1954,7 @@ func _export_race() -> void:
 		cr.append(f.basis.x.normalized())
 		cu.append(f.basis.y.normalized())
 		cb.append(asin(clampf(f.basis.x.normalized().y, -1.0, 1.0)))
-		cw.append(track.width_at(o) / W)
+		cw.append(track.width_at(o) / W * wf)
 	# Krümmung in Rennmetern (+ = nach links), leicht geglättet
 	var ck := PackedFloat32Array()
 	ck.resize(n)

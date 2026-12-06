@@ -12,6 +12,8 @@ const DEFAULT := {
 	"tod": 0.5,           # Tageszeit: 0 Nacht · 0.5 Goldene Stunde · 1 Tag
 	"sun_az": 0.62,       # Sonnenrichtung (0…1)
 	"stars": 0.7,         # Sterne (0…1)
+	"r_size": 0.333,      # Rennen: Streckengröße (0 → ×0,8 … 1 → ×2,0 der Baukasten-Meter; Standard ×1,2)
+	"r_width": 0.375,     # Rennen: Fahrbahnbreite (0 → 70 % … 1 → 150 %; Standard 100 % wie Stadt und Mond)
 	"dust": 0.4,          # schwebende Partikel in der Luft im Rennen (0…1) – fürs Geschwindigkeitsgefühl
 }
 
