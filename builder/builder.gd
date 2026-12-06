@@ -9,6 +9,7 @@ const W := 16.0          # Fahrbahnbreite
 const SAVE_DIR := "user://builder"
 const SAVE_FILE := "user://builder/strecke1.json"
 const TRACK_FILE := "user://builder/strecke1.tres"
+const RACE_SCALE := 1.0   # Baukasten-Meter → Renneinheiten (Fahrbahn im Rennen 4,8 breit, Gleiter dazu passend)
 const RACE_FILE := "user://builder/rennen.dat"   # fertig umgerechnet fürs echte Rennen (main.gd liest das)
 const DIRS := [Vector2i(0, -1), Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0)]
 const DecoLib := preload("res://builder/deco.gd")
@@ -1868,8 +1869,9 @@ func _save() -> void:
 	_export_race()
 
 
-# Rennversion: maßstabsgetreu – Fahrbahn im Rennen 4,8 breit, im Baukasten 16, also alles × 0,3. Die Rundenlänge wird
-# nur auf ein Vielfaches von 70 gerundet (so liegen die Feld-Plätze des Spiels in jeder Runde gleich), mindestens 280.
+# Rennversion: die Form bleibt, die Strecke wird so groß wie die festen Strecken des Spiels (Baukasten-Felder sind eng wie eine
+# Carrera-Bahn – im Rennen wirkte das viel zu klein, John). Rundenlänge auf ein Vielfaches von 70 gerundet (so liegen die
+# Feld-Plätze des Spiels in jeder Runde gleich), mindestens 420.
 func _export_race() -> void:
 	var L := track.get_length()
 	var out := {"v": 1, "closed": closed and bad.is_empty() and L > 100.0}
@@ -1879,7 +1881,7 @@ func _export_race() -> void:
 			f0.store_var(out)
 			f0.close()
 		return
-	var lap := maxf(280.0, roundf(L * 0.3 / 70.0) * 70.0)
+	var lap := maxf(420.0, roundf(L * RACE_SCALE / 70.0) * 70.0)
 	var k := lap / L
 	var CSZ := 0.5
 	var n := int(lap / CSZ)

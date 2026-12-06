@@ -20295,7 +20295,7 @@ const REC_PATH = "user://records.cfg"
 
 
 func _rec_key() -> String:
-	return "speed%d" % int(round(float(cfg.speed) * 100.0)) + ("x" if T.X else "") + ("m" if T.M else "") + ("" if T.LAPS == 3 else "_l%d" % T.LAPS)   # Extreme und 5-Runden-Rennen haben eigene Bestenlisten
+	return "speed%d" % int(round(float(cfg.speed) * 100.0)) + ("c" if T.C else "") + ("x" if T.X else "") + ("m" if T.M else "") + ("" if T.LAPS == 3 else "_l%d" % T.LAPS)   # Extreme und 5-Runden-Rennen haben eigene Bestenlisten
 
 
 const REC_N = 8   # Plätze je Liste (auf der Ergebnistafel als zwei Seiten à vier)
@@ -20751,6 +20751,7 @@ func _process(delta: float) -> void:
 	if _ev("SPDT") != "" and racing:
 		g.boost = float(_ev("SPDT"))   # nur zum Testen: fester Boost-Wert (Tempo-Effekte ansehen)
 	if _ev("LATDBG") != "" and Engine.get_process_frames() % 10 == 0 and racing:
+		print("SND eng=", snappedf(loops.engine.volume_db, 0.1) if loops.has("engine") else -999, " playing=", loops.engine.playing if loops.has("engine") else false, " Eng=", snappedf(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("Eng")), 0.1), " Game=", snappedf(AudioServer.get_bus_volume_db(AudioServer.get_bus_index("Game")), 0.1), " mute=", AudioServer.is_bus_mute(AudioServer.get_bus_index("Eng")), " state=", state)
 		print("LAT z=", snappedf(T.lz(g.z), 0.1), " lat=", snappedf(g.lat, 0.01), " lim=", snappedf(T.lim(g.z), 0.01), " kap=", snappedf(T.kap(g.z), 0.0001), " bank=", snappedf(T.bank(g.z), 0.01), " spd=", snappedf(g.spd, 0.1))
 	if _ev("BOT") != "" and Engine.get_process_frames() % 300 == 0:
 		var outs = 0
@@ -24921,15 +24922,6 @@ func _camera_main(dt: float) -> void:
 	var uc: Vector3 = (Vector3.UP * 0.25 * (1.0 - twk) + f.uu * (0.75 + 0.25 * twk)).normalized()
 	var ro: Vector3 = S0 - fc * (2.6 * float(fx.view.dist) + cam_d) + uc * (0.95 * float(fx.view.height) - 0.15 * cam_d) - f.uu * g.h * 0.5
 	var ta: Vector3 = S0 + fc * 7.0 + uc * 0.35
-	if T.C:
-		# eigene Strecke: enge Baukasten-Kurven – Kamera sitzt hinter dir auf der Bahn und schaut auf die Bahn voraus
-		# (geradeaus längs der Fahrtrichtung sähe man in Haarnadeln nur die Bande)
-		var cdist = 2.6 * float(fx.view.dist) + cam_d
-		var fb = T.frame(g.z - cdist)
-		var fa = T.frame(g.z + 5.5)
-		var ucb: Vector3 = (Vector3.UP * 0.25 + fb.uu * 0.75).normalized()
-		ro = fb.c + fb.rr * (g.lat * 0.85 - sin(cp) * cdist) + fb.uu * (0.16 + g.h * 0.5) + ucb * (0.95 * float(fx.view.height) - 0.15 * cam_d)
-		ta = fa.c + fa.rr * (g.lat * 0.5 + sin(cp) * 3.0) + fa.uu * (0.16 + g.h) + uc * 0.35
 	# Countdown: Blick leicht nach oben, damit das riesige Start-Mädel ganz ins Bild passt
 	var lift = 0.0
 	if state == "count":

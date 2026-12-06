@@ -44,7 +44,7 @@ static var CB := PackedFloat32Array()   # Neigung
 static var CW := PackedFloat32Array()   # Breite (1 = normal)
 static var CTUN: Array = []
 const CS := 0.5
-const KCAP := 0.018
+const KCAP := 0.08
 # Neu verlegt (John: „zu langweilig“): große Steilkurve um die Antenne, Beschleunigungstunnel, Sturz über die
 # Kraterkante mit langem Flug, Glasröhre mit Kurve am Kraterboden, Aufstieg, schnurgerade Gabelung
 const SEG_M := [[72.0, 125.0, -24.0], [207.0, 80.0, 8.0], [392.0, 78.0, 16.0]]
@@ -388,8 +388,8 @@ static func dry(a: float, b: float) -> Array:
 # Krümmung für die Fahrphysik (Kurve läuft dem Gleiter davon, wenn man nicht lenkt)
 static func kap(z: float) -> float:
 	if C:
-		# eigene Strecke: enge Baukasten-Kurven ziehen nicht stärker nach außen als die engsten Kurven der festen Strecken
-		# (sonst kommt man mit Lenken nicht dagegen an und klebt an der Bande) – sanfte Kurven bleiben wie sie sind
+		# eigene Strecke: Kurven ziehen wie auf den festen Strecken (man muss selbst lenken); nur ganz extreme Haarnadeln
+		# werden sanft gedeckelt, damit man mit vollem Lenkeinschlag noch dagegen ankommt
 		var kr := _cv(CK, z)
 		return signf(kr) * KCAP * tanh(absf(kr) / KCAP)
 	var d := dpx(z)
