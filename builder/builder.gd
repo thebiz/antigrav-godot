@@ -2829,15 +2829,41 @@ func _tool_slider(v: VBoxContainer, key: String, title: String, fmt: Callable, l
 	sl.custom_minimum_size = Vector2(0, 52)
 	sl.value = float(SkyLib.merged(sky).get(key, 0.5))
 	lb.text = title + ": " + str(fmt.call(sl.value))
+	# Beim Ziehen nicht bei jedem Schritt neu bauen (ruckelte heftig, John): höchstens alle 0,25 s eine Vorschau,
+	# der Rest der Werkzeugliste wird solange durchsichtig, damit man die Strecke dahinter sieht
+	var tm := Timer.new()
+	tm.one_shot = true
+	tm.wait_time = 0.25
+	tm.timeout.connect(_rebuild)
+	v.add_child(tm)
 	sl.value_changed.connect(func(x: float) -> void:
 		sky[key] = x
 		lb.text = title + ": " + str(fmt.call(x))
-		if live:
-			_rebuild())
+		if live and tm.is_stopped():
+			tm.start())
+	sl.drag_started.connect(func() -> void:
+		_popup_see_through(v, [lb, sl], true))
 	sl.drag_ended.connect(func(_c: bool) -> void:
+		tm.stop()
+		_popup_see_through(v, [lb, sl], false)
 		_rebuild()
 		_save())
 	v.add_child(sl)
+
+
+# Werkzeugliste beim Ziehen eines Reglers ausblenden – nur Regler und seine Beschriftung bleiben sichtbar
+func _popup_see_through(v: VBoxContainer, keep: Array, on: bool) -> void:
+	if not is_instance_valid(list_panel):
+		return
+	var dim := list_panel.get_child(0) as ColorRect
+	var pc := list_panel.get_child(1) as Control
+	if dim:
+		dim.color.a = 0.0 if on else 0.6
+	if pc:
+		pc.self_modulate.a = 0.15 if on else 1.0
+	for c in v.get_children():
+		if c is CanvasItem and not keep.has(c):
+			(c as CanvasItem).modulate.a = 0.0 if on else 1.0
 
 
 func _chain_ok(list: Array, mh: Array, mt: Array, need_closed: bool) -> bool:
