@@ -1917,7 +1917,9 @@ func _start_race() -> void:
 	if not bad.is_empty():
 		_say("Erst die rot markierten Überschneidungen lösen")
 		return
-	_save()
+	if _save_timer != null:
+		_save_timer.stop()
+	_save_now()
 	var M: GDScript = load("res://main.gd")
 	M.set("custom_on", true)
 	M.set("restart", true)   # im Spiel gleich losfahren
@@ -1925,13 +1927,17 @@ func _start_race() -> void:
 
 
 func _to_menu() -> void:
-	_save()
+	if _save_timer != null:
+		_save_timer.stop()
+	_save_now()
 	get_tree().change_scene_to_file("res://main.tscn")
 
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST and drive == null:
 		_to_menu()
+	elif what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		_flush_save()   # App geht in den Hintergrund: nichts verlieren
 
 
 func _unhandled_input(e: InputEvent) -> void:
@@ -1963,7 +1969,28 @@ func _unhandled_input(e: InputEvent) -> void:
 
 # ================================================================== Speichern
 
+# Speichern sammelt sich: erst wenn 0,7 s nichts mehr geändert wurde, wird geschrieben (Bauplan, Kurve, Rennversion).
+# Sonst hängt das Handy bei jedem Tipp auf ⟳ oder ▲ (gemessen: Speichern + Rennversion ≈ Hälfte der Zeit pro Tipp).
+var _save_timer: Timer = null
+
+
 func _save() -> void:
+	if _save_timer == null:
+		_save_timer = Timer.new()
+		_save_timer.one_shot = true
+		_save_timer.wait_time = 0.7
+		_save_timer.timeout.connect(_save_now)
+		add_child(_save_timer)
+	_save_timer.start()
+
+
+func _flush_save() -> void:
+	if _save_timer != null and not _save_timer.is_stopped():
+		_save_timer.stop()
+		_save_now()
+
+
+func _save_now() -> void:
 	DirAccess.make_dir_recursive_absolute(_tdir())
 	var f := FileAccess.open(_save_file(), FileAccess.WRITE)
 	if f:
@@ -2317,8 +2344,12 @@ func _tunnel_mesh(o0: float, o1: float, portal0: bool, portal1: bool) -> Node3D:
 
 
 func _rebuild_decos() -> void:
+	# vorhandene Modelle wiederverwenden (nur verschieben) – neu gebaut wird nur, was sich wirklich geändert hat
+	var old: Array = []
 	for c in deco_root.get_children():
-		c.queue_free()
+		if not c.is_queued_for_deletion():
+			old.append(c)
+	var used := 0
 	for k in decos.size():
 		var e: Dictionary = decos[k]
 		if not DecoLib.CAT.has(str(e.get("id", ""))):
@@ -2326,10 +2357,25 @@ func _rebuild_decos() -> void:
 		if str(e.get("mode", "")) == "track":
 			e.off = clampf(float(e.off), 0.0, maxf(0.0, track.get_length() - 0.1))
 		var w := track.width_at(float(e.get("off", 0.0)))
-		var n := DecoLib.make(e.id, w)
+		var n: Node3D = null
+		if used < old.size():
+			var c: Node3D = old[used]
+			if str(c.get_meta("deco_id", "")) == str(e.id) and absf(float(c.get_meta("deco_w", 0.0)) - w) < 0.5:
+				n = c
+			else:
+				c.queue_free()
+		if n == null:
+			n = DecoLib.make(e.id, w)
+			n.set_meta("deco_id", str(e.id))
+			n.set_meta("deco_w", w)
+			deco_root.add_child(n)
+			if used < old.size():
+				deco_root.move_child(n, old[used].get_index())
+		used += 1
 		n.transform = DecoLib.resolve(track, e)
 		n.set_meta("deco_index", k)
-		deco_root.add_child(n)
+	for i in range(used, old.size()):
+		old[i].queue_free()
 	_update_sel_ring()
 
 
@@ -2470,7 +2516,8 @@ func _switch_to(id: String) -> void:
 	if id == cur_id:
 		_close_list()
 		return
-	_save()
+	_flush_save()
+	_save_now()
 	cur_id = id
 	_index_save()
 	_reload_track()
@@ -2507,7 +2554,8 @@ func _new_id() -> String:
 
 
 func _list_new() -> void:
-	_save()
+	_flush_save()
+	_save_now()
 	var id := _new_id()
 	tlist.append({"id": id, "name": "Strecke %d" % (tlist.size() + 1)})
 	cur_id = id
@@ -2524,7 +2572,8 @@ func _list_new() -> void:
 
 
 func _list_copy() -> void:
-	_save()
+	_flush_save()
+	_save_now()
 	var src := _save_file()
 	var name := _cur_name() + " (Kopie)"
 	var id := _new_id()
@@ -2539,6 +2588,7 @@ func _list_copy() -> void:
 
 
 func _list_delete() -> void:
+	_flush_save()
 	if tlist.size() <= 1:
 		_say("Die letzte Strecke bleibt – leg erst eine neue an")
 		return
