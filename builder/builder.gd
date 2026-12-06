@@ -9,7 +9,7 @@ const W := 16.0          # Fahrbahnbreite
 const SAVE_DIR := "user://builder"
 const SAVE_FILE := "user://builder/strecke1.json"
 const TRACK_FILE := "user://builder/strecke1.tres"
-const RACE_VER := 2        # Stand der Rennversion – ältere Dateien baut das Spiel automatisch neu
+const RACE_VER := 3        # Stand der Rennversion – ältere Dateien baut das Spiel automatisch neu
 static var auto_race := false   # vom Hauptmenü: Rennversion neu speichern und gleich losfahren
 const RACE_SCALE := 1.0   # Baukasten-Meter → Renneinheiten (Fahrbahn im Rennen 4,8 breit, Gleiter dazu passend)
 const RACE_FILE := "user://builder/rennen.dat"   # fertig umgerechnet fürs echte Rennen (main.gd liest das)
@@ -1924,6 +1924,20 @@ func _export_race() -> void:
 	if votes < 0.0:
 		for i in n:
 			ck[i] = -ck[i]
+	# Kurven-Einfahrt weich machen wie auf den festen Strecken: Baukasten-Teile stoßen mit einem Knick aneinander, die
+	# Kurve „packt“ dort schlagartig zu (gemessen: 7× ruckartiger als die Stadt). Gleitender Mittelwert über ±10 Rennmeter.
+	var ks := PackedFloat32Array()
+	ks.resize(n)
+	var win := int(10.0 / CSZ)
+	for i in n:
+		var acc := 0.0
+		var wsum := 0.0
+		for j in range(-win, win + 1):
+			var wgt := 1.0 - absf(float(j)) / float(win + 1)
+			acc += ck[posmod(i + j, n)] * wgt
+			wsum += wgt
+		ks[i] = acc / wsum
+	ck = ks
 	var tun: Array = []
 	for i in pieces.size():
 		if _is_tunnel(i):

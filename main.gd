@@ -28659,7 +28659,7 @@ func _vib(ms: int, amp: float) -> void:
 const DecoLibR = preload("res://builder/deco.gd")
 const SkyLibR = preload("res://builder/sky.gd")
 const CUST_FILE = "user://builder/rennen.dat"
-const CUST_VER = 2   # muss zu RACE_VER im Baukasten passen
+const CUST_VER = 3   # muss zu RACE_VER im Baukasten passen
 const CUST_MS = 0.3   # Modellgröße: Rennfahrbahn 4,8 breit, Baukasten 16
 var cust = {}
 var cust_ok = {}      # freigeschaltete Feld-Stellen (z·100)
