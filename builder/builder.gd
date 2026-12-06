@@ -58,6 +58,7 @@ var ctx_bar: Control          # Leiste für die Markierung (hoch, runter, neigen
 var ctx_lbl: Label
 var hlabel: Label3D
 var undo_stack: Array = []
+var redo_stack: Array = []
 
 var track: AGTrack
 var cam: Camera3D
@@ -395,19 +396,39 @@ func _make_data() -> AGTrackData:
 
 # ================================================================== Bearbeiten
 
+func _snapshot() -> Array:
+	return [pieces.duplicate(), cursor, sel_a, mods_h.duplicate(), mods_t.duplicate(), decos.duplicate(true), sky.duplicate(), start_piece, mods_tun.duplicate()]
+
+
 func _push_undo() -> void:
 	stop_off = -1.0   # Strecke ändert sich: die gemerkte Haltestelle passt nicht mehr genau
 	_clear_stop_mark()
-	undo_stack.append([pieces.duplicate(), cursor, sel_a, mods_h.duplicate(), mods_t.duplicate(), decos.duplicate(true), sky.duplicate(), start_piece, mods_tun.duplicate()])
+	undo_stack.append(_snapshot())
 	if undo_stack.size() > 100:
 		undo_stack.pop_front()
+	redo_stack.clear()   # neue Änderung: „Vor“ gilt nur direkt nach „Zurück“
 
 
 func _undo() -> void:
 	if undo_stack.is_empty():
 		_say("Nichts mehr rückgängig zu machen")
 		return
-	var u: Array = undo_stack.pop_back()
+	redo_stack.append(_snapshot())
+	_restore(undo_stack.pop_back())
+
+
+# „Vor“ (John): nimmt ein „Zurück“ wieder zurück
+func _redo() -> void:
+	if redo_stack.is_empty():
+		_say("Nichts zum Wiederholen")
+		return
+	undo_stack.append(_snapshot())
+	_restore(redo_stack.pop_back())
+
+
+func _restore(u: Array) -> void:
+	stop_off = -1.0
+	_clear_stop_mark()
 	pieces = u[0]
 	cursor = u[1]
 	sel_a = u[2]
@@ -1269,11 +1290,15 @@ func _build_ui() -> void:
 	tools.add_theme_constant_override("separation", 8)
 	bot.add_child(tools)
 	tools_bar = tools
-	var defs := [["↶ Zurück", _undo], ["✕ Löschen", _tool_delete], ["⌂ Übersicht", _fit_view], ["3D", _toggle_3d], ["☰ Strecken", _open_list]]
+	var defs := [["↶", _undo], ["↷", _redo], ["✕ Löschen", _tool_delete], ["⌂ Übersicht", _fit_view], ["3D", _toggle_3d], ["☰ Strecken", _open_list]]
 	for d in defs:
 		var b := _btn(d[0])
 		b.add_theme_font_size_override("font_size", 24)
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if d[0] in ["↶", "↷"]:
+			b.add_theme_font_size_override("font_size", 34)   # Zurück / Vor: kurze, große Pfeile
+			b.size_flags_horizontal = Control.SIZE_FILL
+			b.custom_minimum_size.x = 78
 		b.pressed.connect(d[1])
 		tools.add_child(b)
 		if d[0] == "3D":
@@ -2592,6 +2617,7 @@ func _switch_to(id: String) -> void:
 func _reload_track() -> void:
 	_load()
 	undo_stack.clear()
+	redo_stack.clear()
 	cursor = -1
 	sel_a = -1
 	deco_sel = -1
