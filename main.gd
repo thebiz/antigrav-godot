@@ -367,6 +367,9 @@ var cam_psi = 0.0
 var cam_d = 0.0
 var cam_pa = 0.0   # Kamera-Nickwinkel mit Trägheit (folgt der Steigung federnd)
 var cam_pv = 0.0
+var cam_imp_a = 0.0   # Aufprall am Talboden: Stärke 0–1
+var cam_imp_t = 9.0   # Zeit seit dem Aufprall
+var cam_vig: ColorRect = null   # dunkle Bildränder bei hoher g-Last
 var cam_fk = 0.0   # Sichtfeld-Ruck beim Einfedern
 var cam_sv = 0.0   # Kamera-Federung (Talboden: sackt nach, Kuppe: schwebt)
 var cam_svv = 0.0
@@ -19568,25 +19571,36 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 	s.spd *= s.grav
 	# Last am Talboden / Leichtigkeit auf der Kuppe: Krümmung der Fahrbahn nach oben × Tempo² (in „g“, ~1 = deutlich)
 	var kv = (_slope_at(s.z + 1.5) - _slope_at(s.z - 1.5)) / 3.0
-	var gr = kv * s.spd * s.spd / 3.3
+	# Tempo geht nur einfach ein (nicht im Quadrat): sonst wäre bei 500 km/h jede kleine Welle ein harter Schlag
+	var gr = kv * s.spd * 12.0 / 3.3
 	# kleine Wellen nicht anrechnen (John: „schaukelt bei jedem Hubbel“) – nur echte Täler und Kuppen wirken
-	var gl_t = 0.0 if s.get("air", false) else clampf(signf(gr) * maxf(0.0, absf(gr) - 0.45), -2.5, 3.0)
+	# (Tempo² macht bei 500 km/h aus jeder Bodenwelle ein „Tal“ – deshalb wirkt erst, was über 1,2 g hinausgeht)
+	var gl_t = 0.0 if s.get("air", false) else clampf(gr, -4.0, 6.0)
 	s.gld = float(s.get("gld", 0.0)) + (gl_t - float(s.get("gld", 0.0))) * (1.0 - exp(-dt / 0.08))
 	# Federung: Gleiter wird in die Fahrbahn gedrückt (bzw. hebt auf der Kuppe leicht ab) und federt nach
-	var ct = clampf(float(s.gld) * 0.32, -0.3, 0.55)
-	s.cmv = float(s.get("cmv", 0.0)) + (196.0 * (ct - float(s.get("cmp", 0.0))) - 2.0 * 0.65 * 14.0 * float(s.get("cmv", 0.0))) * dt
+	var gx = signf(float(s.gld)) * maxf(0.0, absf(float(s.gld)) - 1.2)
+	var ct = clampf(gx * 0.12, -0.15, 0.35)
+	# kritisch gedämpft: drückt rein und kommt ohne Nachwippen zurück (das einmalige Nachfedern macht der Aufprall)
+	s.cmv = float(s.get("cmv", 0.0)) + (196.0 * (ct - float(s.get("cmp", 0.0))) - 2.0 * 1.0 * 14.0 * float(s.get("cmv", 0.0))) * dt
 	s.cmp = clampf(float(s.get("cmp", 0.0)) + float(s.cmv) * dt, -0.35, 0.6)
 	if is_p and T.C and state == "race":
 		_cust_diag(s, sl0, dt)
 	if is_p and racing and not s.out:
 		var gk = float(s.gld)
-		if gk > 0.6 and race_t - float(s.get("gpk", -9.0)) > 0.8:
+		if gk > 1.8 and race_t - float(s.get("gpk", -9.0)) > 0.9:
 			s.gpk = race_t
-			_snd("land", linear_to_db(clampf(0.35 + gk * 0.3, 0.3, 1.0)), randf_range(0.8, 0.95))
-			shake = maxf(shake, clampf(gk * 0.4, 0.0, 1.0))
-			cam_fk = maxf(cam_fk, clampf(gk * 0.06, 0.0, 0.14))
-			_vib(int(clampf(40.0 + gk * 50.0, 40.0, 180.0)), clampf(0.3 + gk * 0.25, 0.3, 1.0))
-			if gk > 1.1 and is_instance_valid(s.node):
+			# Aufprall am Talboden: fester Ablauf statt Feder – Blick hart nach unten, einmal nachfedern, dann Ruhe
+			cam_imp_a = clampf((gk - 1.8) / 3.0, 0.3, 1.0)
+			if _ev("IMPA") != "":
+				cam_imp_a = float(_ev("IMPA"))
+			cam_imp_t = 0.0
+			cdiag["imp"] = int(cdiag.get("imp", 0)) + 1
+			if _ev("SLDBG") != "":
+				print("IMPACT t=", snappedf(race_t, 0.1), " g=", snappedf(gk, 0.1), " a=", snappedf(cam_imp_a, 0.01), " spd=", snappedf(s.spd, 0.1))
+			_snd("land", linear_to_db(clampf(0.5 + cam_imp_a * 0.5, 0.5, 1.0)) + 2.0, randf_range(0.75, 0.9))
+			shake = maxf(shake, 0.4 + cam_imp_a * 0.8)
+			_vib(int(90.0 + cam_imp_a * 170.0), 1.0)
+			if cam_imp_a > 0.5 and is_instance_valid(s.node):
 				_fx_res()
 				var bp: Vector3 = (s.node as Node3D).global_position
 				_burst(bp - Vector3(0, 0.12, 0), fxr.spark, int(clampf(gk * 10.0, 12.0, 34.0)), 0.5, 2.5, 7.0, 75.0, Vector3(0, -9, 0), 0.6, 0.5, 1.0,
@@ -22286,12 +22300,13 @@ func _pose_all(dt: float) -> void:
 		var ang = asin(clampf(float(f.fw.y), -0.99, 0.99))
 		if state != "replay" and absf(ang - float(s.get("pla", ang))) < 1.0:
 			var pdt = minf(dt, 0.05)
-			s.plv = float(s.get("plv", 0.0)) + (25.0 * (ang - float(s.get("pla", ang))) - 2.0 * 0.75 * 5.0 * float(s.get("plv", 0.0))) * pdt
+			s.plv = float(s.get("plv", 0.0)) + (36.0 * (ang - float(s.get("pla", ang))) - 2.0 * 1.0 * 6.0 * float(s.get("plv", 0.0))) * pdt
 			s.pla = float(s.get("pla", ang)) + float(s.plv) * pdt
 		else:
 			s.pla = ang
 			s.plv = 0.0
 		var nlag = clampf(ang - float(s.pla), -0.35, 0.35)
+		nlag = signf(nlag) * maxf(0.0, absf(nlag) - 0.04)
 		nd.global_transform = Transform3D(BB, pos)
 		# Nase hoch beim Gasgeben; „Nose trim“ kippt die ganze Grundhaltung nach vorn (Nase Richtung Boden)
 		var pitch_t = -float(s.get("pit", 0.0)) + float(SX.trim) * 0.25 + nlag
@@ -24948,7 +24963,7 @@ func _cust_diag(s: Dictionary, sl: float, dt: float) -> void:
 		l.add_theme_constant_override("outline_size", 6)
 		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		(hud.layer as CanvasLayer).add_child(l)
-		cdiag = {"l": l, "t": 0.0, "gm": 0.0, "gt": 0.0, "mm": 0.0}
+		cdiag = {"l": l, "t": 0.0, "gm": 0.0, "gt": 0.0, "mm": 0.0, "imp": int(cdiag.get("imp", 0))}
 	var g = float(s.get("gld", 0.0))
 	cdiag.gt = float(cdiag.gt) + dt
 	if absf(g) > absf(float(cdiag.gm)) or float(cdiag.gt) > 2.0:
@@ -24964,9 +24979,53 @@ func _cust_diag(s: Dictionary, sl: float, dt: float) -> void:
 	var cq = "?"
 	if mats.has("road") and mats.road is ShaderMaterial:
 		cq = str(snappedf(float((mats.road as ShaderMaterial).get_shader_parameter("cq")), 0.1))
-	(cdiag.l as Label).text = "Messung v%s · Beben %s (cq %s)\nSteigung %+d %% · Schwung %+d %% · Last %s g" % [
-		str(ProjectSettings.get_setting("application/config/version", "?")), qs, cq, int(round(sl * 100.0)), int(round(float(s.get("mom", 0.0)) * 100.0)),
+	(cdiag.l as Label).text = "Messung v%s · Beben %s (cq %s) · Aufprall %d\nSteigung %+d %% · Schwung %+d %% · Last %s g" % [
+		str(ProjectSettings.get_setting("application/config/version", "?")), qs, cq, int(cdiag.get("imp", 0)), int(round(sl * 100.0)), int(round(float(s.get("mom", 0.0)) * 100.0)),
 		str(snappedf(float(cdiag.gm), 0.1)).replace(".", ",")]
+
+
+# Aufprall-Verlauf: harter Stoß nach unten, genau einmal Nachfedern (Überschwinger ~¼), nach ~0,7 s Ruhe
+var cam_imp_e = 0.0
+func _imp_env(dt: float) -> float:
+	cam_imp_t += dt
+	if cam_imp_t > 1.0:
+		cam_imp_e = 0.0
+	else:
+		var t = cam_imp_t
+		cam_imp_e = cam_imp_a * (1.0 - exp(-t / 0.025)) * exp(-t / 0.2) * cos(t * 9.0)
+	return cam_imp_e
+
+
+# dunkle Bildränder bei hoher g-Last (wie wenn einem kurz schwarz vor Augen wird)
+func _vig_step() -> void:
+	if _ev("IMPSHOT") != "" and cam_imp_t < 1.2:
+		for k in [[-0.02, 0], [0.08, 1], [0.2, 2], [0.4, 3], [0.9, 4]]:
+			if cam_imp_t >= float(k[0]) and not cdiag.has("shot%d" % k[1]):
+				cdiag["shot%d" % k[1]] = true
+				get_viewport().get_texture().get_image().save_png("/tmp/imp%d.png" % k[1])
+				var sp: Vector3 = (ships[0].node as Node3D).global_position
+				var fz = T.frame(ships[0].z)
+				print("IMPSHOT ", k[1], " e=", snappedf(cam_imp_e, 0.01), " camrel=", (cam.global_position - sp).snapped(Vector3.ONE * 0.01), " fw=", (fz.fw as Vector3).snapped(Vector3.ONE * 0.01), " pa=", snappedf(rad_to_deg(cam_pa), 0.1), " near=", cam.near, " fov=", snappedf(cam.fov, 0.1), " h=", snappedf(float(ships[0].h), 0.01), " air=", ships[0].air)
+	var a = clampf(cam_imp_e, 0.0, 1.0) * 0.75
+	if a < 0.01:
+		if cam_vig != null:
+			cam_vig.visible = false
+		return
+	if cam_vig == null or not is_instance_valid(cam_vig):
+		if not hud.has("layer") or not is_instance_valid(hud.layer):
+			return
+		cam_vig = ColorRect.new()
+		cam_vig.set_anchors_preset(Control.PRESET_FULL_RECT)
+		cam_vig.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var sh = Shader.new()
+		sh.code = "shader_type canvas_item;\nuniform float a = 0.;\nvoid fragment(){ vec2 d = (UV - .5) * vec2(1.3, 1.); float v = smoothstep(.25, .75, length(d)); COLOR = vec4(0., 0., 0., v * a); }"
+		var m = ShaderMaterial.new()
+		m.shader = sh
+		cam_vig.material = m
+		(hud.layer as CanvasLayer).add_child(cam_vig)
+		(hud.layer as CanvasLayer).move_child(cam_vig, 0)
+	cam_vig.visible = true
+	(cam_vig.material as ShaderMaterial).set_shader_parameter("a", a)
 
 
 func _slope_at(z: float) -> float:
@@ -25087,7 +25146,7 @@ func _camera_main(dt: float) -> void:
 	# und schwingt dann hoch, auf der Kuppe umgekehrt. Dadurch sieht man den Übergang, statt nur einer Geraden.
 	if state in ["race", "replay"] and absf(sa - cam_pa) < 1.2:
 		var ddt = minf(dt, 0.05)
-		cam_pv += (12.25 * (sa - cam_pa) - 2.0 * 0.8 * 3.5 * cam_pv) * ddt
+		cam_pv += (25.0 * (sa - cam_pa) - 2.0 * 1.0 * 5.0 * cam_pv) * ddt
 		cam_pa += cam_pv * ddt
 	else:
 		cam_pa = sa
@@ -25097,7 +25156,9 @@ func _camera_main(dt: float) -> void:
 		var hz = Vector3(fc.x, 0.0, fc.z)
 		if hz.length() > 0.05:
 			hz = hz.normalized()
-			var a2 = cam_pa - cam_sl * sk2
+			var pdz = cam_pa - sa
+			pdz = clampf(signf(pdz) * maxf(0.0, absf(pdz) - 0.05), -0.1, 0.1)   # kleine Wellen: kein Nicken; max ~6° Verzug, sonst schaut man in die Rampe
+			var a2 = sa + pdz - cam_sl * sk2
 			var fc2: Vector3 = (hz * cos(a2) + Vector3.UP * sin(a2)).normalized()
 			uc = (Quaternion(fc, fc2) * uc).normalized()
 			fc = fc2
@@ -25112,7 +25173,7 @@ func _camera_main(dt: float) -> void:
 	# in Kurven drückt die Fliehkraft sie nach außen und kippt sie leicht – in Steilkurven drückt es mehr nach unten
 	if state == "race" or state == "replay":
 		var gt2 = float(g.get("cmp", 0.0))
-		cam_svv += (90.0 * (gt2 - cam_sv) - 2.0 * 0.75 * 9.5 * cam_svv) * dt
+		cam_svv += (90.0 * (gt2 - cam_sv) - 2.0 * 1.0 * 9.5 * cam_svv) * dt
 		cam_sv = clampf(cam_sv + cam_svv * dt, -0.4, 0.7)
 		var f2 = T.frame(g.z + 3.0)
 		var turn = ((f2.fw as Vector3) - f.fw).dot(f.rr) / 3.0
@@ -25121,6 +25182,17 @@ func _camera_main(dt: float) -> void:
 		var bk = absf(T.bank(g.z))
 		ro += -uc * cam_sv * 1.6 - f.rr * cam_lg * 0.14 * (1.0 - 0.6 * minf(1.0, bk * 1.5)) - uc * absf(cam_lg) * 0.12 * minf(1.0, bk * 1.5)
 		ta += -uc * cam_sv * 0.5 - f.rr * cam_lg * 0.07
+		var ie = _imp_env(dt)
+		ro += -uc * ie * 0.5
+		ta += -uc * ie * 2.2
+		# nach Absacken/Aufprall: Kamera nie unter die Fahrbahn hinter dem Gleiter
+		var hb2 = (ro - (fbk.c as Vector3)).dot(fbk.uu)
+		if hb2 < 0.5:
+			ro += (fbk.uu as Vector3) * (0.5 - hb2)
+		var fcm = T.frame(g.z - 1.2)
+		var hb3 = (ro - (fcm.c as Vector3)).dot(fcm.uu)
+		if hb3 < 0.5:
+			ro += (fcm.uu as Vector3) * (0.5 - hb3)
 	# Countdown: Blick leicht nach oben, damit das riesige Start-Mädel ganz ins Bild passt
 	var lift = 0.0
 	if state == "count":
@@ -25167,11 +25239,15 @@ func _camera_main(dt: float) -> void:
 		var cl = cd.length()
 		if cl > 0.01:
 			var dn = cd / cl
-			var dl = clampf(cam_pa - sa, -0.3, 0.3) * 0.8
+			var dl = clampf(cam_pa - sa, -0.3, 0.3)
+			dl = clampf(signf(dl) * maxf(0.0, absf(dl) - 0.05) * 0.8, -0.1, 0.1)
 			var upp = (SU - dn * SU.dot(dn)).normalized()
 			ta = ro + (dn * cos(dl) + upp * sin(dl)) * cl
 		ro += -SU * cam_sv * 0.35 - f.rr * cam_lg * 0.06
 		ta += -SU * cam_sv * 0.8
+		var ie2 = cam_imp_e
+		ro += -SU * ie2 * 0.25
+		ta += -SU * ie2 * 2.6   # Kopf wird beim Aufprall hart nach unten gedrückt
 	if _ev("DCDBG") != "":
 		print("DC f=", Engine.get_process_frames(), " on=", not dcam.is_empty(), " ts=", Engine.time_scale, " shots=", shots.size(), " t=", (shots[0].t if shots.size() > 0 else -1), " drp=", (shots[0].get("drp", -1) if shots.size() > 0 else -1), " ckm=", ckm, " state=", state)
 	if not dcam.is_empty():
@@ -25241,6 +25317,10 @@ func _camera_main(dt: float) -> void:
 	# Einfedern: kurzer Ruck im Sichtfeld (zieht sich zusammen, als würde man in den Sitz gedrückt)
 	cam_fk = maxf(0.0, cam_fk - dt * 0.5)
 	cam.fov *= 1.0 - cam_fk
+	# Abfahrt: mit gesammeltem Schwung weitet sich das Blickfeld; Aufprall: kurz zusammengestaucht
+	if (state == "race" or state == "replay") and not ships.is_empty():
+		cam.fov *= 1.0 + 0.14 * clampf(float(ships[0].get("mom", 0.0)) / 0.45, 0.0, 1.0) - 0.07 * maxf(0.0, cam_imp_e)
+	_vig_step()
 	# Mond-Beschleuniger: das Bild zieht sich zusätzlich in die Länge
 	acc_v = move_toward(acc_v, 1.0 if (T.M and state == "race" and T.in_acc(g.z)) else 0.0, get_process_delta_time() * (3.0 if T.in_acc(g.z) else 1.2))
 	if acc_v > 0.001:
