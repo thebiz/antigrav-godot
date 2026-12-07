@@ -58,7 +58,7 @@ var bld_mm: MultiMesh
 var cam: Camera3D
 var ships: Array = []  # Zustand je Gleiter (Dictionary), [0] = du
 var state = "menu"
-var cfg = {"pads": 0, "ship": 0, "speed": 1.0, "gfx": 2, "glow": 0.5, "neon": 0.8, "vol": 0.9, "ai": 1.05, "look": 0, "res": 0.85, "fps": 1, "fpsv": 0, "cap": 0, "perf": 0, "pname": "", "tips": 1, "tseen": "", "live": 0, "comic": 1, "hud": 2, "ctrl": 1, "music": 0.6, "voice": 1.0, "vib": 1, "kcam": 0, "mcam": 1, "view": 0, "vmode": 0, "trk": 1, "tmega": 0, "fblur": 1, "osong": "", "osongn": "", "duck": 0.5, "sfx": 1.0, "dvoice": 0.5, "osongl": []}
+var cfg = {"pads": 0, "ship": 0, "speed": 1.0, "gfx": 2, "glow": 0.5, "neon": 0.8, "vol": 0.9, "ai": 1.05, "look": 0, "res": 0.85, "fps": 1, "fpsv": 0, "cap": 0, "perf": 0, "pname": "", "tips": 1, "tseen": "", "live": 0, "comic": 1, "hud": 2, "ctrl": 1, "music": 0.6, "voice": 1.0, "vib": 1, "kcam": 0, "mcam": 1, "view": 0, "vmode": 0, "trk": 1, "tmega": 0, "fblur": 1, "osong": "", "osongn": "", "duck": 0.5, "sfx": 1.0, "dvoice": 0.5, "osongl": [], "hvj": ""}
 var neon_mats = []  # [Material, Grundhelligkeit]
 var snd = {}
 var loops = {}
@@ -2565,6 +2565,7 @@ func _load_cfg() -> void:
 		for k in cfg.keys():
 			cfg[k] = c.get_value("s", k, cfg[k])
 	cfg.ship = clampi(int(cfg.ship), 0, SHIPS.size() - 1)
+	_hv_apply(str(cfg.get("hvj", "")))
 	cfg.gfx = clampi(int(cfg.gfx), 0, 2)
 	if int(cfg.get("fpsv", 0)) == 0:   # FPS-Anzeige einmalig einschalten (John), danach gilt der Schalter in den Einstellungen
 		cfg.fps = 1
@@ -10245,7 +10246,8 @@ const PROP_SPOTS = [[130.0, 0.9, "b"], [132.0, 1.4, "b"], [131.0, 0.3, "c"], [27
 	[452.0, 0.4, "c"], [453.0, 0.9, "b"], [470.0, -1.2, "c"], [471.5, -0.6, "b"], [500.0, 1.3, "b"], [600.0, -0.2, "c"], [601.0, 0.4, "c"], [646.0, -1.5, "b"]]
 const SHIELD_H = 2.6   # Höhe der Schutzröhre über der Fahrbahn
 # Schwebe-Physik nach Johns Prüfstand (Werte in Metern/Sekunden wie dort; 1 Spieleinheit = 3,33 m, 12 km/h je Einheit/s)
-const HV = {"grav": 30.0, "hover": 1.35, "range": 1.4, "freq": 4.8, "damp": 0.45, "pitchAir": 3.0, "pitchTgt": 0.0, "landBrake": 0.1, "thrust": 4.0, "airThrust": true}
+const HV_DEF = {"grav": 30.0, "hover": 1.35, "range": 1.4, "freq": 4.8, "damp": 0.45, "pitchAir": 3.0, "pitchTgt": 0.0, "landBrake": 0.1, "thrust": 4.0, "airThrust": true}
+var HV = HV_DEF.duplicate()   # aktuelle Werte – im Spiel per „Physics: paste values“ aus dem Prüfstand übernehmbar
 const HV_M = 3.333     # Meter je Spieleinheit
 const HV_HALF = 2.4    # Felder vorn/hinten, Meter von der Mitte
 const HV_I = 3.2       # Trägheit um die Querachse (m², Masse 1)
@@ -12302,6 +12304,27 @@ func _menu() -> void:
 		bvb.text = "Vibration: " + ("On" if int(cfg.vib) == 1 else "Off")
 		_vib(60, 0.8))
 	sp.add_child(bvb)
+	# Physik-Werte aus Johns Prüfstand (Seite „AntiGrav Physik-Prüfstand“ → „Werte kopieren“) direkt übernehmen
+	var bhv = _btn("Physics: paste values")
+	bhv.add_theme_font_size_override("font_size", 30)
+	bhv.pressed.connect(func():
+		var t = DisplayServer.clipboard_get()
+		var n = _hv_apply(t)
+		if n > 0:
+			cfg.hvj = JSON.stringify(HV)
+			_save_cfg()
+			_toast("Physik übernommen (%d Werte)" % n)
+		else:
+			_toast("Keine Physik-Werte in der Zwischenablage"))
+	sp.add_child(bhv)
+	var bhv0 = _btn("Physics: default values")
+	bhv0.add_theme_font_size_override("font_size", 30)
+	bhv0.pressed.connect(func():
+		HV = HV_DEF.duplicate()
+		cfg.hvj = ""
+		_save_cfg()
+		_toast("Physik: Standardwerte"))
+	sp.add_child(bhv0)
 	var bkc = _btn("Kill cam: " + ("On" if int(cfg.get("kcam", 0)) == 1 else "Off"))
 	bkc.add_theme_font_size_override("font_size", 30)
 	bkc.pressed.connect(func():
@@ -25028,6 +25051,28 @@ func _vig_step() -> void:
 		(hud.layer as CanvasLayer).move_child(cam_vig, 0)
 	cam_vig.visible = true
 	(cam_vig.material as ShaderMaterial).set_shader_parameter("a", a)
+
+
+# Physik-Werte aus Text übernehmen (z. B. „AntiGrav Physik · Große Schanze {…}“) – liefert die Zahl übernommener Werte
+func _hv_apply(t: String) -> int:
+	HV = HV_DEF.duplicate()
+	var a = t.find("{")
+	var b = t.rfind("}")
+	if a < 0 or b <= a:
+		return 0
+	var d = JSON.parse_string(t.substr(a, b - a + 1))
+	if not (d is Dictionary):
+		return 0
+	var lim = {"grav": [0.5, 60.0], "hover": [0.2, 4.0], "range": [1.05, 8.0], "freq": [0.3, 10.0], "damp": [0.02, 3.0], "pitchAir": [0.0, 20.0], "pitchTgt": [0.0, 1.0], "landBrake": [0.0, 1.0], "thrust": [0.1, 8.0]}
+	var n = 0
+	for key in lim.keys():
+		if d.has(key) and (d[key] is float or d[key] is int):
+			HV[key] = clampf(float(d[key]), float(lim[key][0]), float(lim[key][1]))
+			n += 1
+	if d.has("airThrust") and d.airThrust is bool:
+		HV.airThrust = d.airThrust
+		n += 1
+	return n
 
 
 # Schwebe-Physik (Johns Prüfstand, ins Spiel übertragen): zwei Antigrav-Felder vorn und hinten tragen den Gleiter.
