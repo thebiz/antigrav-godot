@@ -10245,7 +10245,7 @@ const PROP_SPOTS = [[130.0, 0.9, "b"], [132.0, 1.4, "b"], [131.0, 0.3, "c"], [27
 	[452.0, 0.4, "c"], [453.0, 0.9, "b"], [470.0, -1.2, "c"], [471.5, -0.6, "b"], [500.0, 1.3, "b"], [600.0, -0.2, "c"], [601.0, 0.4, "c"], [646.0, -1.5, "b"]]
 const SHIELD_H = 2.6   # Höhe der Schutzröhre über der Fahrbahn
 # Schwebe-Physik nach Johns Prüfstand (Werte in Metern/Sekunden wie dort; 1 Spieleinheit = 3,33 m, 12 km/h je Einheit/s)
-const HV = {"grav": 30.0, "hover": 1.35, "range": 1.4, "freq": 4.8, "damp": 0.45, "pitchAir": 1.5, "pitchTgt": 0.15, "landBrake": 0.4, "thrust": 4.0, "airThrust": true}
+const HV = {"grav": 30.0, "hover": 1.35, "range": 1.4, "freq": 4.8, "damp": 0.45, "pitchAir": 3.0, "pitchTgt": 0.0, "landBrake": 0.1, "thrust": 4.0, "airThrust": true}
 const HV_M = 3.333     # Meter je Spieleinheit
 const HV_HALF = 2.4    # Felder vorn/hinten, Meter von der Mitte
 const HV_I = 3.2       # Trägheit um die Querachse (m², Masse 1)
