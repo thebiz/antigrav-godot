@@ -1055,6 +1055,7 @@ func _credits_list() -> Array:
 	c.append(["Voices & sound effects\nElevenLabs", false])
 	c.append(["Textures\nambientCG (CC0)", false])
 	c.append(["Earth maps\nSolar System Scope, CC BY 4.0", false])
+	c.append(["Hover physics inspired by\nNeon Velocity · Joakim Eriksson (MIT)  ·  Vector Rush · ToBeWin (MIT)", false])
 	c.append(["Made with Godot Engine\nprogrammed together with Claude (Anthropic)", false])
 	c.append([LOGO_TXT, true])
 	return c
@@ -2416,6 +2417,13 @@ const FXS = {
 		["len", "Length", 0.2, 6.0, 1.0], ["boost", "Extra with boost", 0.0, 8.0, 1.0]],
 	"pillar": [["speed", "Ring speed", 0.0, 6.0, 1.0], ["size", "Ring size", 0.3, 5.0, 1.0], ["glow", "Ring glow", 0.0, 10.0, 1.0], ["squash", "Rubber squash", 0.0, 6.0, 1.0],
 		["soft", "Soft bounce", 0.0, 2.0, 1.0], ["beam", "Pillar light", 0.0, 10.0, 1.0], ["hitw", "Hit width", 0.2, 1.0, 0.5]],
+	"phys": [["model", "Vorlage: 0 = Neon Velocity (schwebt), 1 = Vector Rush (klebt) – lädt deren Werte", 0.0, 1.0, 0.0],
+		["hover", "Schwebehöhe (m)", 0.3, 3.0, 1.3], ["spring", "Federkraft (m/s² je m Abweichung)", 10.0, 300.0, 90.0], ["damp", "Dämpfung", 0.0, 40.0, 14.0],
+		["range", "Feldreichweite (m) – darüber fliegt er", 1.0, 10.0, 3.2], ["pull", "Track Pull: Haftung nach unten (m/s²) – mehr = klebt, weniger = springt", 0.0, 150.0, 14.0],
+		["grav", "Schwerkraft (m/s²)", 1.6, 60.0, 30.0], ["align", "Nase folgt der Strecke am Boden (Tempo)", 0.5, 30.0, 7.0],
+		["alignAir", "Nase folgt der Strecke in der Luft (Tempo)", 0.2, 15.0, 2.0], ["airPitch", "Nase in der Luft nach Flugbahn (0 = flach)", 0.0, 1.5, 0.7],
+		["maxPitch", "Max. Nasenwinkel (°) – gilt für alles zusammen", 0.0, 40.0, 26.0], ["gasNose", "Nase hoch beim Gasgeben (°)", 0.0, 10.0, 1.0],
+		["bank", "Kurvenneigung (1 = 45° bei vollem Einschlag)", 0.0, 3.0, 0.7], ["bob", "Wippen beim Schweben (m)", 0.0, 0.3, 0.0]],
 	"ship": [["height", "Hover height", 0.2, 8.0, 1.0], ["bob", "Hover bob", 0.0, 10.0, 1.0], ["pitch", "Nose pitch", 0.0, 8.0, 1.0],
 		["wobble", "Spring wobble", 0.0, 8.0, 0.0], ["stiff", "Spring stiffness", 0.2, 5.0, 1.0],
 		["trim", "Nose trim (down +)", -1.0, 1.0, 0.0], ["rdots", "Rear rival dots range (0 = off)", 0.0, 40.0, 15.0],
@@ -2565,7 +2573,6 @@ func _load_cfg() -> void:
 		for k in cfg.keys():
 			cfg[k] = c.get_value("s", k, cfg[k])
 	cfg.ship = clampi(int(cfg.ship), 0, SHIPS.size() - 1)
-	_hv_apply(str(cfg.get("hvj", "")))
 	cfg.gfx = clampi(int(cfg.gfx), 0, 2)
 	if int(cfg.get("fpsv", 0)) == 0:   # FPS-Anzeige einmalig einschalten (John), danach gilt der Schalter in den Einstellungen
 		cfg.fps = 1
@@ -10245,12 +10252,7 @@ const PROP_SPOTS = [[130.0, 0.9, "b"], [132.0, 1.4, "b"], [131.0, 0.3, "c"], [27
 	[290.0, 0.2, "b"], [312.0, -0.6, "c"], [313.5, 0.0, "c"], [315.0, 0.6, "c"], [338.0, 1.7, "b"], [398.0, -1.4, "b"], [399.5, -0.8, "c"],
 	[452.0, 0.4, "c"], [453.0, 0.9, "b"], [470.0, -1.2, "c"], [471.5, -0.6, "b"], [500.0, 1.3, "b"], [600.0, -0.2, "c"], [601.0, 0.4, "c"], [646.0, -1.5, "b"]]
 const SHIELD_H = 2.6   # Höhe der Schutzröhre über der Fahrbahn
-# Schwebe-Physik nach Johns Prüfstand (Werte in Metern/Sekunden wie dort; 1 Spieleinheit = 3,33 m, 12 km/h je Einheit/s)
-const HV_DEF = {"grav": 30.0, "hover": 1.35, "range": 1.4, "freq": 4.8, "damp": 0.45, "pitchAir": 3.0, "pitchTgt": 0.0, "landBrake": 0.1, "thrust": 4.0, "airThrust": true}
-var HV = HV_DEF.duplicate()   # aktuelle Werte – im Spiel per „Physics: paste values“ aus dem Prüfstand übernehmbar
-const HV_M = 3.333     # Meter je Spieleinheit
-const HV_HALF = 2.4    # Felder vorn/hinten, Meter von der Mitte
-const HV_I = 3.2       # Trägheit um die Querachse (m², Masse 1)
+const HV_M = 3.333     # Meter je Spieleinheit (12 km/h je Einheit/s)
 var props = []
 var props0 = []
 var prop_res = {}
@@ -12304,27 +12306,6 @@ func _menu() -> void:
 		bvb.text = "Vibration: " + ("On" if int(cfg.vib) == 1 else "Off")
 		_vib(60, 0.8))
 	sp.add_child(bvb)
-	# Physik-Werte aus Johns Prüfstand (Seite „AntiGrav Physik-Prüfstand“ → „Werte kopieren“) direkt übernehmen
-	var bhv = _btn("Physics: paste values")
-	bhv.add_theme_font_size_override("font_size", 30)
-	bhv.pressed.connect(func():
-		var t = DisplayServer.clipboard_get()
-		var n = _hv_apply(t)
-		if n > 0:
-			cfg.hvj = JSON.stringify(HV)
-			_save_cfg()
-			_toast("Physik übernommen (%d Werte)" % n)
-		else:
-			_toast("Keine Physik-Werte in der Zwischenablage"))
-	sp.add_child(bhv)
-	var bhv0 = _btn("Physics: default values")
-	bhv0.add_theme_font_size_override("font_size", 30)
-	bhv0.pressed.connect(func():
-		HV = HV_DEF.duplicate()
-		cfg.hvj = ""
-		_save_cfg()
-		_toast("Physik: Standardwerte"))
-	sp.add_child(bhv0)
 	var bkc = _btn("Kill cam: " + ("On" if int(cfg.get("kcam", 0)) == 1 else "Off"))
 	bkc.add_theme_font_size_override("font_size", 30)
 	bkc.pressed.connect(func():
@@ -16340,7 +16321,7 @@ func _live_answer(c: StreamPeerTCP, path: String, body := PackedByteArray()) -> 
 		for it in LIVE_CFG:
 			gits.append({"k": it[0], "n": it[1], "lo": it[2], "hi": it[3], "d": it[4], "v": float(cfg[it[0]]), "i": "", "m": []})
 		tabs.append({"g": "cfg", "n": "Game", "it": gits})
-		for t in [["view", "View"], ["steer", "Steering"]] + FXT:
+		for t in [["phys", "Fahrphysik"], ["view", "View"], ["steer", "Steering"]] + FXT:
 			var its = []
 			for it in FXS[t[0]]:
 				its.append({"k": it[0], "n": it[1], "lo": it[2], "hi": it[3], "d": it[4], "v": float(fx[t[0]][it[0]]), "i": FX_INFO.get(t[0] + "." + it[0], ""), "m": []})
@@ -16452,7 +16433,7 @@ func _backup_restore(txt: String) -> bool:
 
 # Vorschau am Handy: passende FX-Lab-Ansicht zum Reiter öffnen
 func _live_view(t: String) -> void:
-	if not FXS.has(t) or t in ["view", "steer"] or state == "kill" or state == "replay":
+	if not FXS.has(t) or t in ["view", "steer", "phys"] or state == "kill" or state == "replay":
 		return
 	if state != "lab":
 		_settings_close_all()
@@ -16495,6 +16476,8 @@ func _live_fire(t: String, sup: bool, mega: bool) -> void:
 # nach einer Regleränderung (FX Lab oder PC): Wirkung sofort sichtbar machen
 func _fx_changed(t: String, key: String) -> void:
 	fx_ver += 1
+	if t == "phys" and key == "model":
+		_phys_preset(int(round(float(fx.phys.model))))
 	if t == "env":
 		if key in ["city", "dens", "bh", "bw", "bd"]:
 			_city_fill()
@@ -19597,10 +19580,6 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 		s.mom = float(s.get("mom", 0.0)) * exp(-dt / 3.0)
 	s.grav = 1.0 + float(s.mom)
 	s.spd *= s.grav
-	# Landebremse der Schwebe-Physik: harter Aufsetzer kostet Tempo, danach zieht der Schub es wieder hoch
-	if float(s.get("slb", 1.0)) < 1.0:
-		s.slb = minf(1.0, float(s.slb) + float(HV.thrust) * 9.81 / HV_M / maxf(4.0, base_spd) * dt)
-		s.spd *= float(s.slb)
 	# Last am Talboden / Leichtigkeit auf der Kuppe: Krümmung der Fahrbahn nach oben × Tempo² (in „g“, ~1 = deutlich)
 	var kv = (_slope_at(s.z + 1.5) - _slope_at(s.z - 1.5)) / 3.0
 	# Tempo geht nur einfach ein (nicht im Quadrat): sonst wäre bei 500 km/h jede kleine Welle ein harter Schlag
@@ -22298,8 +22277,8 @@ func _pose_all(dt: float) -> void:
 			# zieht das Schiff kräftig zur Seite, legt es sich deutlich hinein; fährt es gerade, richtet es sich auf
 			var vl = s.spd * sin(s.vpsi)
 			# bei 100 %: voll eingelenkt rund 45°, wie ein Motorrad in der Kurve (Regler bis 300 % → bis ~70°)
-			var tr = clampf(0.8 * float(fx.steer.bank) * clampf(0.6 * s.u + 0.6 * clampf(absf(s.u) * 2.0, 0.2, 1.0) * clampf(vl / 4.0, -1.0, 1.0), -1.0, 1.0), -1.2, 1.2)
-			var tp = clampf((s.pacc * 0.006 + s.boost * 0.035) * float(SX.pitch) * (float(fx.view.get("nose", 1.0)) if is_same(s, ships[0]) else 1.0), -0.35, 0.35)
+			var tr = clampf(0.8 * float(fx.phys.bank) * clampf(0.6 * s.u + 0.6 * clampf(absf(s.u) * 2.0, 0.2, 1.0) * clampf(vl / 4.0, -1.0, 1.0), -1.0, 1.0), -1.2, 1.2)
+			var tp = deg_to_rad(float(fx.phys.gasNose)) * clampf(s.pacc * 0.15 + s.boost, -1.0, 1.5)   # Nase beim Gasgeben (Fahrphysik)
 			var nsub = maxi(1, int(ceil(dt * om * maxf(1.0, float(fx.steer.recover)) / 0.25)))
 			var sdt = dt / nsub
 			for _i in range(nsub):
@@ -22334,7 +22313,9 @@ func _pose_all(dt: float) -> void:
 			BB = Basis(BB.z.normalized(), hr) * BB
 		nd.global_transform = Transform3D(BB, pos)
 		# Nase hoch beim Gasgeben; „Nose trim“ kippt die ganze Grundhaltung nach vorn (Nase Richtung Boden)
-		var pitch_t = -float(s.get("pit", 0.0)) + float(SX.trim) * 0.25 - float(s.get("pa", 0.0))   # Nase aus der Schwebe-Physik (+ = hoch)
+		var pitch_t = -float(s.get("pit", 0.0)) + float(SX.trim) * 0.25 - float(s.get("pav", 0.0))   # Nase aus der Fahrphysik (+ = hoch)
+		var mpt = deg_to_rad(float(fx.phys.maxPitch))
+		pitch_t = clampf(pitch_t, -mpt - absf(float(SX.trim) * 0.25), mpt + absf(float(SX.trim) * 0.25))   # Grenze für die ganze Nase
 		if absf(pitch_t) > 0.0001:
 			nd.rotate_object_local(Vector3(1, 0, 0), pitch_t)
 		_dmg_fx_step(s, nd)
@@ -25053,135 +25034,102 @@ func _vig_step() -> void:
 	(cam_vig.material as ShaderMaterial).set_shader_parameter("a", a)
 
 
-# Physik-Werte aus Text übernehmen (z. B. „AntiGrav Physik · Große Schanze {…}“) – liefert die Zahl übernommener Werte
-func _hv_apply(t: String) -> int:
-	HV = HV_DEF.duplicate()
-	var a = t.find("{")
-	var b = t.rfind("}")
-	if a < 0 or b <= a:
-		return 0
-	var d = JSON.parse_string(t.substr(a, b - a + 1))
-	if not (d is Dictionary):
-		return 0
-	var lim = {"grav": [0.5, 60.0], "hover": [0.2, 4.0], "range": [1.05, 8.0], "freq": [0.3, 10.0], "damp": [0.02, 3.0], "pitchAir": [0.0, 20.0], "pitchTgt": [0.0, 1.0], "landBrake": [0.0, 1.0], "thrust": [0.1, 8.0]}
-	var n = 0
-	for key in lim.keys():
-		if d.has(key) and (d[key] is float or d[key] is int):
-			HV[key] = clampf(float(d[key]), float(lim[key][0]), float(lim[key][1]))
-			n += 1
-	if d.has("airThrust") and d.airThrust is bool:
-		HV.airThrust = d.airThrust
-		n += 1
-	return n
+# Fahrphysik-Vorlagen (John wählt im Live-Reiter „Fahrphysik“): lädt die Grundwerte der Vorlage, danach feilt er daran.
+# Neon Velocity: schwebt auf einem Feld, Track Pull hält ihn bei Wellen unten, an scharfen Kuppen hebt er ab.
+# Vector Rush: klebt fest auf der Strecke, wippt nur leicht, legt sich nach der Querbewegung in die Kurve.
+const PHYS_PRESETS = [
+	{"model": 0.0, "hover": 1.3, "spring": 90.0, "damp": 14.0, "range": 3.2, "pull": 14.0, "grav": 30.0, "align": 7.0, "alignAir": 2.0, "airPitch": 0.7, "maxPitch": 26.0, "gasNose": 1.0, "bank": 0.7, "bob": 0.0},
+	{"model": 1.0, "hover": 1.3, "spring": 90.0, "damp": 14.0, "range": 3.2, "pull": 14.0, "grav": 30.0, "align": 7.0, "alignAir": 2.0, "airPitch": 0.0, "maxPitch": 20.0, "gasNose": 0.0, "bank": 0.45, "bob": 0.045}]
+func _phys_preset(m: int) -> void:
+	var pr: Dictionary = PHYS_PRESETS[clampi(m, 0, PHYS_PRESETS.size() - 1)]
+	for k in pr.keys():
+		fx.phys[k] = pr[k]
+	_fx_save()
 
 
-# Schwebe-Physik (Johns Prüfstand, ins Spiel übertragen): zwei Antigrav-Felder vorn und hinten tragen den Gleiter.
-# Höhe h und Nasenwinkel pa sind echte Größen mit Schwerkraft, Federung, Dämpfung und Fliehkraft der Strecke:
-# im Tal wird er hineingedrückt, auf der Kuppe hebt er ab, in der Luft richten Lagedüsen die Nase, beim Aufsetzen
-# federt er, harte Aufsetzer kosten Tempo. Er bleibt dabei auf seiner Strecke (keine Flüge in Tunnel oder Decken);
-# die Schutzröhre begrenzt die Höhe wie bisher.
+# Schwebe-Physik nach der Vorlage (eigene Umsetzung, Idee aus Neon Velocity von Joakim Eriksson, MIT-Lizenz).
+# Höhe h über der Fahrbahn: ein Feder-Dämpfer-Feld drückt so stark wie nötig nach oben, zieht aber nur mit
+# Schwerkraft + Track Pull nach unten. Fällt die Strecke schneller weg (Kuppe bei Tempo), fliegt er.
+# Die Nase folgt der Strecke (am Boden schnell, in der Luft langsam), in der Luft hebt/senkt sie sich nach der
+# Flugbahn – alles zusammen nie mehr als „Max. Nasenwinkel“.
 func _hover_phys(s: Dictionary, dt: float, is_p: bool, racing: bool) -> void:
 	if s.out or (s.air and not s.get("hv", false)) or state == "replay":
 		if s.out:
 			s.pa = 0.0
-			s.pw = 0.0
 		return
+	var P: Dictionary = fx.phys
 	var M = HV_M
-	var g = float(HV.grav) / M
-	var hov = float(HV.hover) / M
-	var rng = hov * float(HV.range)
-	var om = TAU * float(HV.freq)
-	var k = 0.5 * om * om
-	var c = 2.0 * float(HV.damp) * sqrt(k * 0.5)
-	var half = HV_HALF / M
-	var iu = HV_I / (M * M)
+	if int(round(float(P.model))) == 1:
+		# Vector Rush: fest auf der Strecke, nur leichtes Wippen
+		s.h = float(P.bob) / M * sin(race_t * 8.0 + float(s.get("idx", 0)) * 1.7)
+		s.vy = 0.0
+		s.pa = 0.0
+		s.air = false
+		s.hv = false
+		return
+	var hov = float(P.hover) / M
+	var rng = maxf(float(P.range), float(P.hover) + 0.05) / M
+	var k = float(P.spring)
+	var c = float(P.damp)
+	var g = float(P.grav) / M
+	var pull = float(P.pull) / M
 	var f0 = T.frame(s.z)
 	var uu: Vector3 = f0.uu
-	var c0: Vector3 = f0.c
-	# Fahrbahn unter Nase/Heck relativ zur Tangentialebene (Kanten, Rampenfuß)
-	var dnN = ((T.frame(s.z + half).c as Vector3) - c0).dot(uu)
-	var dnT = ((T.frame(s.z - half).c as Vector3) - c0).dot(uu)
 	var th0 = asin(clampf(float(f0.fw.y), -0.999, 0.999))
 	var kap = (_slope_at(s.z + 0.5) - _slope_at(s.z - 0.5)) / maxf(0.2, cos(th0))   # Krümmung nach oben (rad je Einheit)
 	var v = float(s.spd)
-	var gn = g * clampf(uu.y, 0.0, 1.0)
-	var n = 4
-	var h = float(s.h)
+	var h = float(s.h) - float(P.hover) * 0.0
 	var vy = float(s.vy)
 	var pa = float(s.get("pa", 0.0))
-	var pw = float(s.get("pw", 0.0))
 	var was_air = s.get("hv", false) and s.air
 	var air = false
-	var hard = 0.0
+	var n = 3
 	var sd = dt / n
-	var dprev: Array = s.get("hvd", [])
 	for i in n:
-		var dN = hov + h + half * sin(pa) - dnN
-		var dT = hov + h - half * sin(pa) - dnT
-		var vN = vy + half * cos(pa) * pw
-		var vT = vy - half * cos(pa) * pw
-		var fN = 0.0
-		var fT = 0.0
-		var cnt = 0
-		if dN < rng:
-			fN = maxf(0.0, k * (hov - dN) * ((rng - dN) / (rng - hov) if dN > hov else 1.0) - c * vN)
-			cnt += 1
-		if dT < rng:
-			fT = maxf(0.0, k * (hov - dT) * ((rng - dT) / (rng - hov) if dT > hov else 1.0) - c * vT)
-			cnt += 1
-		if dN < 0.0:
-			fN += 60.0 * (-dN) - 6.0 * minf(0.0, vN)
-			hard = maxf(hard, -vN)
-		if dT < 0.0:
-			fT += 60.0 * (-dT) - 6.0 * minf(0.0, vT)
-			hard = maxf(hard, -vT)
-		air = cnt == 0
-		var ah = (fN + fT) * cos(pa) - gn - kap * v * v
-		var al = half * cos(pa) * (fN - fT) / iu
-		if air:
-			var tgt = float(HV.pitchTgt) * atan2(vy, maxf(1.0, v))
-			al += (-float(HV.pitchAir) * 4.0 * (pa - tgt) - float(HV.pitchAir) * 1.6 * pw) / HV_I
+		var d = hov + h
+		air = d > rng
+		var a = 0.0
+		if not air:
+			var lift = k * (hov - d) - c * vy
+			a = maxf(lift, -(g + pull))
 		else:
-			al += -1.2 * pw / HV_I
-		vy += ah * sd
-		pw += al * sd
+			a = -g * clampf(uu.y, 0.0, 1.0)
+		a -= kap * v * v   # Fliehkraft der Strecke: Tal drückt ins Feld, Kuppe hebt an
+		vy += a * sd
 		h += vy * sd
-		pa += pw * sd - kap * v * sd   # Fahrbahn dreht sich unter ihm weg, die Nase behält ihre Richtung
-		pa = clampf(pa, -1.2, 1.2)
-	# Schutzröhre/Tunnel begrenzen nach oben (wie bisher), nach unten nie unter die Fahrbahn
-	if h < -hov:
-		h = -hov
-		vy = maxf(vy, 0.0)
+		if hov + h < 0.05 * hov:
+			# setzt auf: nicht unter die Fahrbahn
+			h = -0.95 * hov
+			vy = maxf(vy, 0.0)
+		# Nase: die Strecke dreht sich unter ihm weg, er richtet sich nach (am Boden schnell, in der Luft langsam)
+		pa -= kap * v * sd
+		pa -= pa * minf((float(P.alignAir) if air else float(P.align)) * sd, 1.0)
 	s.h = h
 	s.vy = vy
 	s.pa = pa
-	s.pw = pw
 	s.air = air
 	s.hv = air
+	var mp = deg_to_rad(float(P.maxPitch))
+	var vis = pa + (clampf(atan2(vy, maxf(1.0, v)) * float(P.airPitch), -mp, mp) if air else 0.0)
+	s.pav = clampf(vis, -mp, mp)
 	if air:
 		s.hvT = float(s.get("hvT", 0.0)) + dt
 	elif was_air:
-		# Aufsetzen: harter Aufsetzer kostet Tempo (Landebremse), Rückmeldung je nach Wucht
 		var imp = maxf(0.0, -vy) * M
-		var air_t = float(s.get("hvT", 0.0))
+		var at = float(s.get("hvT", 0.0))
 		s.hvT = 0.0
-		if air_t > 0.08:
-			var b = minf(1.0, imp / 25.0) * float(HV.landBrake)
-			s.slb = minf(float(s.get("slb", 1.0)), 1.0 - b)
-			if is_p and racing and imp > 3.0:
-				_snd("land", linear_to_db(clampf(imp / 20.0, 0.25, 1.0)) + 2.0, randf_range(0.8, 0.95))
-				shake = maxf(shake, clampf(imp / 30.0, 0.1, 0.9))
-				_vib(int(clampf(imp * 8.0, 40.0, 220.0)), clampf(imp / 20.0, 0.3, 1.0))
-	if hard * M > 6.0 and is_p and racing and race_t - float(s.get("hvS", -9.0)) > 0.4 and is_instance_valid(s.node):
-		# setzt mit dem Rumpf auf: Funken und Schrammen
-		s.hvS = race_t
-		_fx_res()
-		var bp: Vector3 = (s.node as Node3D).global_position
-		_burst(bp - Vector3(0, 0.12, 0), fxr.spark, int(clampf(hard * M, 10.0, 30.0)), 0.5, 2.5, 7.0, 75.0, Vector3(0, -9, 0), 0.6, 0.5, 1.0,
-			_ramp([[0.0, Color(9, 6, 2.5, 1)], [0.6, Color(4, 1.2, 0.2, 1)], [1.0, Color(1, 0.2, 0.05, 0)]]), null, true, false, 0.3)
-		_snd("crash_scrape", -8.0, randf_range(0.9, 1.1))
+		if is_p and racing and at > 0.2 and imp > 4.0:
+			_snd("land", linear_to_db(clampf(imp / 25.0, 0.25, 1.0)) + 2.0, randf_range(0.8, 0.95))
+			shake = maxf(shake, clampf(imp / 40.0, 0.1, 0.8))
+			_vib(int(clampf(imp * 7.0, 40.0, 220.0)), clampf(imp / 25.0, 0.3, 1.0))
+			if imp > 27.0 and is_instance_valid(s.node):
+				_fx_res()
+				var bp: Vector3 = (s.node as Node3D).global_position
+				_burst(bp - Vector3(0, 0.12, 0), fxr.spark, int(clampf(imp, 12.0, 34.0)), 0.5, 2.5, 7.0, 75.0, Vector3(0, -9, 0), 0.6, 0.5, 1.0,
+					_ramp([[0.0, Color(9, 6, 2.5, 1)], [0.6, Color(4, 1.2, 0.2, 1)], [1.0, Color(1, 0.2, 0.05, 0)]]), null, true, false, 0.3)
+				_snd("crash_scrape", -8.0, randf_range(0.9, 1.1))
 	if is_p and _ev("HVDBG") != "" and Engine.get_process_frames() % 6 == 0:
-		print("HV t=", snappedf(race_t, 0.1), " z=", snappedf(s.z, 0.1), " h=", snappedf(h * M, 0.01), "m vy=", snappedf(vy * M, 0.1), " pa=", snappedf(rad_to_deg(pa), 0.1), " air=", air, " kap=", snappedf(kap, 0.0001), " v=", snappedf(v * 12.0, 1.0), "kmh slb=", snappedf(float(s.get("slb", 1.0)), 0.01))
+		print("HV t=", snappedf(race_t, 0.1), " z=", snappedf(s.z, 0.1), " h=", snappedf(h * M, 0.01), "m vy=", snappedf(vy * M, 0.1), " pa=", snappedf(rad_to_deg(float(s.pav)), 0.1), " air=", air, " kap=", snappedf(kap, 0.0001), " v=", snappedf(v * 12.0, 1.0), "kmh")
 
 
 func _slope_at(z: float) -> float:
