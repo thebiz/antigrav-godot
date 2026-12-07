@@ -25128,30 +25128,84 @@ func _pp_open(on: bool) -> void:
 	sc.add_child(vb)
 	pp.rows = []
 	for r in PP_ROWS:
-		var row = HBoxContainer.new()
-		row.add_theme_constant_override("separation", 8)
-		vb.add_child(row)
+		var rb = VBoxContainer.new()
+		rb.add_theme_constant_override("separation", 2)
+		vb.add_child(rb)
 		var tl = Label.new()
 		tl.add_theme_font_size_override("font_size", 21)
-		tl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		row.add_child(tl)
+		rb.add_child(tl)
+		var row = HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		rb.add_child(row)
 		var bm = _btn("−")
-		bm.custom_minimum_size = Vector2(88, 72)
+		bm.custom_minimum_size = Vector2(80, 68)
 		row.add_child(bm)
+		var sl = _pp_slider(r)
+		row.add_child(sl)
 		var vl = Label.new()
-		vl.custom_minimum_size = Vector2(120, 0)
+		vl.custom_minimum_size = Vector2(116, 0)
 		vl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		vl.add_theme_font_size_override("font_size", 26)
+		vl.add_theme_font_size_override("font_size", 25)
 		row.add_child(vl)
 		var bp = _btn("+")
-		bp.custom_minimum_size = Vector2(88, 72)
+		bp.custom_minimum_size = Vector2(80, 68)
 		row.add_child(bp)
 		var rr = r
 		bm.pressed.connect(func(): _pp_step(rr, -1.0))
 		bp.pressed.connect(func(): _pp_step(rr, 1.0))
-		pp.rows.append([r, tl, vl])
+		pp.rows.append([r, tl, vl, sl])
 	_pp_vals()
+
+
+# Sicherer Schieberegler (John): nur der Knopf selbst zieht; ein Tipp auf die Spur daneben rückt nur einen Schritt
+# in diese Richtung – beim Scrollen kann nichts verspringen. Ziehen am Knopf verhindert das Scrollen.
+func _pp_slider(r: Array) -> Control:
+	var c = Control.new()
+	c.custom_minimum_size = Vector2(0, 68)
+	c.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	c.mouse_filter = Control.MOUSE_FILTER_PASS
+	var lo = 0.0
+	var hi = 1.0
+	for it in FXS.phys:
+		if it[0] == r[0]:
+			lo = float(it[2])
+			hi = float(it[3])
+	var st = {"drag": false, "v0": 0.0}
+	var kx = func() -> float:
+		var f = clampf((float(fx.phys[r[0]]) - lo) / maxf(1e-6, hi - lo), 0.0, 1.0)
+		return 22.0 + f * (c.size.x - 44.0)
+	c.draw.connect(func():
+		var y = c.size.y * 0.5
+		c.draw_line(Vector2(22, y), Vector2(c.size.x - 22, y), Color(1, 1, 1, 0.25), 8.0)
+		var x: float = kx.call()
+		c.draw_line(Vector2(22, y), Vector2(x, y), Color(1.0, 0.55, 0.15, 0.8), 8.0)
+		c.draw_circle(Vector2(x, y), 22.0 if st.drag else 18.0, Color(1.0, 0.75, 0.45) if st.drag else Color(0.95, 0.95, 0.95)))
+	c.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventMouseButton and ev.button_index == MOUSE_BUTTON_LEFT:
+			if ev.pressed:
+				var x: float = kx.call()
+				if absf(ev.position.x - x) < 44.0:
+					st.drag = true
+					st.v0 = float(fx.phys[r[0]])
+					c.accept_event()
+				else:
+					_pp_step(r, signf(ev.position.x - x))
+				c.queue_redraw()
+			elif st.drag:
+				st.drag = false
+				var v = float(fx.phys[r[0]])
+				if absf(v - float(st.v0)) > 0.0001:
+					pp.undo.append([r[0], st.v0])
+				live_sv = 0.8
+				_fx_save()
+				c.queue_redraw()
+		elif ev is InputEventMouseMotion and st.drag:
+			var f = clampf((ev.position.x - 22.0) / maxf(1.0, c.size.x - 44.0), 0.0, 1.0)
+			fx.phys[r[0]] = clampf(snappedf(lo + f * (hi - lo), float(r[2])), lo, hi)
+			_pp_vals()
+			c.accept_event())
+	return c
 
 
 func _pp_step(r: Array, sg: float) -> void:
@@ -25186,6 +25240,8 @@ func _pp_vals() -> void:
 		var v0 = float(pp.start.get(k, v))
 		(e[1] as Label).text = str(r[1]) + ("" if absf(v - v0) < 0.0001 else "   (vorher " + _pp_fmt(k, v0, float(r[2])) + ")")
 		(e[2] as Label).text = _pp_fmt(k, v, float(r[2])) + str(r[3])
+		if e.size() > 3:
+			(e[3] as Control).queue_redraw()
 		# bei Vector Rush wirken die Schwebe-Werte nicht – ausgegraut
 		var hv = k in ["pull", "spring", "damp", "hover", "range", "grav", "align", "alignAir", "airPitch"]
 		(e[1] as Label).modulate.a = 0.4 if (m == 1 and hv) else 1.0
