@@ -12836,6 +12836,8 @@ func _input(ev: InputEvent) -> void:
 				elif absf(dx) < 25.0 and dy < 25.0:
 					board_man = (_board_page() + 1) % 4
 				board_sw = Vector2(-9, -9)
+		if ev.pressed and _pp_hit(ev.position):
+			return   # Fahrphysik-Leiste: Tipps dort lenken nicht
 		if ev.pressed:
 			if state == "kill":
 				if kco.has("skip") and (kco.skip as Control).get_global_rect().grow(40).has_point(ev.position):
@@ -25040,6 +25042,159 @@ func _vig_step() -> void:
 const PHYS_PRESETS = [
 	{"model": 0.0, "hover": 1.3, "spring": 90.0, "damp": 14.0, "range": 3.2, "pull": 14.0, "grav": 30.0, "align": 7.0, "alignAir": 2.0, "airPitch": 0.7, "maxPitch": 26.0, "gasNose": 1.0, "bank": 0.7, "bob": 0.0},
 	{"model": 1.0, "hover": 1.3, "spring": 90.0, "damp": 14.0, "range": 3.2, "pull": 14.0, "grav": 30.0, "align": 7.0, "alignAir": 2.0, "airPitch": 0.0, "maxPitch": 20.0, "gasNose": 0.0, "bank": 0.45, "bob": 0.045}]
+# ---- Fahrphysik-Leiste im Spiel (Pause → „Fahrphysik einstellen“): unten −/+ je Wert, Bild rückt nach oben,
+# Tipps auf die Leiste lenken nicht, „Zurück“ nimmt jeden Schritt zurück, klein steht der Wert beim Öffnen daneben.
+const PP_ROWS = [["pull", "Track Pull – mehr = klebt, weniger = springt", 2.0, " m/s²"], ["spring", "Federkraft", 5.0, ""], ["damp", "Dämpfung – mehr = weniger Nachwippen", 1.0, ""],
+	["hover", "Schwebehöhe", 0.05, " m"], ["range", "Feldreichweite – darüber fliegt er", 0.1, " m"], ["grav", "Schwerkraft", 1.0, " m/s²"],
+	["align", "Nase folgt Strecke am Boden", 0.5, ""], ["alignAir", "Nase folgt Strecke in der Luft", 0.2, ""],
+	["airPitch", "Nase in der Luft nach Flugbahn", 0.05, ""], ["maxPitch", "Max. Nasenwinkel (alles zusammen)", 1.0, "°"],
+	["gasNose", "Nase hoch beim Gasgeben", 0.5, "°"], ["bank", "Kurvenneigung", 0.05, ""], ["bob", "Wippen beim Schweben", 0.01, " m"]]
+var pp_on = false
+var pp = {}
+func _pp_open(on: bool) -> void:
+	pp_on = on
+	if is_instance_valid(pp.get("cl")):
+		(pp.cl as CanvasLayer).queue_free()
+	pp = {}
+	if not on:
+		touches.clear()
+		return
+	var cl = CanvasLayer.new()
+	cl.layer = 26
+	add_child(cl)
+	pp.cl = cl
+	pp.undo = []
+	pp.start = (fx.phys as Dictionary).duplicate()
+	var pnl = PanelContainer.new()
+	var sb = StyleBoxFlat.new()
+	sb.bg_color = Color(0.03, 0.03, 0.06, 0.94)
+	sb.border_color = Color(1.0, 0.55, 0.15, 0.8)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(18)
+	sb.set_content_margin_all(14)
+	pnl.add_theme_stylebox_override("panel", sb)
+	pnl.anchor_left = 0.02
+	pnl.anchor_right = 0.98
+	pnl.anchor_top = 0.54
+	pnl.anchor_bottom = 1.0
+	pnl.offset_bottom = -16
+	cl.add_child(pnl)
+	pp.pnl = pnl
+	var vb0 = VBoxContainer.new()
+	vb0.add_theme_constant_override("separation", 10)
+	pnl.add_child(vb0)
+	var top = HBoxContainer.new()
+	top.add_theme_constant_override("separation", 10)
+	vb0.add_child(top)
+	pp.mb = []
+	for m in [[0, "Neon Velocity"], [1, "Vector Rush"]]:
+		var b = _btn(str(m[1]))
+		b.add_theme_font_size_override("font_size", 24)
+		b.custom_minimum_size = Vector2(0, 72)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var mi = int(m[0])
+		b.pressed.connect(func():
+			pp.undo.append((fx.phys as Dictionary).duplicate())
+			_phys_preset(mi)
+			_pp_vals())
+		top.add_child(b)
+		pp.mb.append(b)
+	var bu = _btn("↶ Zurück")
+	bu.add_theme_font_size_override("font_size", 24)
+	bu.custom_minimum_size = Vector2(150, 72)
+	bu.pressed.connect(func():
+		if not (pp.undo as Array).is_empty():
+			var u = (pp.undo as Array).pop_back()
+			if u is Dictionary:
+				for k in u.keys():
+					fx.phys[k] = u[k]
+			else:
+				fx.phys[u[0]] = u[1]
+			_fx_save()
+			_pp_vals())
+	top.add_child(bu)
+	var bx = _btn("✕")
+	bx.add_theme_font_size_override("font_size", 28)
+	bx.custom_minimum_size = Vector2(80, 72)
+	bx.pressed.connect(func(): _pp_open(false))
+	top.add_child(bx)
+	var sc = ScrollContainer.new()
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vb0.add_child(sc)
+	var vb = VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 8)
+	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc.add_child(vb)
+	pp.rows = []
+	for r in PP_ROWS:
+		var row = HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		vb.add_child(row)
+		var tl = Label.new()
+		tl.add_theme_font_size_override("font_size", 21)
+		tl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		row.add_child(tl)
+		var bm = _btn("−")
+		bm.custom_minimum_size = Vector2(88, 72)
+		row.add_child(bm)
+		var vl = Label.new()
+		vl.custom_minimum_size = Vector2(120, 0)
+		vl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		vl.add_theme_font_size_override("font_size", 26)
+		row.add_child(vl)
+		var bp = _btn("+")
+		bp.custom_minimum_size = Vector2(88, 72)
+		row.add_child(bp)
+		var rr = r
+		bm.pressed.connect(func(): _pp_step(rr, -1.0))
+		bp.pressed.connect(func(): _pp_step(rr, 1.0))
+		pp.rows.append([r, tl, vl])
+	_pp_vals()
+
+
+func _pp_step(r: Array, sg: float) -> void:
+	var k: String = r[0]
+	for it in FXS.phys:
+		if it[0] == k:
+			var old = float(fx.phys[k])
+			var nv = clampf(snappedf(old + sg * float(r[2]), 0.001), float(it[2]), float(it[3]))
+			if absf(nv - old) > 0.0001:
+				pp.undo.append([k, old])
+				fx.phys[k] = nv
+	live_sv = 0.8
+	_fx_save()
+	_pp_vals()
+
+
+func _pp_fmt(k: String, v: float, step: float) -> String:
+	var dec = 0 if step >= 1.0 else (1 if step >= 0.1 else 2)
+	return (("%." + str(dec) + "f") % v).replace(".", ",")
+
+
+func _pp_vals() -> void:
+	if not pp.has("rows"):
+		return
+	var m = int(round(float(fx.phys.model)))
+	for i in (pp.mb as Array).size():
+		(pp.mb[i] as Button).modulate = Color(1.0, 0.75, 0.4) if i == m else Color(0.7, 0.7, 0.7)
+	for e in pp.rows:
+		var r: Array = e[0]
+		var k: String = r[0]
+		var v = float(fx.phys[k])
+		var v0 = float(pp.start.get(k, v))
+		(e[1] as Label).text = str(r[1]) + ("" if absf(v - v0) < 0.0001 else "   (vorher " + _pp_fmt(k, v0, float(r[2])) + ")")
+		(e[2] as Label).text = _pp_fmt(k, v, float(r[2])) + str(r[3])
+		# bei Vector Rush wirken die Schwebe-Werte nicht – ausgegraut
+		var hv = k in ["pull", "spring", "damp", "hover", "range", "grav", "align", "alignAir", "airPitch"]
+		(e[1] as Label).modulate.a = 0.4 if (m == 1 and hv) else 1.0
+
+
+func _pp_hit(p: Vector2) -> bool:
+	return pp_on and pp.has("pnl") and is_instance_valid(pp.pnl) and (pp.pnl as Control).get_global_rect().has_point(p)
+
+
 func _phys_preset(m: int) -> void:
 	var pr: Dictionary = PHYS_PRESETS[clampi(m, 0, PHYS_PRESETS.size() - 1)]
 	for k in pr.keys():
@@ -25416,6 +25571,16 @@ func _camera_main(dt: float) -> void:
 	if (state == "race" or state == "replay") and not ships.is_empty():
 		cam.fov *= 1.0 + 0.14 * clampf(float(ships[0].get("mom", 0.0)) / 0.45, 0.0, 1.0) - 0.07 * maxf(0.0, cam_imp_e)
 	_vig_step()
+	# Fahrphysik-Leiste offen: Bild nach oben verschieben (Linsenversatz), damit nichts verdeckt wird
+	if _ev("PPOPEN") != "" and not pp_on and state == "race" and race_t > 1.0 and warm_t < 0.0:
+		_pp_open(true)
+	if pp_on and not state in ["race", "count", "done", "pause"]:
+		_pp_open(false)
+	if pp_on and state in ["race", "count", "done"]:
+		var sz = 2.0 * cam.near * tan(deg_to_rad(cam.fov) * 0.5)
+		cam.set_frustum(sz, Vector2(0.0, -sz * 0.23), cam.near, cam.far)
+	elif cam.projection != Camera3D.PROJECTION_PERSPECTIVE:
+		cam.projection = Camera3D.PROJECTION_PERSPECTIVE
 	# Mond-Beschleuniger: das Bild zieht sich zusätzlich in die Länge
 	acc_v = move_toward(acc_v, 1.0 if (T.M and state == "race" and T.in_acc(g.z)) else 0.0, get_process_delta_time() * (3.0 if T.in_acc(g.z) else 1.2))
 	if acc_v > 0.001:
@@ -28039,6 +28204,12 @@ func _pause(on: bool) -> void:
 	var b1 = _btn("RESUME", true)
 	b1.pressed.connect(func(): _pause(false))
 	bx.add_child(b1)
+	if state in ["race", "count"]:
+		var bpp = _btn("FAHRPHYSIK EINSTELLEN")
+		bpp.pressed.connect(func():
+			_pause(false)
+			_pp_open(true))
+		bx.add_child(bpp)
 	var vl = _lbl("", 30)
 	vl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	bx.add_child(vl)
