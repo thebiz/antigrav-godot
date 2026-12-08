@@ -1475,6 +1475,13 @@ func _build_ui() -> void:
 		b.pressed.connect(func() -> void: set_world(key))
 		wrow.add_child(b)
 		world_btns[key] = b
+	# Zurück/Vor auch im Himmel-Reiter (die Werkzeugleiste ist hier ausgeblendet, John)
+	for ud in [["↶", _undo], ["↷", _redo]]:
+		var ub := _btn(ud[0])
+		ub.custom_minimum_size = Vector2(72, 66)
+		ub.add_theme_font_size_override("font_size", 30)
+		ub.pressed.connect(ud[1])
+		wrow.add_child(ub)
 	var sg := GridContainer.new()
 	sg.columns = 2
 	sg.add_theme_constant_override("h_separation", 18)
@@ -1497,6 +1504,7 @@ func _build_ui() -> void:
 		var key: String = d[0]
 		sl.value_changed.connect(func(v: float) -> void: _sky_slider(key, v))
 		sl.drag_ended.connect(func(_c: bool) -> void: _save())
+		_safe_slider(sl)
 		vb.add_child(sl)
 		sg.add_child(vb)
 		sliders[key] = [sl, lb]
@@ -2969,6 +2977,22 @@ func _wf() -> float:
 	return lerpf(0.7, 1.5, float(SkyLib.merged(sky).get("r_width", 0.375)))
 
 
+# Regler wie in der Fahrphysik (John): ziehen nur am Knopf; ein Tipp daneben rückt nur ein kleines Stück in die
+# Richtung, statt den Wert dorthin springen zu lassen. Jeder Griff merkt sich den Stand für „Zurück“.
+func _safe_slider(sl: HSlider) -> void:
+	sl.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton and ev.pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			var r := (sl.value - sl.min_value) / maxf(1e-6, sl.max_value - sl.min_value)
+			var gx := 12.0 + r * (sl.size.x - 24.0)
+			_push_undo()
+			redo_stack.clear()
+			if absf((ev as InputEventMouseButton).position.x - gx) > 44.0:
+				sl.accept_event()
+				var stp := (sl.max_value - sl.min_value) * 0.04
+				sl.value = clampf(sl.value + signf((ev as InputEventMouseButton).position.x - gx) * stp, sl.min_value, sl.max_value)
+				_save())
+
+
 func _tool_slider(v: VBoxContainer, key: String, title: String, fmt: Callable, live: bool) -> void:
 	var lb := Label.new()
 	lb.add_theme_font_size_override("font_size", 22)
@@ -2994,6 +3018,7 @@ func _tool_slider(v: VBoxContainer, key: String, title: String, fmt: Callable, l
 			tm.start())
 	sl.drag_started.connect(func() -> void:
 		_popup_see_through(v, [lb, sl], true))
+	_safe_slider(sl)
 	sl.drag_ended.connect(func(_c: bool) -> void:
 		tm.stop()
 		_popup_see_through(v, [lb, sl], false)

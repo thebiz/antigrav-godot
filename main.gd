@@ -5548,7 +5548,9 @@ func _met_step(dt: float) -> void:
 		if met_hz_t <= 0.0 and open_sky:
 			var zt = -1.0
 			for tr in range(6):
-				var zc = float(g.z) + randf_range(80.0, 105.0) + tr * 15.0
+				# so weit voraus, dass die Brocken bei jedem Tempo rund 2 s vor einem liegen (Warnung → Landung dauert ~3,7 s);
+				# vorher fester Abstand – bei hohem Tempo war man schon vorbei, bevor sie aufschlugen (John)
+				var zc = float(g.z) + clampf(float(g.spd) * 5.8, 70.0, 320.0) + randf_range(0.0, 15.0) + tr * 15.0
 				var zl = T.lz(zc)
 				if not T.in_tun(zl, 10.0) and not T.in_pipe(zl, 8.0) and not T.in_fork(zl, 8.0) and not T.gap(zl) and not T.gap(zl + 8.0) and not T.gap(zl - 8.0) and zl > 30.0 and zl < 10.0 + LP:
 					zt = zc
@@ -5644,6 +5646,8 @@ func _rocks_step(dt: float) -> void:
 					if ch is CPUParticles3D:
 						(ch as CPUParticles3D).emitting = false
 				_burst_dust(r.p1)
+				if _ev("METDBG") != "":
+					print("ROCK lands z=", r.z, " lat=", r.lat, " p1=", r.p1, " player z=", ships[0].z if not ships.is_empty() else -1)
 				if cam != null and cam.global_position.distance_to(r.p1) < 60.0:
 					_snd("debris", -4.0, randf_range(0.6, 0.8), r.p1)
 		else:
