@@ -36,7 +36,7 @@ const PIECES := {
 	"schikane": {"name": "Schikane", "kind": "chicane", "n": 2, "off": 7.0},
 	"eng": {"name": "Engstelle", "kind": "narrow", "n": 2, "w": 7.5},
 	"tunnel": {"name": "Tunnel", "kind": "straight", "n": 2, "tunnel": true},
-	"wasser": {"name": "Wasser", "kind": "straight", "n": 3, "water": true},
+	"wasser": {"name": "Wasser", "kind": "straight", "n": 2, "water": true},
 	"flachtunnel": {"name": "Flachtunnel", "kind": "straight", "n": 2, "tunnel": true, "flat": true},
 	"boost": {"name": "Boost", "kind": "straight", "n": 1, "boost": true},
 }
