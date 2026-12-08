@@ -5332,6 +5332,8 @@ func _met_root() -> Node3D:
 
 # Bodenhöhe an einer Weltposition (Mond-Kulisse liegt je Runde gleich)
 func _met_ground(p: Vector3) -> float:
+	if T.C:
+		return cust_gy   # eigene Strecke: flacher Boden der Baukasten-Welt
 	return _moon_ground_at(p.x, T.lz(p.z))
 
 
@@ -5470,10 +5472,11 @@ func _met_step(dt: float) -> void:
 		t.y = _met_ground(t)
 		_met_spawn(t, randf() < 0.25, {})
 	# Gefahr auf der Strecke: nur im Rennen
-	if state == "race" and not g.is_empty() and not g.out and race_t > 4.0:
+	if state == "race" and not g.is_empty() and not g.out and race_t > 4.0 and not free_ride:   # beim Einstellen der Fahrphysik keine Einschläge
 		met_hz_t -= dt
 		# jede Runde garantiert ein Einschlag mit Brocken – kurz nach der Ziellinie, in der großen Steilkurve
-		var lapm = int(floor((float(g.z) - 20.0) / 700.0))
+		var LP = T.LAP if T.C else 700.0
+		var lapm = int(floor((float(g.z) - 20.0) / LP))
 		if lapm != met_lap:
 			met_lap = lapm
 			met_hz_t = 0.0
@@ -5484,7 +5487,7 @@ func _met_step(dt: float) -> void:
 			for tr in range(6):
 				var zc = float(g.z) + randf_range(80.0, 105.0) + tr * 15.0
 				var zl = T.lz(zc)
-				if not T.in_tun(zl, 10.0) and not T.in_pipe(zl, 8.0) and not T.in_fork(zl, 8.0) and not T.gap(zl) and not T.gap(zl + 8.0) and not T.gap(zl - 8.0) and zl > 30.0 and zl < 700.0:
+				if not T.in_tun(zl, 10.0) and not T.in_pipe(zl, 8.0) and not T.in_fork(zl, 8.0) and not T.gap(zl) and not T.gap(zl + 8.0) and not T.gap(zl - 8.0) and zl > 30.0 and zl < 10.0 + LP:
 					zt = zc
 					break
 			if zt < 0.0:
@@ -5497,6 +5500,8 @@ func _met_step(dt: float) -> void:
 				ip.y = _met_ground(ip)
 				met_warn = 2.2
 				_msg("⚠  METEOR STRIKE", Color(1.0, 0.3, 0.2))
+				if _ev("METDBG") != "":
+					print("MET strike t=", race_t, " zt=", zt, " g.z=", g.z, " ip=", ip)
 				_snd("incoming", 2.0, 0.8)
 				_vib(40, 0.5)
 				var hz = {"zt": zt, "sd": sd}
@@ -12625,7 +12630,7 @@ var free_ride = false   # freies Fahren: keine Gegner, kein Schaden, keine Runde
 func _start() -> void:
 	_skip_clear()
 	_bc("start race")
-	if _moon():
+	if _moon() or T.C:
 		_met_clear()
 	_dg_flush()
 	race_kids = get_children()
@@ -22183,6 +22188,8 @@ func _tunnel(dt: float) -> void:
 	if _moon():
 		_moon_fly_step(dt)
 		_met_step(dt)
+	elif T.C:
+		_met_step(dt)   # eigene Strecke: Meteoriten wie auf dem Mond (John)
 	var g: Dictionary = _focus()
 	var zl = T.lz(g.z)
 	var k = 0.0
