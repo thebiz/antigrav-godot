@@ -2423,7 +2423,7 @@ const FXS = {
 		["grav", "Schwerkraft (m/s²)", 1.6, 60.0, 30.0], ["align", "Nase folgt der Strecke am Boden (Tempo)", 0.5, 30.0, 7.0],
 		["alignAir", "Nase folgt der Strecke in der Luft (Tempo)", 0.2, 15.0, 2.0], ["airPitch", "Nase in der Luft nach Flugbahn (0 = flach)", 0.0, 1.5, 0.7],
 		["maxPitch", "Max. Nasenwinkel (°) – gilt für alles zusammen", 0.0, 40.0, 26.0], ["gasNose", "Nase hoch beim Gasgeben (°)", 0.0, 10.0, 1.0],
-		["bank", "Kurvenneigung (1 = 45° bei vollem Einschlag)", 0.0, 3.0, 0.7], ["bob", "Wippen beim Schweben (m)", 0.0, 0.3, 0.0]],
+		["bank", "Kurvenneigung (1 = 45° bei vollem Einschlag)", 0.0, 3.0, 0.7], ["yawNose", "Nase dreht in Kurve (1 = wie gefahren, 0 = längs der Strecke)", 0.0, 1.5, 1.0], ["bob", "Wippen beim Schweben (m)", 0.0, 0.3, 0.0]],
 	"ship": [["height", "Hover height", 0.2, 8.0, 1.0], ["bob", "Hover bob", 0.0, 10.0, 1.0], ["pitch", "Nose pitch", 0.0, 8.0, 1.0],
 		["wobble", "Spring wobble", 0.0, 8.0, 0.0], ["stiff", "Spring stiffness", 0.2, 5.0, 1.0],
 		["trim", "Nose trim (down +)", -1.0, 1.0, 0.0], ["rdots", "Rear rival dots range (0 = off)", 0.0, 40.0, 15.0],
@@ -22308,7 +22308,7 @@ func _pose_all(dt: float) -> void:
 				s.pv = s.get("pv", 0.0) + (om * om * (tp - s.get("pit", 0.0)) - 2.0 * ze * om * s.get("pv", 0.0)) * sdt
 				s.pit = s.get("pit", 0.0) + s.pv * sdt
 		# Optik: Nase dreht mit der Neigung in die Kurve (bzw. Heck schwingt raus) – ändert die Fahrlinie nicht
-		var nz = float(fx.steer.get("nosev", 1.0))
+		var nz = float(fx.steer.get("nosev", 1.0)) * float(fx.phys.get("yawNose", 1.0))   # Fahrphysik-Regler „Nase dreht in Kurve“
 		if absf(nz - 1.0) > 0.001 and state != "replay":
 			# sichtbare Nasendrehung: 100 % = wie gefahren, 0 % = Nase zeigt längs der Strecke (nur Optik)
 			dir = (f.fw * cos(s.psi * nz) + f.rr * sin(s.psi * nz)).normalized()
@@ -25053,15 +25053,15 @@ func _vig_step() -> void:
 # Neon Velocity: schwebt auf einem Feld, Track Pull hält ihn bei Wellen unten, an scharfen Kuppen hebt er ab.
 # Vector Rush: klebt fest auf der Strecke, wippt nur leicht, legt sich nach der Querbewegung in die Kurve.
 const PHYS_PRESETS = [
-	{"model": 0.0, "hover": 1.3, "spring": 90.0, "damp": 14.0, "range": 3.2, "pull": 14.0, "grav": 30.0, "align": 7.0, "alignAir": 2.0, "airPitch": 0.7, "maxPitch": 26.0, "gasNose": 1.0, "bank": 0.7, "bob": 0.0},
-	{"model": 1.0, "hover": 1.3, "spring": 90.0, "damp": 14.0, "range": 3.2, "pull": 14.0, "grav": 30.0, "align": 7.0, "alignAir": 2.0, "airPitch": 0.0, "maxPitch": 20.0, "gasNose": 0.0, "bank": 0.45, "bob": 0.045}]
+	{"model": 0.0, "hover": 1.3, "spring": 90.0, "damp": 14.0, "range": 3.2, "pull": 14.0, "grav": 30.0, "align": 7.0, "alignAir": 2.0, "airPitch": 0.7, "maxPitch": 26.0, "gasNose": 1.0, "bank": 0.7, "yawNose": 1.0, "bob": 0.0},
+	{"model": 1.0, "hover": 1.3, "spring": 90.0, "damp": 14.0, "range": 3.2, "pull": 14.0, "grav": 30.0, "align": 7.0, "alignAir": 2.0, "airPitch": 0.0, "maxPitch": 20.0, "gasNose": 0.0, "bank": 0.45, "yawNose": 1.0, "bob": 0.045}]
 # ---- Fahrphysik-Leiste im Spiel (Pause → „Fahrphysik einstellen“): unten −/+ je Wert, Bild rückt nach oben,
 # Tipps auf die Leiste lenken nicht, „Zurück“ nimmt jeden Schritt zurück, klein steht der Wert beim Öffnen daneben.
 const PP_ROWS = [["pull", "Track Pull – mehr = klebt, weniger = springt", 2.0, " m/s²"], ["spring", "Federkraft", 5.0, ""], ["damp", "Dämpfung – mehr = weniger Nachwippen", 1.0, ""],
 	["hover", "Schwebehöhe", 0.05, " m"], ["range", "Feldreichweite – darüber fliegt er", 0.1, " m"], ["grav", "Schwerkraft", 1.0, " m/s²"],
 	["align", "Nase folgt Strecke am Boden", 0.5, ""], ["alignAir", "Nase folgt Strecke in der Luft", 0.2, ""],
 	["airPitch", "Nase in der Luft nach Flugbahn", 0.05, ""], ["maxPitch", "Max. Nasenwinkel (alles zusammen)", 1.0, "°"],
-	["gasNose", "Nase hoch beim Gasgeben", 0.5, "°"], ["bank", "Kurvenneigung", 0.05, ""], ["bob", "Wippen beim Schweben", 0.01, " m"]]
+	["gasNose", "Nase hoch beim Gasgeben", 0.5, "°"], ["bank", "Kurvenneigung", 0.05, ""], ["yawNose", "Nase dreht in Kurve", 0.05, ""], ["bob", "Wippen beim Schweben", 0.01, " m"]]
 var pp_on = false
 var pp = {}
 func _pp_open(on: bool) -> void:
