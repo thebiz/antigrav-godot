@@ -58,7 +58,7 @@ var bld_mm: MultiMesh
 var cam: Camera3D
 var ships: Array = []  # Zustand je Gleiter (Dictionary), [0] = du
 var state = "menu"
-var cfg = {"pads": 0, "ship": 0, "speed": 1.0, "gfx": 2, "glow": 0.5, "neon": 0.8, "vol": 0.9, "ai": 1.05, "look": 0, "res": 0.85, "fps": 1, "fpsv": 0, "cap": 0, "perf": 0, "pname": "", "tips": 1, "tseen": "", "live": 0, "comic": 1, "hud": 2, "ctrl": 1, "music": 0.6, "voice": 1.0, "vib": 1, "kcam": 0, "mcam": 1, "view": 0, "vmode": 0, "trk": 1, "tmega": 0, "fblur": 1, "osong": "", "osongn": "", "duck": 0.5, "sfx": 1.0, "dvoice": 0.5, "osongl": [], "hvj": ""}
+var cfg = {"pads": 0, "ship": 0, "speed": 1.0, "gfx": 2, "glow": 0.5, "neon": 0.8, "vol": 0.9, "ai": 1.05, "look": 0, "res": 0.85, "fps": 1, "fpsv": 0, "cap": 0, "perf": 0, "pname": "", "tips": 1, "tseen": "", "live": 0, "comic": 1, "hud": 2, "ctrl": 1, "music": 0.6, "voice": 1.0, "vib": 1, "kcam": 0, "mcam": 1, "view": 0, "vmode": 0, "trk": 1, "tmega": 0, "fblur": 1, "osong": "", "osongn": "", "duck": 0.5, "sfx": 1.0, "dvoice": 0.5, "osongl": [], "hvj": "", "phys_slots": [null, null, null]}
 var neon_mats = []  # [Material, Grundhelligkeit]
 var snd = {}
 var loops = {}
@@ -25059,6 +25059,15 @@ func _pp_open(on: bool) -> void:
 	if not on:
 		touches.clear()
 		return
+	# Einstellen = endlos fahren: keine Gegner, keine Runden, kein Ziel (wie „Free ride“)
+	if not free_ride and state in ["race", "count"]:
+		free_ride = true
+		for i in range(1, ships.size()):
+			ships[i].out = true
+			(ships[i].node as Node3D).visible = false
+			ships[i].z = -9999.0
+		if hud.has("plbox"):
+			hud.plbox.visible = false
 	var cl = CanvasLayer.new()
 	cl.layer = 26
 	add_child(cl)
@@ -25118,6 +25127,46 @@ func _pp_open(on: bool) -> void:
 	bx.custom_minimum_size = Vector2(80, 72)
 	bx.pressed.connect(func(): _pp_open(false))
 	top.add_child(bx)
+	# eigene Speicherplätze: Speichern 1 2 3 · Laden 1 2 3
+	var srow = HBoxContainer.new()
+	srow.add_theme_constant_override("separation", 6)
+	vb0.add_child(srow)
+	pp.lb = []
+	for part in [["Speichern", true], ["Laden", false]]:
+		var l = Label.new()
+		l.text = str(part[0])
+		l.add_theme_font_size_override("font_size", 21)
+		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		srow.add_child(l)
+		for i in 3:
+			var b = _btn(str(i + 1))
+			b.add_theme_font_size_override("font_size", 24)
+			b.custom_minimum_size = Vector2(64, 60)
+			var si = i
+			if part[1]:
+				b.pressed.connect(func():
+					var sl: Array = cfg.get("phys_slots", [null, null, null])
+					while sl.size() < 3:
+						sl.append(null)
+					sl[si] = (fx.phys as Dictionary).duplicate()
+					cfg.phys_slots = sl
+					_save_cfg()
+					_toast("Gespeichert auf Platz %d" % (si + 1))
+					_pp_vals())
+			else:
+				b.pressed.connect(func():
+					var sl: Array = cfg.get("phys_slots", [null, null, null])
+					if si < sl.size() and sl[si] is Dictionary:
+						pp.undo.append((fx.phys as Dictionary).duplicate())
+						for k in (sl[si] as Dictionary).keys():
+							if fx.phys.has(k):
+								fx.phys[k] = sl[si][k]
+						_fx_save()
+						_toast("Platz %d geladen" % (si + 1))
+						_pp_vals())
+				pp.lb.append(b)
+			srow.add_child(b)
 	var sc = ScrollContainer.new()
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -25231,6 +25280,9 @@ func _pp_vals() -> void:
 	if not pp.has("rows"):
 		return
 	var m = int(round(float(fx.phys.model)))
+	var sl: Array = cfg.get("phys_slots", [])
+	for i in (pp.get("lb", []) as Array).size():
+		(pp.lb[i] as Button).modulate.a = 1.0 if (i < sl.size() and sl[i] is Dictionary) else 0.35   # leere Plätze blass
 	for i in (pp.mb as Array).size():
 		(pp.mb[i] as Button).modulate = Color(1.0, 0.75, 0.4) if i == m else Color(0.7, 0.7, 0.7)
 	for e in pp.rows:
