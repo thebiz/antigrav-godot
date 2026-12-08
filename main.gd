@@ -28261,7 +28261,7 @@ func _pause(on: bool) -> void:
 	b1.pressed.connect(func(): _pause(false))
 	bx.add_child(b1)
 	if state in ["race", "count"]:
-		var bpp = _btn("FAHRPHYSIK EINSTELLEN")
+		var bpp = _btn("FAHRPHYSIK")
 		bpp.pressed.connect(func():
 			_pause(false)
 			_pp_open(true))
