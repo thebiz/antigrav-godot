@@ -504,9 +504,21 @@ func replace_sel(id: String) -> void:
 				plain = false
 				break
 			S += m
+		# zu kurz markiert (z. B. eine Gerade für den 2 Felder langen Flachtunnel): die folgenden geraden Teile
+		# automatisch mitnehmen, bis die Länge aufgeht (John)
+		if plain and S % nn != 0:
+			var c2 := cursor
+			var S2 := S
+			while S2 % nn != 0 and c2 + 1 < pieces.size() and _plain_n(pieces[c2 + 1]) > 0:
+				c2 += 1
+				S2 += _plain_n(pieces[c2])
+			if S2 % nn == 0:
+				cursor = c2
+				S = S2
+				idx = _sel_indices().filter(func(k): return k >= 1)
 		if plain and S != nn * idx.size():
 			if S % nn != 0:
-				_say("%s ist %d Felder lang – markier Gerade-Teile mit zusammen %d Feldern (z. B. zwei Geraden oder ein Lang), dann bleibt die Runde zu" % [PIECES[id].name, nn, nn])
+				_say("%s ist %d Felder lang – dahinter liegt kein passendes gerades Stück. Markier gerade Teile mit zusammen %d Feldern, dann bleibt die Runde zu" % [PIECES[id].name, nn, nn])
 				return
 			_push_undo()
 			_sync_mods()
@@ -2408,6 +2420,58 @@ func _rebuild_tunnels() -> void:
 		tunnel_root.add_child(_tunnel_mesh(o0, o1, true, true, fl))
 		i += 1
 	_rebuild_water()
+	_start_mark()
+
+
+# Start deutlich zeigen (John): grünes Leuchttor über der Fahrbahn, Schild „START“ (auch in der Übersicht lesbar)
+# und ein Pfeil in Fahrtrichtung auf der Fahrbahn
+func _start_mark() -> void:
+	if track.get_length() <= 1.0:
+		return
+	var f := track.frame_at(0.0)
+	var W := track.width_at(0.0) * 0.5 + 0.6
+	var root := Node3D.new()
+	tunnel_root.add_child(root)
+	var gm := StandardMaterial3D.new()
+	gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	gm.albedo_color = Color(0.3, 1.0, 0.45)
+	var H := 5.5
+	for b in [[Vector3(-W, H * 0.5, 0), Vector3(0.5, H, 0.5)], [Vector3(W, H * 0.5, 0), Vector3(0.5, H, 0.5)], [Vector3(0, H, 0), Vector3(W * 2.0 + 0.5, 0.5, 0.5)]]:
+		var mi := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = b[1]
+		mi.mesh = bm
+		mi.material_override = gm
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.transform = Transform3D(f.basis, f * (b[0] as Vector3))
+		root.add_child(mi)
+	# Pfeil auf der Fahrbahn, zeigt in Fahrtrichtung (Strecke läuft hier nach −z im Rahmen)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var fw := -1.0
+	var L := W * 2.2
+	var pts := [Vector3(0, 0.12, fw * (L + 1.0)), Vector3(-W * 0.8, 0.12, fw * 1.0), Vector3(W * 0.8, 0.12, fw * 1.0)]
+	for p in pts:
+		st.set_normal(Vector3.UP)
+		st.add_vertex(f * (p as Vector3))
+	var am := MeshInstance3D.new()
+	am.mesh = st.commit()
+	var am2 := gm.duplicate() as StandardMaterial3D
+	am2.cull_mode = BaseMaterial3D.CULL_DISABLED
+	am.material_override = am2
+	root.add_child(am)
+	var lb := Label3D.new()
+	lb.text = "START"
+	lb.font_size = 96
+	lb.outline_size = 24
+	lb.pixel_size = 0.1
+	lb.modulate = Color(0.4, 1.0, 0.5)
+	lb.outline_modulate = Color(0, 0.15, 0.05)
+	lb.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lb.no_depth_test = true
+	lb.fixed_size = false
+	lb.position = f * Vector3(0, H + 3.0, 0)
+	root.add_child(lb)
 
 
 # Wasser-Teile im Baukasten: blaue Seefläche über der Fahrbahn (im Rennen fehlt dort die Fahrbahn, man gleitet übers Wasser)
@@ -2452,7 +2516,7 @@ func _rebuild_water() -> void:
 func _tprof(th: float, R: float, flat: bool) -> Array:
 	if not flat:
 		return [Vector3(cos(th) * R, 0.2 + sin(th) * R * 0.78, 0.0), -Vector3(cos(th), sin(th) * 0.78, 0.0).normalized()]
-	var H := R * 0.42
+	var H := R * 0.32
 	var P := 2.0 * H + 2.0 * R
 	var s := th / PI * P
 	if s < H:
@@ -2490,7 +2554,7 @@ func _tunnel_mesh(o0: float, o1: float, portal0: bool, portal1: bool, flat := fa
 		if flat:
 			# Flachtunnel: zwei Leuchtbänder längs unter der Decke (im Rennen kommen dazu die Querleisten)
 			for sx in [-0.45, 0.45]:
-				var c := Vector3(sx * R, R * 0.42 - 0.05, 0.0)
+				var c := Vector3(sx * R, R * 0.32 - 0.05, 0.0)
 				lring.append([f * (c - Vector3(0.3, 0, 0)), f * (c + Vector3(0.3, 0, 0))])
 		else:
 			for th in [PI * 0.33, PI * 0.67]:

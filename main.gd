@@ -3199,7 +3199,7 @@ func _quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, n: V
 # Flachtunnel (eigene Strecke, John): breit und niedrig, dunkle Wände, unter der Decke dichte Neonleisten quer –
 # die huschen bei Tempo im Takt über einen hinweg (zack, zack), dazu zwei Lichtbänder längs. Höhe so, dass die
 # Verfolgerkamera noch darunter passt.
-const FT_H = 1.75
+const FT_H = 1.3   # (John: noch flacher) – die Kamera geht im Flachtunnel tiefer, damit sie unter die Decke passt
 func _flat_tunnel(tu: Array) -> void:
 	var z0 = float(tu[0])
 	var z1 = float(tu[1])
@@ -19786,8 +19786,9 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 			s.vy = -s.vy * 0.4
 			_ship_shield_hit(s, Vector3(0.0, 1.0, 0.0))
 		# eigene Strecke: im Tunnel stößt man an die Decke statt hindurchzufliegen
-		if T.C and T.in_tun(T.lz(s.z)) and s.h > 1.1 and s.vy > 0.0:
-			s.h = 1.1
+		var hc = 0.75 if T.flat_k(T.lz(s.z)) > 0.5 else 1.1   # Flachtunnel: Decke tiefer
+		if T.C and T.in_tun(T.lz(s.z)) and s.h > hc and s.vy > 0.0:
+			s.h = hc
 			s.vy = -s.vy * 0.4
 	if s.get("rsT", 0.0) > 0.0:
 		# Glitch beim Erscheinen: Schiff flackert ein paar Mal
@@ -25619,7 +25620,9 @@ func _camera_main(dt: float) -> void:
 			var fc2: Vector3 = (hz * cos(a2) + Vector3.UP * sin(a2)).normalized()
 			uc = (Quaternion(fc, fc2) * uc).normalized()
 			fc = fc2
-	var ro: Vector3 = S0 - fc * (2.6 * float(fx.view.dist) + cam_d) + uc * (0.95 * float(fx.view.height) - 0.15 * cam_d) - f.uu * g.h * 0.5
+	# Flachtunnel: Kamera rutscht tiefer und etwas näher, sonst stieße sie durch die niedrige Decke
+	cam_ft += (T.flat_k(T.lz(float(g.z))) - cam_ft) * (1.0 - exp(-dt / 0.25))
+	var ro: Vector3 = S0 - fc * (2.6 * float(fx.view.dist) * (1.0 - 0.15 * cam_ft) + cam_d) + uc * ((0.95 * float(fx.view.height) - 0.15 * cam_d) * (1.0 - 0.5 * cam_ft)) - f.uu * g.h * 0.5
 	# nicht in die Fahrbahn hinter dem Gleiter tauchen (bergab liegt sie höher)
 	var fbk = T.frame(g.z - 2.6 * float(fx.view.dist))
 	var hb = (ro - (fbk.c as Vector3)).dot(fbk.uu)
@@ -29427,6 +29430,7 @@ const CUST_VER = 5   # muss zu RACE_VER im Baukasten passen
 const CUST_MS = 0.3   # Modellgröße: Rennfahrbahn 4,8 breit, Baukasten 16
 var cust = {}
 var cust_ok = {}      # freigeschaltete Feld-Stellen (z·100)
+var cam_ft = 0.0   # Kamera im Flachtunnel (0…1)
 var cust_base = [0.35, 0.0, 0.45]   # Umgebungslicht, Nebel, Sonne – wie im Baukasten eingestellt (der Tunnel dunkelt davon ab)
 
 

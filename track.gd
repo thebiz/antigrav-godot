@@ -363,6 +363,17 @@ static func sframe(z: float, lat: float) -> Dictionary:
 	return {"c": f.c + f.uu * rk + n * rk, "fw": f.fw, "rr": f.rr * cos(a) + f.uu * sin(a), "uu": -n}
 
 
+# eigene Strecke: liegt die Stelle in einem Flachtunnel? (0…1, an den Portalen weich)
+static func flat_k(zl: float) -> float:
+	if not C:
+		return 0.0
+	var k := 0.0
+	for t in CTUN:
+		if t.size() > 2 and bool(t[2]):
+			k = maxf(k, clampf(minf(zl - float(t[0]) + 3.0, float(t[1]) - zl + 1.0) / 4.0, 0.0, 1.0))
+	return k
+
+
 static func in_water(zl: float, m: float = 0.0) -> bool:
 	if C:
 		return CWAT.size() >= 2 and zl >= float(CWAT[0]) - m and zl <= float(CWAT[1]) + m
