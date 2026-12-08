@@ -2264,7 +2264,7 @@ func _export_race() -> void:
 		if f2.origin.y > 2.5:
 			piers.append(f2.origin * k)
 		o2 += 22.0
-	out.merge({"k": k, "lap": lap, "len": L, "cc": cc, "cf": cf, "cr": cr, "cu": cu, "ck": ck, "cb": cb, "cw": cw, "tun": tm, "wat": wat,
+	out.merge({"k": k, "lap": lap, "len": L, "cc": cc, "cf": cf, "cr": cr, "cu": cu, "ck": ck, "cb": cb, "cw": cw, "tun": tm, "wat": wat, "laps": int(sky.get("laps", 0)),
 		"decos": dl, "sky": SkyLib.merged(sky), "piers": piers})
 	var f := FileAccess.open(RACE_FILE, FileAccess.WRITE)
 	if f:
@@ -2959,6 +2959,39 @@ func _open_tools() -> void:
 		v.add_child(b)
 	_tool_slider(v, "r_width", "Fahrbahnbreite", func(x: float) -> String: return "%d %%" % int(round(lerpf(70.0, 150.0, x))), true)
 	_tool_slider(v, "r_size", "Größe im Rennen", func(x: float) -> String: return ("×%.1f" % lerpf(0.8, 2.0, x)).replace(".", ",") + " (links kompakt und kurvig, rechts weit)", false)
+	# Rundenzahl im Rennen (John): Auto = nach Streckenlänge (ein Rennen dauert etwa gleich lang)
+	var rl := Label.new()
+	rl.text = "Runden im Rennen"
+	rl.add_theme_font_size_override("font_size", 22)
+	v.add_child(rl)
+	var rrow := HBoxContainer.new()
+	rrow.add_theme_constant_override("separation", 6)
+	v.add_child(rrow)
+	var lap_btns: Array = []
+	var paint := func() -> void:
+		var cur := int(sky.get("laps", 0))
+		for lb2 in lap_btns:
+			var on: bool = int((lb2 as Button).get_meta("n")) == cur
+			var st2 := _style(Color(0.93, 0.41, 0.18) if on else Color(0.05, 0.06, 0.1, 0.82), Color(1, 0.7, 0.54) if on else Color(1, 1, 1, 0.25))
+			for nm in ["normal", "hover", "focus", "pressed"]:
+				(lb2 as Button).add_theme_stylebox_override(nm, st2)
+	for nl in [0, 2, 3, 4, 5, 7, 10]:
+		var lb3 := _btn("Auto" if nl == 0 else str(nl))
+		lb3.add_theme_font_size_override("font_size", 24)
+		lb3.custom_minimum_size.y = 64
+		lb3.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lb3.set_meta("n", nl)
+		lb3.pressed.connect(func() -> void:
+			if int(sky.get("laps", 0)) == nl:
+				return
+			_push_undo()
+			sky["laps"] = nl
+			_save()
+			paint.call()
+			_say("Runden: %s" % ("automatisch nach Streckenlänge" if nl == 0 else str(nl))))
+		rrow.add_child(lb3)
+		lap_btns.append(lb3)
+	paint.call()
 	var hint := Label.new()
 	hint.text = "Der Rundkurs bleibt immer geschlossen · „Zurück“ macht jedes Werkzeug rückgängig"
 	hint.add_theme_font_size_override("font_size", 18)

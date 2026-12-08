@@ -29462,6 +29462,8 @@ func _custom_load() -> bool:
 	T.LAP = float(d.get("lap", 700.0))
 	T.PN = int(round(T.LAP / 35.0))
 	T.LAPS = clampi(int(round(3500.0 / T.LAP)), 2, 5)
+	if int(d.get("laps", 0)) > 0:
+		T.LAPS = int(d.laps)   # im Baukasten fest eingestellt (Werkzeuge → Runden)
 	cust = d
 	return true
 
