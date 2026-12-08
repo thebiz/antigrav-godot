@@ -3163,16 +3163,25 @@ func _st(key: String) -> SurfaceTool:
 func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, n: Vector3, ua = Vector2.ZERO, ub = Vector2.ZERO, uc = Vector2.ZERO) -> void:
 	if T.C:
 		# eigene Strecke: Streckenstelle in UV2.x – die Bebenwelle braucht sie (Weltkoordinate z ist hier nicht die Strecke)
-		var q2 = Vector2(st_z, 0.0)
-		st.set_normal(n); st.set_uv(ua); st.set_uv2(q2); st.add_vertex(a)
-		st.set_normal(n); st.set_uv(ub); st.set_uv2(q2); st.add_vertex(b)
-		st.set_normal(n); st.set_uv(uc); st.set_uv2(q2); st.add_vertex(c)
+		# Fahrbahn/Röhre: jede Ecke bekommt ihre eigene Stelle (aus der Texturkoordinate) – sonst heben sich Nachbarstücke
+		# an der gemeinsamen Kante verschieden an und die Welle zerfällt in Stufen („Striche“, John)
+		var qa = Vector2(st_z, 0.0)
+		var qb = qa
+		var qc = qa
+		if st_uvz == 1:
+			qa = Vector2(ua.y / 0.08, 0.0); qb = Vector2(ub.y / 0.08, 0.0); qc = Vector2(uc.y / 0.08, 0.0)
+		elif st_uvz == 2:
+			qa = Vector2(ua.y, 0.0); qb = Vector2(ub.y, 0.0); qc = Vector2(uc.y, 0.0)
+		st.set_normal(n); st.set_uv(ua); st.set_uv2(qa); st.add_vertex(a)
+		st.set_normal(n); st.set_uv(ub); st.set_uv2(qb); st.add_vertex(b)
+		st.set_normal(n); st.set_uv(uc); st.set_uv2(qc); st.add_vertex(c)
 		return
 	st.set_normal(n); st.set_uv(ua); st.add_vertex(a)
 	st.set_normal(n); st.set_uv(ub); st.add_vertex(b)
 	st.set_normal(n); st.set_uv(uc); st.add_vertex(c)
 
 
+var st_uvz = 0   # 1 = Streckenstelle aus UV.y/0.08 (Fahrbahn), 2 = aus UV.y (Röhre)
 var keep_wind = false   # Felder mit Texturkoordinaten aus der Eckreihenfolge (_fix_uv) nicht umdrehen
 
 
@@ -3291,6 +3300,7 @@ func _build_track() -> void:
 	var prev = []
 	var uprev = []
 	var z = 20.0
+	st_uvz = 1
 	while z <= 20.0 + T.LAP + 0.001:
 		st_z = z - 0.25
 		var road = _st("road")
@@ -3323,6 +3333,7 @@ func _build_track() -> void:
 		prev = row
 		uprev = urow
 		z += 0.5
+	st_uvz = 0
 	# Leitplanken: Metallwand innen, Deckel, Neonband (links Cyan, rechts Magenta)
 	for sd in ([] if _jungle() else [-1.0, 1.0]):   # Dschungel: keine Leitplanken, der Erdwall begrenzt die Piste
 		for dz in T.dry(20.0, 20.0 + T.LAP):   # über dem See keine Bande
@@ -3369,6 +3380,7 @@ func _build_track() -> void:
 		var pz1 = float(T.pipe_r()[1])
 		var NP = 48
 		var zt = pz0
+		st_uvz = 2
 		while zt < pz1 - 0.001:
 			st_z = zt
 			var tst = _st("pipe")
@@ -3384,6 +3396,7 @@ func _build_track() -> void:
 				_quad(tst, a0.c, b0.c, b1.c, a1.c, a0.uu,
 					Vector2(u0 * la, zt), Vector2(u0 * lb, zt + 0.5), Vector2(u1 * lb, zt + 0.5), Vector2(u1 * la, zt))
 			zt += 0.5
+		st_uvz = 0
 		mats["pipe"] = _shader_mat("""
 shader_type spatial;
 render_mode unshaded,cull_disabled,blend_mix,depth_draw_always,shadows_disabled;
