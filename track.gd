@@ -19,7 +19,8 @@ const PIPE := [165.0, 395.0]
 const PR := 2.7      # Radius der Röhre
 const PT := 28.0     # Länge der Übergänge
 # Wasser-Abschnitt (nur Extreme): die Fahrbahn endet, man gleitet über einen See
-const WAT := [436.0, 500.0]
+static var WAT := [436.0, 500.0]   # eigene Strecke: wird mit dem Wasserabschnitt aus dem Baukasten belegt
+static var CWAT: Array = []   # eigene Strecke: Wasserabschnitt [von, bis] (leer = keiner)
 # Dschungel: turbotauglich – weite, fließende Kurven (Summe weniger Sinuswellen, keine hektischen Wechsel),
 # langer sanfter Anstieg (120–400), steile lange Abfahrt (440–520) und direkt danach die lange Steilkurve (500–690)
 static var J := false
@@ -363,15 +364,19 @@ static func sframe(z: float, lat: float) -> Dictionary:
 
 
 static func in_water(zl: float, m: float = 0.0) -> bool:
+	if C:
+		return CWAT.size() >= 2 and zl >= float(CWAT[0]) - m and zl <= float(CWAT[1]) + m
 	return X and not J and not S and not M and zl >= WAT[0] - m and zl <= WAT[1] + m
 
 
 # Abschnitte von a bis b ohne den Wasser-Abschnitt (für Fahrbahn, Bande und alles, was über dem See fehlt)
 static func dry(a: float, b: float) -> Array:
-	if not has_pipe():
+	if C and CWAT.size() < 2:
+		return [[a, b]]
+	if not C and not has_pipe():
 		return [[a, b]]
 	var r = [[a, b]]
-	for cut in ([PIPE_M] if M else [WAT, PIPE]):
+	for cut in ([CWAT] if C else ([PIPE_M] if M else [WAT, PIPE])):
 		var r2 = []
 		for q in r:
 			if q[1] <= cut[0] or q[0] >= cut[1]:

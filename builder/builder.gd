@@ -36,11 +36,12 @@ const PIECES := {
 	"schikane": {"name": "Schikane", "kind": "chicane", "n": 2, "off": 7.0},
 	"eng": {"name": "Engstelle", "kind": "narrow", "n": 2, "w": 7.5},
 	"tunnel": {"name": "Tunnel", "kind": "straight", "n": 2, "tunnel": true},
+	"wasser": {"name": "Wasser", "kind": "straight", "n": 3, "water": true},
 	"flachtunnel": {"name": "Flachtunnel", "kind": "straight", "n": 2, "tunnel": true, "flat": true},
 	"boost": {"name": "Boost", "kind": "straight", "n": 1, "boost": true},
 }
 const PALETTE := ["gerade", "lang", "kurve_l", "kurve_r", "bogen_l", "bogen_r", "steil_l", "steil_r",
-	"hoch", "runter", "kuppe", "schikane", "eng", "boost", "tunnel", "flachtunnel"]
+	"hoch", "runter", "kuppe", "schikane", "eng", "boost", "tunnel", "flachtunnel", "wasser"]
 const EXAMPLE := ["ziel", "lang", "steil_r", "steil_r", "hoch", "runter", "boost", "bogen_r", "bogen_r", "kuppe"]
 
 var pieces: Array = []        # Liste der Teil-IDs, Teil 0 ist immer der Start
@@ -2178,6 +2179,21 @@ func _export_race() -> void:
 			tm[tm.size() - 1][1] = maxf(float(tm[tm.size() - 1][1]), float(t[1]))
 		else:
 			tm.append([float(t[0]), float(t[1]), bool(t[2])])
+	# Wasser (John): die Fahrbahn endet, man gleitet über einen See – im Rennen geht ein zusammenhängender Abschnitt
+	var wat: Array = []
+	var wi := 0
+	while wi < pieces.size():
+		if bool(PIECES[pieces[wi]].get("water", false)):
+			var wa := wi
+			while wi + 1 < pieces.size() and bool(PIECES[pieces[wi + 1]].get("water", false)):
+				wi += 1
+			var gb: Dictionary = geo[wi]
+			var w0 := track.closest_offset(geo[wa].E) * k + 20.0
+			var w1 := track.closest_offset(gb.segs[gb.segs.size() - 1].pos) * k + 20.0
+			if w1 > w0 + 4.0:
+				wat = [w0, w1]
+				break
+		wi += 1
 	var dl: Array = []
 	for e in decos:
 		var d: Dictionary = (e as Dictionary).duplicate()
@@ -2194,7 +2210,7 @@ func _export_race() -> void:
 		if f2.origin.y > 2.5:
 			piers.append(f2.origin * k)
 		o2 += 22.0
-	out.merge({"k": k, "lap": lap, "len": L, "cc": cc, "cf": cf, "cr": cr, "cu": cu, "ck": ck, "cb": cb, "cw": cw, "tun": tm,
+	out.merge({"k": k, "lap": lap, "len": L, "cc": cc, "cf": cf, "cr": cr, "cu": cu, "ck": ck, "cb": cb, "cw": cw, "tun": tm, "wat": wat,
 		"decos": dl, "sky": SkyLib.merged(sky), "piers": piers})
 	var f := FileAccess.open(RACE_FILE, FileAccess.WRITE)
 	if f:
@@ -2337,6 +2353,44 @@ func _rebuild_tunnels() -> void:
 				continue
 		tunnel_root.add_child(_tunnel_mesh(o0, o1, true, true, fl))
 		i += 1
+	_rebuild_water()
+
+
+# Wasser-Teile im Baukasten: blaue Seefläche über der Fahrbahn (im Rennen fehlt dort die Fahrbahn, man gleitet übers Wasser)
+func _rebuild_water() -> void:
+	for i in pieces.size():
+		if not bool(PIECES[pieces[i]].get("water", false)):
+			continue
+		var g: Dictionary = geo[i]
+		var o0 := track.closest_offset(g.E)
+		var o1 := track.closest_offset(g.segs[g.segs.size() - 1].pos)
+		if o1 < o0:
+			continue
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var steps := maxi(1, ceili((o1 - o0) / 2.0))
+		var pv: Array = []
+		for kk in steps + 1:
+			var o := lerpf(o0, o1, float(kk) / steps)
+			var f := track.frame_at(o)
+			var W := track.width_at(o) * 0.5 + 9.0
+			var row := [f * Vector3(-W, 0.08, 0.0), f * Vector3(W, 0.08, 0.0)]
+			if not pv.is_empty():
+				for v in [pv[0], row[0], row[1], pv[0], row[1], pv[1]]:
+					st.set_normal(Vector3.UP)
+					st.add_vertex(v)
+			pv = row
+		var mi := MeshInstance3D.new()
+		mi.mesh = st.commit()
+		var m := StandardMaterial3D.new()
+		m.albedo_color = Color(0.05, 0.35, 0.6, 0.85)
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.metallic = 0.2
+		m.roughness = 0.1
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mi.material_override = m
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		tunnel_root.add_child(mi)
 
 
 # Tunnelröhre über der Fahrbahn: Gewölbe, Leuchtbänder an der Decke, Portale an den Enden

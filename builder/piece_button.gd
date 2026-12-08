@@ -75,6 +75,15 @@ func _draw() -> void:
 		var cx := r.get_center()
 		for sd in [-1.0, 1.0]:
 			draw_colored_polygon(PackedVector2Array([cx + Vector2(sd * 22, -16), cx + Vector2(sd * 6, 0), cx + Vector2(sd * 22, 16)]), accent)
+	if p.get("water", false):
+		# Wasser: drei Wellenlinien
+		var cx := r.get_center()
+		for k in 3:
+			var pts2 := PackedVector2Array()
+			for q in 9:
+				var x := -22.0 + q * 5.5
+				pts2.append(cx + Vector2(x, -10.0 + k * 10.0 + sin(q * 1.4) * 3.0))
+			draw_polyline(pts2, Color(0.35, 0.75, 1.0), 3.0, true)
 	if p.get("flat", false):
 		# Flachtunnel: breit und niedrig, Neonleisten quer an der Decke
 		var cx := r.get_center()

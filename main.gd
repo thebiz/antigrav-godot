@@ -3528,8 +3528,8 @@ void fragment(){
 					_quad(est, ea.c - ea.rr * 0.06, eb.c - eb.rr * 0.06, eb.c + eb.rr * 0.06 + eb.uu * 0.25, ea.c + ea.rr * 0.06 + ea.uu * 0.25, ea.rr * -side,
 						Vector2(0, 0), Vector2(0, 1), Vector2(1, 1), Vector2(1, 0))
 					ze += 0.5
-	# See (nur Extreme): die Fahrbahn endet, man gleitet über spiegelndes Wasser; Bojenketten statt Bande
-	if T.X and not T.S:
+	# See (Extreme und eigene Strecke mit Wasser-Teil): die Fahrbahn endet, man gleitet über spiegelndes Wasser; Bojenketten statt Bande
+	if _has_water():
 		var w0 = float(T.WAT[0])
 		var w1 = float(T.WAT[1])
 		var zw = w0 - 16.0
@@ -8337,8 +8337,12 @@ func _soft_dot() -> GradientTexture2D:
 	return soft_dot_tex
 
 
+func _has_water() -> bool:
+	return (T.X and not T.S and not T.C) or (T.C and T.CWAT.size() >= 2)
+
+
 func _water_update(dt: float) -> void:
-	if not T.X or ships.is_empty():
+	if not _has_water() or ships.is_empty():
 		return
 	while wsp.size() < ships.size():
 		wsp.append(_spray_node())
@@ -29439,6 +29443,11 @@ func _custom_load() -> bool:
 	T.CB = d.cb
 	T.CW = d.cw
 	T.CTUN = d.tun
+	T.CWAT = d.get("wat", [])
+	if _ev("CWATZ") != "":
+		T.CWAT = [float(_ev("CWATZ").split(",")[0]), float(_ev("CWATZ").split(",")[1])]   # Test: Wasser hier
+	if T.CWAT.size() >= 2:
+		T.WAT = [float(T.CWAT[0]), float(T.CWAT[1])]
 	if _ev("FTUN") != "":
 		for tu in T.CTUN:   # Test: alle Tunnel als Flachtunnel
 			if tu.size() < 3:
