@@ -22257,6 +22257,7 @@ func _tunnel(dt: float) -> void:
 		_met_step(dt)
 	elif T.C:
 		_met_step(dt)   # eigene Strecke: Meteoriten wie auf dem Mond (John)
+		_moon_fly_step(dt)   # und Raumschiffe, die hoch über der Strecke durchs Bild ziehen
 	var g: Dictionary = _focus()
 	var zl = T.lz(g.z)
 	var k = 0.0
@@ -29555,6 +29556,10 @@ func _custom_build() -> void:
 	# schwebende Partikel in der Luft (Regler im Baukasten, Reiter Himmel): hängen an der Kamera, bleiben aber in der Welt
 	# stehen (local_coords aus) – so fliegt man durch sie hindurch, das gibt Tempo-Gefühl. Wenige Vierecke, kaum Last.
 	_cust_ground_detail(root, gy, mn, mx, str(sk.get("world", "mond")) == "mond", gm)
+	# vorbeifliegende Raumschiffe wie auf dem Mond (John) – zusätzlich zum großen Luftschiff über der Strecke
+	moon_fly = moon_fly.filter(func(fs): return is_instance_valid(fs.n))
+	if moon_fly.is_empty():
+		_moon_fly_make()
 	var dust = float(sk.get("dust", 0.4))
 	if dust > 0.01:
 		_cust_dust.call_deferred(dust, str(sk.get("world", "mond")) == "stadt")
