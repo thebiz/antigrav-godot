@@ -36,10 +36,11 @@ const PIECES := {
 	"schikane": {"name": "Schikane", "kind": "chicane", "n": 2, "off": 7.0},
 	"eng": {"name": "Engstelle", "kind": "narrow", "n": 2, "w": 7.5},
 	"tunnel": {"name": "Tunnel", "kind": "straight", "n": 2, "tunnel": true},
+	"flachtunnel": {"name": "Flachtunnel", "kind": "straight", "n": 2, "tunnel": true, "flat": true},
 	"boost": {"name": "Boost", "kind": "straight", "n": 1, "boost": true},
 }
 const PALETTE := ["gerade", "lang", "kurve_l", "kurve_r", "bogen_l", "bogen_r", "steil_l", "steil_r",
-	"hoch", "runter", "kuppe", "schikane", "eng", "boost", "tunnel"]
+	"hoch", "runter", "kuppe", "schikane", "eng", "boost", "tunnel", "flachtunnel"]
 const EXAMPLE := ["ziel", "lang", "steil_r", "steil_r", "hoch", "runter", "boost", "bogen_r", "bogen_r", "kuppe"]
 
 var pieces: Array = []        # Liste der Teil-IDs, Teil 0 ist immer der Start
@@ -572,6 +573,11 @@ func _sync_mods() -> void:
 	mods_h.resize(pieces.size())
 	mods_t.resize(pieces.size())
 	mods_tun.resize(pieces.size())
+
+
+# Flachtunnel: breit und niedrig mit Neonleisten quer unter der Decke (John)
+func _is_flat(i: int) -> bool:
+	return bool(PIECES[pieces[i]].get("flat", false))
 
 
 func _is_tunnel(i: int) -> bool:
@@ -2163,15 +2169,15 @@ func _export_race() -> void:
 			var o1 := track.closest_offset(g.segs[g.segs.size() - 1].pos) * k + 20.0
 			if o1 < o0:
 				o1 = 20.0 + lap
-			tun.append([o0, o1])
+			tun.append([o0, o1, _is_flat(i)])
 	# zusammenhängende Tunnelstücke zusammenfassen
 	tun.sort_custom(func(x, y): return float(x[0]) < float(y[0]))
 	var tm: Array = []
 	for t in tun:
-		if not tm.is_empty() and float(t[0]) <= float(tm[tm.size() - 1][1]) + 1.0:
+		if not tm.is_empty() and float(t[0]) <= float(tm[tm.size() - 1][1]) + 1.0 and bool(tm[tm.size() - 1][2]) == bool(t[2]):
 			tm[tm.size() - 1][1] = maxf(float(tm[tm.size() - 1][1]), float(t[1]))
 		else:
-			tm.append([float(t[0]), float(t[1])])
+			tm.append([float(t[0]), float(t[1]), bool(t[2])])
 	var dl: Array = []
 	for e in decos:
 		var d: Dictionary = (e as Dictionary).duplicate()
@@ -2313,7 +2319,8 @@ func _rebuild_tunnels() -> void:
 			i += 1
 			continue
 		var a := i
-		while i + 1 < pieces.size() and _is_tunnel(i + 1):
+		var fl := _is_flat(i)
+		while i + 1 < pieces.size() and _is_tunnel(i + 1) and _is_flat(i + 1) == fl:
 			i += 1
 		var b := i
 		var g1: Dictionary = geo[b]
@@ -2323,17 +2330,31 @@ func _rebuild_tunnels() -> void:
 			if o1 < 1.0:
 				o1 = L
 			else:
-				tunnel_root.add_child(_tunnel_mesh(o0, L, true, false))
+				tunnel_root.add_child(_tunnel_mesh(o0, L, true, false, fl))
 				o0 = 0.0
-				tunnel_root.add_child(_tunnel_mesh(o0, o1, false, true))
+				tunnel_root.add_child(_tunnel_mesh(o0, o1, false, true, fl))
 				i += 1
 				continue
-		tunnel_root.add_child(_tunnel_mesh(o0, o1, true, true))
+		tunnel_root.add_child(_tunnel_mesh(o0, o1, true, true, fl))
 		i += 1
 
 
 # Tunnelröhre über der Fahrbahn: Gewölbe, Leuchtbänder an der Decke, Portale an den Enden
-func _tunnel_mesh(o0: float, o1: float, portal0: bool, portal1: bool) -> Node3D:
+# Querschnitt: Gewölbe (th 0…π) bzw. beim Flachtunnel ein breites, niedriges Rechteck – Punkt und Normale nach innen
+func _tprof(th: float, R: float, flat: bool) -> Array:
+	if not flat:
+		return [Vector3(cos(th) * R, 0.2 + sin(th) * R * 0.78, 0.0), -Vector3(cos(th), sin(th) * 0.78, 0.0).normalized()]
+	var H := R * 0.42
+	var P := 2.0 * H + 2.0 * R
+	var s := th / PI * P
+	if s < H:
+		return [Vector3(R, s, 0.0), Vector3(-1, 0, 0)]
+	if s < H + 2.0 * R:
+		return [Vector3(R - (s - H), H, 0.0), Vector3(0, -1, 0)]
+	return [Vector3(-R, H - (s - H - 2.0 * R), 0.0), Vector3(1, 0, 0)]
+
+
+func _tunnel_mesh(o0: float, o1: float, portal0: bool, portal1: bool, flat := false) -> Node3D:
 	var root := Node3D.new()
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -2346,24 +2367,28 @@ func _tunnel_mesh(o0: float, o1: float, portal0: bool, portal1: bool) -> Node3D:
 	for k in steps + 1:
 		var o := lerpf(o0, o1, float(k) / steps)
 		var f := track.frame_at(o)
-		var R := track.width_at(o) * 0.5 + 1.3
+		var R := track.width_at(o) * 0.5 + (2.2 if flat else 1.3)
 		var ring: Array = []
 		for j in N + 1:
 			var th := PI * float(j) / N
-			var lp := Vector3(cos(th) * R, 0.2 + sin(th) * R * 0.78, 0.0)
-			var n := -Vector3(cos(th), sin(th) * 0.78, 0.0).normalized()
-			ring.append([f * lp, f.basis * n, float(j) / N, o / 8.0])
+			var pr: Array = _tprof(th, R, flat)
+			ring.append([f * (pr[0] as Vector3), f.basis * (pr[1] as Vector3), float(j) / N, o / 8.0])
 		# Außenhaut (etwas größer, Normalen nach außen) – damit die Röhre von außen nicht schwarz wirkt
 		for j in N + 1:
 			var th := PI * float(j) / N
-			var lp := Vector3(cos(th) * (R + 0.6), 0.2 + sin(th) * (R + 0.6) * 0.78, 0.0)
-			var n := Vector3(cos(th), sin(th) * 0.78, 0.0).normalized()
-			ring.append([f * lp, f.basis * n, float(j) / N, o / 8.0])
+			var pr: Array = _tprof(th, R + 0.6, flat)
+			ring.append([f * (pr[0] as Vector3), f.basis * -(pr[1] as Vector3), float(j) / N, o / 8.0])
 		var lring: Array = []
-		for th in [PI * 0.33, PI * 0.67]:
-			var c := Vector3(cos(th) * R * 0.97, 0.2 + sin(th) * R * 0.78 * 0.97, 0.0)
-			var tg := Vector3(-sin(th), cos(th), 0.0) * 0.35
-			lring.append([f * (c - tg), f * (c + tg)])
+		if flat:
+			# Flachtunnel: zwei Leuchtbänder längs unter der Decke (im Rennen kommen dazu die Querleisten)
+			for sx in [-0.45, 0.45]:
+				var c := Vector3(sx * R, R * 0.42 - 0.05, 0.0)
+				lring.append([f * (c - Vector3(0.3, 0, 0)), f * (c + Vector3(0.3, 0, 0))])
+		else:
+			for th in [PI * 0.33, PI * 0.67]:
+				var c := Vector3(cos(th) * R * 0.97, 0.2 + sin(th) * R * 0.78 * 0.97, 0.0)
+				var tg := Vector3(-sin(th), cos(th), 0.0) * 0.35
+				lring.append([f * (c - tg), f * (c + tg)])
 		if not prev.is_empty():
 			for j in N * 2 + 1:
 				if j == N:
@@ -2410,7 +2435,7 @@ func _tunnel_mesh(o0: float, o1: float, portal0: bool, portal1: bool) -> Node3D:
 	li.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(li)
 	for pe in [[portal0, o0], [portal1, o1]]:
-		if not pe[0]:
+		if not pe[0] or flat:
 			continue
 		var f := track.frame_at(pe[1])
 		var R := track.width_at(pe[1]) * 0.5 + 1.3

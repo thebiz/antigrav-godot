@@ -3196,6 +3196,63 @@ func _quad(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, d: Vector3, n: V
 	_tri(st, a, c, d, n, ua, uc, ud)
 
 
+# Flachtunnel (eigene Strecke, John): breit und niedrig, dunkle Wände, unter der Decke dichte Neonleisten quer –
+# die huschen bei Tempo im Takt über einen hinweg (zack, zack), dazu zwei Lichtbänder längs. Höhe so, dass die
+# Verfolgerkamera noch darunter passt.
+const FT_H = 1.75
+func _flat_tunnel(tu: Array) -> void:
+	var z0 = float(tu[0])
+	var z1 = float(tu[1])
+	var pr = []
+	var z = z0
+	while z <= z1 + 0.001:
+		var f = T.frame(z)
+		var W = T.TW * T.cwidth(z) + 1.3
+		var c: Vector3 = f.c
+		# Querschnitt: links unten, links oben, rechts oben, rechts unten
+		var row = [c - f.rr * W - f.uu * 0.35, c - f.rr * W + f.uu * FT_H, c + f.rr * W + f.uu * FT_H, c + f.rr * W - f.uu * 0.35]
+		if pr.size() > 0:
+			st_z = z - 0.5
+			var ns = [f.rr, -f.uu, -f.rr]
+			for i in range(3):
+				_quad(_st("tube"), pr[i], row[i], row[i + 1], pr[i + 1], ns[i], Vector2(z - 1.0, 0.0), Vector2(z, 0.0), Vector2(z, 1.0), Vector2(z - 1.0, 1.0))
+		pr = row
+		z += 1.0
+	# Neonleisten quer unter der Decke, abwechselnd Cyan und Magenta (jede fünfte), eng gesetzt
+	var zt = z0 + 0.6
+	var k = 0
+	while zt < z1 - 0.4:
+		var f = T.frame(zt)
+		var f2 = T.frame(zt + 0.1)
+		var W = T.TW * T.cwidth(zt) + 1.1
+		var hy = FT_H - 0.03
+		st_z = zt
+		_quad(_st("ftM" if k % 5 == 4 else "ftC"), f.c - f.rr * W + f.uu * hy, f2.c - f2.rr * W + f2.uu * hy, f2.c + f2.rr * W + f2.uu * hy, f.c + f.rr * W + f.uu * hy, -f.uu)
+		zt += 1.3
+		k += 1
+	# Lichtbänder längs unter der Decke und unten an den Wänden
+	var Wl = func(zq): return T.TW * T.cwidth(zq) + 1.28
+	for sd in [-1.0, 1.0]:
+		_strip("ftL", z0, z1, (func(zq): return sd * float(Wl.call(zq)) * 0.55), (func(zq): return sd * float(Wl.call(zq)) * 0.58), FT_H - 0.04, FT_H - 0.04)
+	# Portale: Neonrahmen an beiden Enden
+	for e in [0, 1]:
+		var ze = z0 + 0.05 if e == 0 else z1 - 0.05
+		var f = T.frame(ze)
+		var W = T.TW * T.cwidth(ze) + 1.3
+		st_z = ze
+		var nrm: Vector3 = f.fw * (-1.0 if e == 0 else 1.0)
+		var c: Vector3 = f.c
+		var a = c - f.rr * W + f.uu * FT_H
+		var b = c + f.rr * W + f.uu * FT_H
+		var t = 0.12
+		_quad(_st("ringC"), a, b, b - f.uu * t, a - f.uu * t, nrm)
+		for sd in [-1.0, 1.0]:
+			var p0 = c + f.rr * sd * W - f.uu * 0.3
+			var p1 = c + f.rr * sd * W + f.uu * FT_H
+			var q = -f.rr * sd * t
+			_quad(_st("ringC"), p0, p1, p1 + q, p0 + q, nrm)
+
+
 # Kasten im Streckenrahmen: Mitte (lat, h) an Stelle z, halbe Maße (seitlich, hoch, längs)
 func _box(key: String, z: float, lat: float, h: float, hx: float, hy: float, hz: float) -> void:
 	st_z = z
@@ -3710,6 +3767,9 @@ void fragment(){
 		_ring("ringC" if int(floor(zr / 150.0)) % 2 == 0 else "ringM", float(zr), TW + 0.55, 0.95, 0.065)
 	# Tunnel: Röhre innen, leuchtende Ringe, Deckenband
 	for tu in T.tuns():   # Dschungel: ein dunkler Erdtunnel in der Steilkurve
+		if T.C and tu.size() > 2 and bool(tu[2]):
+			_flat_tunnel(tu)   # eigene Strecke: Flachtunnel
+			continue
 		var R = TW + 0.25
 		var am = acos(maxf(-1.0, -0.56 / R))
 		var na = 22
@@ -3862,6 +3922,9 @@ void fragment(){
 	mats["postL"] = _neon(CY, 2.2)
 	mats["postR"] = _neon(MG, 2.2)
 	mats["tlight"] = _neon(Color(0.9, 0.95, 1.0), 4.0)
+	mats["ftC"] = _neon(CY, 2.2)   # Flachtunnel: Querleisten gedämpft, sonst überstrahlt die ganze Decke
+	mats["ftM"] = _neon(MG, 2.2)
+	mats["ftL"] = _neon(Color(0.9, 0.95, 1.0), 1.6)
 	mats["efield"] = _shader_mat(EF_SHADER)
 	mats["ringA"] = _shader_mat("""
 shader_type spatial;
@@ -29376,6 +29439,12 @@ func _custom_load() -> bool:
 	T.CB = d.cb
 	T.CW = d.cw
 	T.CTUN = d.tun
+	if _ev("FTUN") != "":
+		for tu in T.CTUN:   # Test: alle Tunnel als Flachtunnel
+			if tu.size() < 3:
+				tu.append(true)
+			tu[2] = true
+		print("FTUN ", T.CTUN, " c110=", T.frame(110.0).c, " fw=", T.frame(110.0).fw)
 	T.LAP = float(d.get("lap", 700.0))
 	T.PN = int(round(T.LAP / 35.0))
 	T.LAPS = clampi(int(round(3500.0 / T.LAP)), 2, 5)
