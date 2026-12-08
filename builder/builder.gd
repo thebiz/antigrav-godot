@@ -491,6 +491,44 @@ func replace_sel(id: String) -> void:
 	if sel_a <= 0 and cursor == 0:
 		_say("Der Start bleibt – tausche ein anderes Teil")
 		return
+	# gerade Teile verschiedener Länge (Gerade 1, Lang/Tunnel/Flachtunnel/Wasser 2): Gesamtlänge bleibt gleich,
+	# sonst ginge der Rundkurs auf (John) – z. B. zwei Geraden → ein Flachtunnel, ein Lang → zwei Geraden
+	var idx: Array = _sel_indices().filter(func(k): return k >= 1)
+	var nn := _plain_n(id)
+	if nn > 0 and not idx.is_empty() and sel_a >= 1 and sel_a <= cursor:
+		var S := 0
+		var plain := true
+		for k in idx:
+			var m := _plain_n(pieces[k])
+			if m <= 0:
+				plain = false
+				break
+			S += m
+		if plain and S != nn * idx.size():
+			if S % nn != 0:
+				_say("%s ist %d Felder lang – markier Gerade-Teile mit zusammen %d Feldern (z. B. zwei Geraden oder ein Lang), dann bleibt die Runde zu" % [PIECES[id].name, nn, nn])
+				return
+			_push_undo()
+			_sync_mods()
+			var cnt := S / nn
+			var h0: float = mods_h[sel_a]
+			var t0: float = mods_t[sel_a]
+			for _r in idx.size():
+				pieces.remove_at(sel_a)
+				mods_h.remove_at(sel_a)
+				mods_t.remove_at(sel_a)
+				mods_tun.remove_at(sel_a)
+			for _r in cnt:
+				pieces.insert(sel_a, id)
+				mods_h.insert(sel_a, h0)
+				mods_t.insert(sel_a, t0)
+				mods_tun.insert(sel_a, false)
+			cursor = sel_a + cnt - 1
+			_rebuild()
+			_save()
+			_sfx_click()
+			_say("Getauscht: %s (Länge bleibt gleich)" % PIECES[id].name)
+			return
 	_push_undo()
 	for k in _sel_indices():
 		if k >= 1:
@@ -502,6 +540,14 @@ func replace_sel(id: String) -> void:
 		_say("Getauscht – passt aber nicht ganz (rot). Rückgängig oder anderes Teil.")
 	else:
 		_say("Getauscht: %s" % PIECES[id].name)
+
+
+# Länge eines „schlichten“ geraden Teils (ohne Höhenänderung, Kuppe usw.), sonst 0
+func _plain_n(pid: String) -> int:
+	var p: Dictionary = PIECES[pid]
+	if str(p.kind) != "straight" or p.has("dl") or pid == "ziel":
+		return 0
+	return int(p.get("n", 1))
 
 
 func set_swap(on: bool) -> void:
