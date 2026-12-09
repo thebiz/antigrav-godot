@@ -2168,7 +2168,7 @@ func _save_now() -> void:
 # Feld-Plätze des Spiels in jeder Runde gleich), mindestens 420.
 func _export_race() -> void:
 	var L := track.get_length()
-	var out := {"v": RACE_VER, "closed": closed and bad.is_empty() and L > 100.0}
+	var out := {"v": RACE_VER, "closed": closed and bad.is_empty() and L > 100.0, "name": _cur_name()}
 	if not out.closed:
 		var f0 := FileAccess.open(RACE_FILE, FileAccess.WRITE)
 		if f0:
@@ -2276,7 +2276,7 @@ func _export_race() -> void:
 		if f2.origin.y > 2.5:
 			piers.append(f2.origin * k)
 		o2 += 22.0
-	out.merge({"k": k, "lap": lap, "len": L, "cc": cc, "cf": cf, "cr": cr, "cu": cu, "ck": ck, "cb": cb, "cw": cw, "tun": tm, "wat": wat, "laps": int(sky.get("laps", 0)),
+	out.merge({"k": k, "lap": lap, "len": L, "cc": cc, "cf": cf, "cr": cr, "cu": cu, "ck": ck, "cb": cb, "cw": cw, "tun": tm, "wat": wat, "laps": int(sky.get("laps", 0)), "name": _cur_name(),
 		"decos": dl, "sky": SkyLib.merged(sky), "piers": piers})
 	var f := FileAccess.open(RACE_FILE, FileAccess.WRITE)
 	if f:

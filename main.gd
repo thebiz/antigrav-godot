@@ -417,6 +417,17 @@ func _ready() -> void:
 	if T.TUBE:
 		custom_on = true
 	T.C = custom_on and _custom_load()
+	# tubeOut: nie auf die normalen Strecken mit Stadt zurückfallen – eigene Strecke noch nicht fahrbereit → Startstrecke,
+	# und das auch sagen (John: „egal was ich drücke, ich komme immer auf die andere Strecke“)
+	if T.TUBE and not T.C:
+		tube_note = "Your track isn't a closed circuit yet – racing the starter track"
+		T.C = _custom_load(true)
+	elif T.TUBE:
+		tube_note = "Track: " + str(cust.get("name", "")) if str(cust.get("name", "")) != "" else ""
+	if _ev("LAPDBG") != "":
+		print("LAPDBG C=", T.C, " LAP=", T.LAP, " note=", tube_note)
+	if tube_note != "":
+		get_tree().create_timer(1.2).timeout.connect(func(): _toast(tube_note))
 	if custom_on and not T.C:
 		custom_on = false
 	T.M = _moon()   # eigene Streckenführung auf dem Mond
@@ -29510,9 +29521,14 @@ func _tube_app() -> bool:
 	return OS.has_feature("tubeout") or _ev("TUBEOUT") != ""
 
 
-func _custom_load() -> bool:
+var tube_note = ""   # tubeOut: welche Strecke gefahren wird (Hinweis beim Start)
+
+
+func _custom_load(starter := false) -> bool:
 	var cf = CUST_FILE
-	if not FileAccess.file_exists(cf):
+	if starter:
+		cf = "res://tube/start.dat"
+	elif not FileAccess.file_exists(cf):
 		if not T.TUBE:
 			return false
 		cf = "res://tube/start.dat"   # tubeOut, noch keine eigene Strecke gebaut: Startstrecke
