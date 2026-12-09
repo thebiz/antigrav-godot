@@ -2573,6 +2573,10 @@ func _upd_show() -> void:
 # ---------------------------------------------------------------- Einstellungen (im Handy gespeichert)
 func _load_cfg() -> void:
 	var c = ConfigFile.new()
+	# tubeOut, erster Start: Johns Einstellungen aus AntiGrav als Grundwerte (tube/settings.txt, falls vorhanden)
+	if _tube_app() and not FileAccess.file_exists(CFG_PATH) and FileAccess.file_exists("res://tube/settings.txt"):
+		_fx_load()
+		_settings_apply(FileAccess.get_file_as_string("res://tube/settings.txt"))
 	if c.load(CFG_PATH) == OK:
 		for k in cfg.keys():
 			cfg[k] = c.get_value("s", k, cfg[k])
@@ -2581,6 +2585,39 @@ func _load_cfg() -> void:
 	if int(cfg.get("fpsv", 0)) == 0:   # FPS-Anzeige einmalig einschalten (John), danach gilt der Schalter in den Einstellungen
 		cfg.fps = 1
 		cfg.fpsv = 1
+
+
+# Alle Einstellungen als Text (für die Zwischenablage): Schalter/Regler (cfg) und Fahrphysik/Effekte (fx), ohne den eigenen Song
+func _settings_text() -> String:
+	var c = cfg.duplicate(true)
+	c.erase("osong")
+	c.erase("osongn")
+	return "AGSET1\n" + var_to_str({"cfg": c, "fx": fx})
+
+
+func _settings_apply(t: String) -> bool:
+	t = t.strip_edges()
+	if not t.begins_with("AGSET1"):
+		return false
+	var d = str_to_var(t.substr(6).strip_edges())
+	if not (d is Dictionary):
+		return false
+	var c = d.get("cfg", {})
+	if c is Dictionary:
+		for k in c:
+			if cfg.has(k) and not (k in ["osong", "osongn"]):
+				cfg[k] = c[k]
+		_save_cfg()
+	var f = d.get("fx", {})
+	if f is Dictionary:
+		for gk in FXS:
+			if f.get(gk) is Dictionary:
+				for it in FXS[gk]:
+					var v = f[gk].get(it[0])
+					if v is float or v is int:
+						fx[gk][it[0]] = clampf(float(v), it[2], it[3])
+		_fx_save()
+	return true
 
 
 func _save_cfg() -> void:
@@ -12449,6 +12486,23 @@ func _menu() -> void:
 		else:
 			_own_song_pick(bos))
 	sp.add_child(bos)
+	# Einstellungen zwischen AntiGrav und tubeOut übertragen (John): getrennte Apps haben getrennten Speicher –
+	# über die Zwischenablage kommen Fahrphysik, Farben und alle Schalter 1:1 rüber (der eigene Song ist eine Datei, der nicht)
+	var bcp = _btn("Copy settings (for tubeOut)" if not T.TUBE else "Copy settings")
+	bcp.add_theme_font_size_override("font_size", 30)
+	bcp.pressed.connect(func():
+		DisplayServer.clipboard_set(_settings_text())
+		_toast("Settings copied – paste them in the other app"))
+	sp.add_child(bcp)
+	var bps = _btn("Paste settings from AntiGrav" if T.TUBE else "Paste settings")
+	bps.add_theme_font_size_override("font_size", 30)
+	bps.pressed.connect(func():
+		if _settings_apply(DisplayServer.clipboard_get()):
+			_toast("Settings taken over")
+			get_tree().reload_current_scene.call_deferred()
+		else:
+			_toast("No settings in the clipboard – copy them in the other app first"))
+	sp.add_child(bps)
 	var bml = _btn("Copy missile-cam log")
 	bml.add_theme_font_size_override("font_size", 30)
 	bml.pressed.connect(func():
