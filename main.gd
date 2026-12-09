@@ -58,7 +58,7 @@ var bld_mm: MultiMesh
 var cam: Camera3D
 var ships: Array = []  # Zustand je Gleiter (Dictionary), [0] = du
 var state = "menu"
-var cfg = {"pads": 0, "ship": 0, "speed": 1.0, "gfx": 2, "glow": 0.5, "neon": 0.8, "vol": 0.9, "ai": 1.05, "look": 0, "res": 0.85, "fps": 1, "fpsv": 0, "cap": 0, "perf": 0, "pname": "", "tips": 1, "tseen": "", "live": 0, "comic": 1, "hud": 2, "ctrl": 1, "music": 0.6, "voice": 1.0, "vib": 1, "kcam": 0, "mcam": 1, "view": 0, "vmode": 0, "trk": 1, "tmega": 0, "fblur": 1, "osong": "", "osongn": "", "duck": 0.5, "sfx": 1.0, "dvoice": 0.5, "osongl": [], "hvj": "", "phys_slots": [null, null, null]}
+var cfg = {"pads": 0, "ship": 0, "speed": 1.0, "gfx": 2, "glow": 0.5, "neon": 0.8, "vol": 0.9, "ai": 1.05, "look": 0, "res": 0.85, "fps": 1, "fpsv": 0, "cap": 0, "perf": 0, "pname": "", "tips": 1, "tseen": "", "live": 0, "comic": 1, "hud": 2, "ctrl": 1, "music": 0.6, "voice": 1.0, "vib": 1, "kcam": 0, "mcam": 1, "view": 0, "vmode": 0, "trk": 1, "tmega": 0, "fblur": 1, "osong": "", "osongn": "", "duck": 0.5, "sfx": 1.0, "dvoice": 0.5, "osongl": [], "tsong": 0, "hvj": "", "phys_slots": [null, null, null]}
 var neon_mats = []  # [Material, Grundhelligkeit]
 var snd = {}
 var loops = {}
@@ -2580,6 +2580,18 @@ func _load_cfg() -> void:
 	if c.load(CFG_PATH) == OK:
 		for k in cfg.keys():
 			cfg[k] = c.get_value("s", k, cfg[k])
+	# tubeOut: Johns Song „Elevation“ steckt fest in der App (tube/song.bin, Ogg) – einmalig als eigener Song einrichten
+	if _tube_app() and str(cfg.get("osong", "")) == "" and int(cfg.get("tsong", 0)) == 0 and FileAccess.file_exists("res://tube/song.bin"):
+		var sb = FileAccess.get_file_as_bytes("res://tube/song.bin")
+		var sf = FileAccess.open("user://own_song.ogg", FileAccess.WRITE)
+		if sf != null and sb.size() > 64:
+			sf.store_buffer(sb)
+			sf.close()
+			cfg.osong = "ogg"
+			cfg.osongn = "Elevation"
+			cfg.osongl = []
+		cfg.tsong = 1
+		_save_cfg()
 	cfg.ship = clampi(int(cfg.ship), 0, SHIPS.size() - 1)
 	cfg.gfx = clampi(int(cfg.gfx), 0, 2)
 	if int(cfg.get("fpsv", 0)) == 0:   # FPS-Anzeige einmalig einschalten (John), danach gilt der Schalter in den Einstellungen
