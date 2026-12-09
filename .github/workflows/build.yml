@@ -98,10 +98,24 @@ jobs:
           tail -150 build/export.log
           test -f build/AntiGrav3D-${{ github.run_number }}${{ matrix.suffix }}.apk
 
+      # zweite App aus demselben Code: tubeOut (Export-Merkmal „tubeout“, eigenes Paket, Name und Icon) – lässt sich
+      # neben AntiGrav installieren
+      - name: tubeOut-APK bauen
+        env:
+          ANDROID_HOME: /usr/lib/android-sdk
+          ANDROID_SDK_ROOT: /usr/lib/android-sdk
+          GODOT_ANDROID_KEYSTORE_RELEASE_PATH: /tmp/sign/debug.keystore
+          GODOT_ANDROID_KEYSTORE_RELEASE_USER: androiddebugkey
+          GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: android
+        run: |
+          godot --headless --verbose --path . --export-release "Android tubeOut" build/tubeOut-${{ github.run_number }}.apk > build/export-tube.log 2>&1 || true
+          tail -60 build/export-tube.log
+          test -f build/tubeOut-${{ github.run_number }}.apk
+
       - uses: actions/upload-artifact@v4
         with:
           name: apk${{ matrix.suffix }}
-          path: build/AntiGrav3D-${{ github.run_number }}${{ matrix.suffix }}.apk
+          path: build/*.apk
           retention-days: 2
 
       - name: Protokoll bei Fehler hochladen

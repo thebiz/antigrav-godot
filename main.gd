@@ -412,6 +412,10 @@ func _ready() -> void:
 	T.LAPS = 5
 	if _ev("CUSTOM") != "":
 		custom_on = true   # nur zum Testen am Rechner
+	# tubeOut (zweite App aus demselben Repo, John): immer die eigene Strecke, als geschlossene Röhre
+	T.TUBE = _tube_app()
+	if T.TUBE:
+		custom_on = true
 	T.C = custom_on and _custom_load()
 	if custom_on and not T.C:
 		custom_on = false
@@ -430,7 +434,7 @@ func _ready() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--shot="):
 			shot_arg = true
-	cine_pending = not cine_done and (not shot_arg or _ev("CINE") != "") and int(cfg.get("intro", 1)) == 1
+	cine_pending = not T.TUBE and not cine_done and (not shot_arg or _ev("CINE") != "") and int(cfg.get("intro", 1)) == 1
 	_cut_load()
 	RenderingServer.frame_pre_draw.connect(_seq_pause_hold)
 	if OS.get_cmdline_user_args().has("--free") and OS.get_environment("AG_RELOADED") == "":
@@ -3435,24 +3439,25 @@ func _build_track() -> void:
 	if T.has_pipe():
 		var pz0 = float(T.pipe_r()[0])
 		var pz1 = float(T.pipe_r()[1])
-		var NP = 48
+		var NP = 32 if T.TUBE else 48   # tubeOut: Röhre über die ganze Runde – etwas gröber, sonst zu viele Dreiecke
+		var DZ = 1.0 if T.TUBE else 0.5
 		var zt = pz0
 		st_uvz = 2
 		while zt < pz1 - 0.001:
 			st_z = zt
 			var tst = _st("pipe")
 			var la = T.lim(zt)
-			var lb = T.lim(zt + 0.5)
+			var lb = T.lim(zt + DZ)
 			for k in range(NP):
 				var u0 = -1.0 + 2.0 * k / NP
 				var u1 = -1.0 + 2.0 * (k + 1) / NP
 				var a0 = T.sframe(zt, u0 * la)
 				var a1 = T.sframe(zt, u1 * la)
-				var b0 = T.sframe(zt + 0.5, u0 * lb)
-				var b1 = T.sframe(zt + 0.5, u1 * lb)
+				var b0 = T.sframe(zt + DZ, u0 * lb)
+				var b1 = T.sframe(zt + DZ, u1 * lb)
 				_quad(tst, a0.c, b0.c, b1.c, a1.c, a0.uu,
-					Vector2(u0 * la, zt), Vector2(u0 * lb, zt + 0.5), Vector2(u1 * lb, zt + 0.5), Vector2(u1 * la, zt))
-			zt += 0.5
+					Vector2(u0 * la, zt), Vector2(u0 * lb, zt + DZ), Vector2(u1 * lb, zt + DZ), Vector2(u1 * la, zt))
+			zt += DZ
 		st_uvz = 0
 		mats["pipe"] = _shader_mat("""
 shader_type spatial;
@@ -3516,8 +3521,8 @@ void fragment(){
 	ALBEDO=c;
 	ALPHA=al;
 }""" % [T.PR, pz0, pz1])
-		# Ränder der Halbröhre an den Enden (wo noch keine geschlossene Röhre ist)
-		for side in [-1.0, 1.0]:
+		# Ränder der Halbröhre an den Enden (wo noch keine geschlossene Röhre ist) – tubeOut: keine Enden
+		for side in ([] if T.TUBE else [-1.0, 1.0]):
 			for rng in [[pz0, pz0 + T.PT], [pz1 - T.PT, pz1]]:
 				var ze = float(rng[0])
 				while ze < float(rng[1]) - 0.001:
@@ -3747,7 +3752,7 @@ void fragment(){
 		else:
 			_box("metal", zc, sd * (TW + 0.44), 0.86, 0.03, 0.76, 0.78)
 			_board(zc, sd, k % 4)
-	if not _jungle() and not _moon():
+	if not _jungle() and not _moon() and not T.TUBE:
 		_tribunes()
 		_blimp_make()
 	_props_make()
@@ -12006,13 +12011,13 @@ func _menu() -> void:
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	cl.add_child(root)
 	ui.root = root
-	var title = _lbl(LOGO_TXT, 96)
+	var title = _lbl("tubeOut" if T.TUBE else LOGO_TXT, 96)
 	title.add_theme_font_override("font", _logo_font())
 	title.add_theme_color_override("font_color", Color(0.75, 0.95, 1.0))
 	title.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	title.offset_top = 170
 	root.add_child(title)
-	var sub = _lbl("3D  ·  MOON BASE" if _moon() else "3D  ·  NEON NIGHT", 28)
+	var sub = _lbl("NEON TUNNEL RACING" if T.TUBE else ("3D  ·  MOON BASE" if _moon() else "3D  ·  NEON NIGHT"), 28)
 	sub.modulate = Color(1, 1, 1, 0.6)
 	sub.set_anchors_preset(Control.PRESET_TOP_WIDE)
 	sub.offset_top = 290
@@ -22260,7 +22265,7 @@ func _tunnel(dt: float) -> void:
 	if _moon():
 		_moon_fly_step(dt)
 		_met_step(dt)
-	elif T.C:
+	elif T.C and not T.TUBE:
 		_met_step(dt)   # eigene Strecke: Meteoriten wie auf dem Mond (John)
 		_moon_fly_step(dt)   # und Raumschiffe, die hoch über der Strecke durchs Bild ziehen
 	var g: Dictionary = _focus()
@@ -29434,10 +29439,18 @@ var cam_ft = 0.0   # Kamera im Flachtunnel (0…1)
 var cust_base = [0.35, 0.0, 0.45]   # Umgebungslicht, Nebel, Sonne – wie im Baukasten eingestellt (der Tunnel dunkelt davon ab)
 
 
+# tubeOut-App: per Export-Merkmal „tubeout“ (zum Testen am Rechner: TUBEOUT=1)
+func _tube_app() -> bool:
+	return OS.has_feature("tubeout") or _ev("TUBEOUT") != ""
+
+
 func _custom_load() -> bool:
-	if not FileAccess.file_exists(CUST_FILE):
-		return false
-	var f = FileAccess.open(CUST_FILE, FileAccess.READ)
+	var cf = CUST_FILE
+	if not FileAccess.file_exists(cf):
+		if not T.TUBE:
+			return false
+		cf = "res://tube/start.dat"   # tubeOut, noch keine eigene Strecke gebaut: Startstrecke
+	var f = FileAccess.open(cf, FileAccess.READ)
 	if f == null:
 		return false
 	var d = f.get_var()
@@ -29518,10 +29531,31 @@ func _cust_pads_fill() -> void:
 
 
 # Welt um die eigene Strecke: Himmel und Licht wie im Baukasten, Boden, Stützen, Deko
+# tubeOut: keine Außenwelt – kein Himmel, kein Boden, keine Stadt. Nur Schwarz um die Röhre; die frei werdende
+# Leistung bleibt für Effekte in der Röhre (Nebel, Rauch, Licht).
+func _tube_world() -> void:
+	wenv.sky = null
+	wenv.background_mode = Environment.BG_COLOR
+	wenv.background_color = Color(0, 0, 0)
+	wenv.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	wenv.ambient_light_color = Color(0.35, 0.4, 0.55)
+	wenv.ambient_light_energy = 0.5
+	wenv.fog_enabled = false
+	wenv.volumetric_fog_enabled = false
+	if moon != null:
+		moon.light_energy = 0.35
+		moon.shadow_enabled = false
+	cust_base = [wenv.ambient_light_energy, 0.0, moon.light_energy if moon != null else 0.0]
+	_cust_quake_on.call_deferred()
+
+
 func _custom_build() -> void:
 	var root = Node3D.new()
 	root.name = "CustomWorld"
 	add_child(root)
+	if T.TUBE:
+		_tube_world()
+		return
 	var k = float(cust.get("k", 1.0))
 	var MS = CUST_MS
 	var gy = -0.2
