@@ -17771,11 +17771,24 @@ func _wall_node(sup := false) -> MeshInstance3D:
 func _wall_pose(mi: MeshInstance3D, z: float, age: float, hf: float) -> void:
 	var f = T.frame(z)
 	var X: Dictionary = fx.wall
-	mi.global_transform = Transform3D(Basis(f.rr, f.uu, f.fw), f.c + f.uu * (0.72 * float(X.height)))
+	# im Tunnel der eigenen Strecke füllt das Kraftfeld den ganzen Querschnitt – Boden bis Decke, Wand bis Wand (John);
+	# was über den Tunnel hinausragt, verdeckt die Tunnelwand
+	var wsz = Vector2(T.TW * 2.0, 1.4 * float(X.height))
+	var wy = 0.72 * float(X.height)
+	if T.C and T.in_tun(T.lz(z)):
+		if T.flat_k(T.lz(z)) > 0.5:
+			wsz = Vector2((T.TW * T.cwidth(z) + 1.4) * 2.0, FT_H + 0.5)
+			wy = FT_H * 0.5 - 0.1
+		else:
+			var R = T.TW * T.cwidth(z) + 0.25
+			wsz = Vector2(R * 2.0 + 0.4, R + 0.8)
+			wy = (0.4 + R) * 0.5
+	mi.global_transform = Transform3D(Basis(f.rr, f.uu, f.fw), f.c + f.uu * wy)
+	if (mi.mesh as QuadMesh).size != wsz:
+		(mi.mesh as QuadMesh).size = wsz
 	var wkey = Vector4(float(X.height), float(X.hue), float(X.bolts), float(X.glow))
 	if mi.get_meta("wkey", Vector4(-1, -1, -1, -1)) != wkey:
 		mi.set_meta("wkey", wkey)
-		(mi.mesh as QuadMesh).size = Vector2(T.TW * 2.0, 1.4 * float(X.height))
 		var wm: ShaderMaterial = mi.material_override
 		wm.set_shader_parameter("wc", _v3(_hs(Color(1.0, 0.5, 0.1), float(X.hue))))
 		wm.set_shader_parameter("bk", float(X.bolts))
@@ -19912,6 +19925,10 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 		var vis_on = s.rsT <= 0.0 or fmod(s.rsT, 0.09) > 0.035
 		if (s.node as Node3D).visible != vis_on:
 			(s.node as Node3D).visible = vis_on
+	if is_p and _ev("TWPN") != "" and racing and race_t > 2.0 and not s.get("twpn", false):
+		s.twpn = true   # nur zum Testen: Waffe geben und sofort zünden
+		s.wpn = _ev("TWPN")
+		_fire()
 	if is_p and _ev("TELEZ") != "" and racing and not s.get("telez", false):
 		s.telez = true   # nur zum Testen: Spieler an eine Stelle der Strecke setzen
 		s.z = float(_ev("TELEZ"))
@@ -19949,6 +19966,15 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 					s.slow = minf(s.slow, 0.9)
 	# Leitplanke: weich parallel ausrichten, etwas bremsen
 	var ml = T.lim(s.z) - 0.3
+	# Turbo-Korridor (John): bei voller Fahrt zieht es einen sanft zur Mitte und der Kurs dreht von der Bande weg –
+	# ausweichen geht weiterhin, nur an die Bande knallt man nicht mehr
+	if _turbo_guard(s) and not s.air and not T.pipe_full(s.z):
+		var cw = ml * 0.72
+		var ex = absf(s.lat) - cw
+		if ex > 0.0:
+			s.lat -= signf(s.lat) * ex * minf(1.0, dt * 3.5)
+			if signf(sin(s.vpsi)) == signf(s.lat):
+				s.vpsi -= s.vpsi * minf(1.0, dt * 9.0 * clampf(ex / maxf(0.1, ml - cw), 0.2, 1.0))
 	if T.M and T.fk(s.z) > 0.001:
 		_fork_clamp(s, dt, racing, is_p)
 	elif T.pipe_full(s.z):
@@ -19960,6 +19986,15 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 		# Übergang Röhre → Bahn: wer zu weit oben fährt, wird sanft die Wand hinunter getragen (keine Bande, kein Abbremsen)
 		s.lat = signf(s.lat) * ml
 		s.vpsi -= s.vpsi * minf(1.0, dt * 3.0)
+	elif absf(s.lat) > ml and not s.air and _turbo_guard(s):
+		# Turbo: unsichtbares Kraftfeld an der Bande federt einen zurück – kein Bremsen, kein Kratzen (John)
+		s.lat = signf(s.lat) * ml
+		if signf(sin(s.vpsi)) == signf(s.lat):
+			s.vpsi = -s.vpsi * 0.35
+		s.psi -= s.psi * minf(1.0, dt * 8.0)
+		if race_t - s.hitT > 0.35 and racing:
+			s.hitT = race_t
+			_shield_ping(s)
 	elif absf(s.lat) > ml and not s.air:
 		s.lat = signf(s.lat) * ml
 		s.psi -= s.psi * minf(1.0, dt * 6.0)
@@ -20004,6 +20039,11 @@ func _ap_target(s: Dictionary) -> float:
 		s.fkside = -float(s.get("fkside", 1.0))
 	var zz = zq if T.fk(zq) > 0.0 else float(s.z)
 	return T.lane_r(zz) if float(s.fkside) > 0.0 else T.lane_l(zz)
+
+
+# Turbo-Waffe aktiv oder kräftiger Schub (Boost-Feld/Turbo): dann gilt der Korridor
+func _turbo_guard(s: Dictionary) -> bool:
+	return float(s.get("turbo", 0.0)) > 0.0 or float(s.get("boost", 0.0)) > 1.2
 
 
 func _fork_clamp(s: Dictionary, dt: float, racing: bool, is_p: bool) -> void:
