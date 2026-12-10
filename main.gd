@@ -17844,7 +17844,7 @@ func _wall_pose(mi: MeshInstance3D, z: float, age: float, hf: float) -> void:
 	# was über den Tunnel hinausragt, verdeckt die Tunnelwand
 	var wsz = Vector2(T.TW * 2.0, 1.4 * float(X.height))
 	var wy = 0.72 * float(X.height)
-	if T.C and T.in_tun(T.lz(z)):
+	if T.TUBE and T.C and T.in_tun(T.lz(z)):
 		if T.flat_k(T.lz(z)) > 0.5:
 			wsz = Vector2((T.TW * T.cwidth(z) + 1.4) * 2.0, FT_H + 0.5)
 			wy = FT_H * 0.5 - 0.1
@@ -20112,6 +20112,8 @@ func _ap_target(s: Dictionary) -> float:
 
 # Turbo-Waffe aktiv oder kräftiger Schub (Boost-Feld/Turbo): dann gilt der Korridor
 func _turbo_guard(s: Dictionary) -> bool:
+	if not T.TUBE:
+		return false   # nur tubeOut (John: AntiGrav bleibt, wie es war)
 	return float(s.get("turbo", 0.0)) > 0.0 or float(s.get("boost", 0.0)) > 1.2
 
 

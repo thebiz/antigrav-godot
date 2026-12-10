@@ -1429,7 +1429,7 @@ func _build_ui() -> void:
 	grid.add_theme_constant_override("h_separation", 6)
 	grid.add_theme_constant_override("v_separation", 6)
 	pv.add_child(grid)
-	for id in PALETTE.filter(func(x): return not (TUBE and x == "wasser")):
+	for id in PALETTE.filter(func(x): return not (TUBE and x == "wasser") and not (not TUBE and x == "dunkeltunnel")):
 		var pc := Control.new()
 		pc.set_script(preload("res://builder/piece_button.gd"))
 		pc.set("builder", self)
