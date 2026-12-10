@@ -3348,6 +3348,59 @@ func _flat_tunnel(tu: Array) -> void:
 			_quad(_st("ringC"), p0, p1, p1 + q, p0 + q, nrm)
 
 
+# Dunkeltunnel (John): auf schwarzen Wänden leuchtende Neon-Graffiti – Schriftzüge, Pfeile, Symbole, abwechselnd
+# links und rechts, leicht schräg. Leuchtende Schriftflächen ohne eigene Lampen (bleibt flüssig).
+const GRAF_T = ["NO LIMITS", "» » »", "tubeOut", "FASTER", "◆ ◇ ◆", "I ♥ CLAUDE", "ZERO G", "GO GO GO", "✦", "DON'T LOOK BACK",
+	"∞", "ZONE 7", "→ → →", "VOID", "NEON", "FULL THROTTLE", "★", "NO BRAKES", "◢◤◢◤", "HYPER", "⚡", "STAY LOW"]
+const GRAF_C = [Color(0.2, 1.0, 1.0), Color(1.0, 0.25, 0.8), Color(0.45, 1.0, 0.3), Color(1.0, 0.55, 0.1), Color(0.7, 0.45, 1.0)]
+var graf_font: SystemFont
+var graf_i = 0
+func _graffiti(tu: Array, R0: float, am: float) -> void:
+	if graf_font == null:
+		graf_font = SystemFont.new()
+		graf_font.font_names = PackedStringArray(["sans-serif-black", "sans-serif", "Roboto", "DejaVu Sans"])
+		graf_font.font_weight = 900
+		graf_font.font_italic = true
+	var root = get_node_or_null("Graffiti")
+	if root == null:
+		root = Node3D.new()
+		root.name = "Graffiti"
+		add_child(root)
+	var zt = float(tu[0]) + 3.0
+	var sd = 1.0
+	while zt < float(tu[1]) - 2.0:
+		var f = T.frame(zt)
+		var R = (T.TW * T.cwidth(zt) + 0.25) if T.C else R0
+		var ph = sd * am * randf_range(0.38, 0.62)
+		var n: Vector3 = -(f.rr * sin(ph) + f.uu * cos(ph))   # zeigt ins Tunnelinnere
+		var pos: Vector3 = f.c + f.uu * 0.4 + (f.rr * sin(ph) + f.uu * cos(ph)) * (R - 0.03)
+		var x: Vector3 = f.fw * (-1.0 if sd > 0.0 else 1.0)
+		x = (x - n * x.dot(n)).normalized()
+		var y: Vector3 = n.cross(x).normalized()
+		var lb = Label3D.new()
+		lb.text = GRAF_T[graf_i % GRAF_T.size()]
+		var col: Color = GRAF_C[(graf_i * 3 + 1) % GRAF_C.size()]
+		graf_i += 1
+		lb.font = graf_font if _ev("GRAFLOGO") == "" else _logo_font()
+		lb.font_size = 72
+		lb.pixel_size = 0.0095 if lb.text.length() > 3 else 0.015
+		lb.modulate = Color(col.r * 2.2, col.g * 2.2, col.b * 2.2)
+		lb.outline_size = 18
+		lb.outline_modulate = Color(col.r, col.g, col.b, 0.35)
+		lb.shaded = false
+		lb.double_sided = false
+		lb.no_depth_test = false
+		lb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var tilt = randf_range(-0.18, 0.18)
+		var bs = Basis(x, y, n).rotated(n, tilt)
+		lb.transform = Transform3D(bs, pos)
+		root.add_child(lb)
+		sd = -sd
+		zt += randf_range(5.0, 8.5)
+	if _ev("GRAFDBG") != "":
+		print("GRAF n=", root.get_child_count(), " first=", root.get_child(0).global_position if root.get_child_count() > 0 else Vector3.ZERO, " vis=", root.is_visible_in_tree())
+
+
 # Kasten im Streckenrahmen: Mitte (lat, h) an Stelle z, halbe Maße (seitlich, hoch, längs)
 func _box(key: String, z: float, lat: float, h: float, hx: float, hy: float, hz: float) -> void:
 	st_z = z
@@ -3448,6 +3501,11 @@ func _jrh(x: float) -> float:
 
 func _build_track() -> void:
 	var TW = T.TW
+	var gold = get_node_or_null("Graffiti")
+	if gold != null:
+		gold.name = "GraffitiOld"
+		gold.queue_free()
+	graf_i = 0
 	# Fahrbahn: nasser Asphalt (Reihen alle 0,5 Einheiten, 8 Spalten)
 	var prev = []
 	var uprev = []
@@ -3863,9 +3921,11 @@ void fragment(){
 		_ring("ringC" if int(floor(zr / 150.0)) % 2 == 0 else "ringM", float(zr), TW + 0.55, 0.95, 0.065)
 	# Tunnel: Röhre innen, leuchtende Ringe, Deckenband
 	for tu in T.tuns():   # Dschungel: ein dunkler Erdtunnel in der Steilkurve
-		if T.C and tu.size() > 2 and bool(tu[2]):
+		var tsty = int(tu[2]) if (T.C and tu.size() > 2) else 0
+		if tsty == 1:
 			_flat_tunnel(tu)   # eigene Strecke: Flachtunnel
 			continue
+		var tmat = "tdark" if tsty == 2 else "tube"   # Dunkeltunnel: lichtschluckendes Schwarz
 		var R = TW + 0.25
 		var am = acos(maxf(-1.0, -0.56 / R))
 		var na = 22
@@ -3895,15 +3955,18 @@ void fragment(){
 						ub *= sg
 						v0 = absf(-am + 2.0 * am * i / na) / am
 						v1 = absf(-am + 2.0 * am * (i + 1) / na) / am
-					if i == na / 2 - 1 or i == na / 2:
+					if tsty != 2 and (i == na / 2 - 1 or i == na / 2):
 						# Notluke: in der Deckenmitte ein Energiefeld statt Blech (dort schießen Rettungskapseln durch)
 						var e0 = R * (-am + 2.0 * am * i / na)
 						var e1 = R * (-am + 2.0 * am * (i + 1) / na)
 						_quad(_st("efield"), pr[i][0], ring[i][0], ring[i + 1][0], pr[i + 1][0], ring[i][1], Vector2(e0, z2 - 1.0), Vector2(e0, z2), Vector2(e1, z2), Vector2(e1, z2 - 1.0))
 						continue
-					_quad(_st("tube"), pr[i][0], ring[i][0], ring[i + 1][0], pr[i + 1][0], ring[i][1], Vector2(ua, v0), Vector2(ub, v0), Vector2(ub, v1), Vector2(ua, v1))
+					_quad(_st(tmat), pr[i][0], ring[i][0], ring[i + 1][0], pr[i + 1][0], ring[i][1], Vector2(ua, v0), Vector2(ub, v0), Vector2(ub, v1), Vector2(ua, v1))
 			pr = ring
 			z2 += 1.0
+		if tsty == 2:
+			_graffiti(tu, R, am)
+			continue
 		var zt: float = tu[0] + 1.0 if not _jungle() else 9999.0   # Erdtunnel: keine Leuchtringe
 		var ti = 0
 		while zt < tu[1]:
@@ -4021,6 +4084,12 @@ void fragment(){
 	mats["ftC"] = _neon(CY, 2.2)   # Flachtunnel: Querleisten gedämpft, sonst überstrahlt die ganze Decke
 	mats["ftM"] = _neon(MG, 2.2)
 	mats["ftL"] = _neon(Color(0.9, 0.95, 1.0), 1.6)
+	var td = StandardMaterial3D.new()   # Dunkeltunnel: Vantablack-artig, schluckt fast alles Licht
+	td.albedo_color = Color(0.006, 0.006, 0.008)
+	td.roughness = 1.0
+	td.metallic_specular = 0.0
+	td.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mats["tdark"] = td
 	mats["efield"] = _shader_mat(EF_SHADER)
 	mats["ringA"] = _shader_mat("""
 shader_type spatial;
@@ -4872,7 +4941,7 @@ void fragment(){
 		lb.modulate = Color(lcol.r * 1.6, lcol.g * 1.6, lcol.b * 1.6, 1.0)
 		lb.outline_modulate = Color(0, 0, 0, 0.75)
 		lb.shaded = false
-		lb.double_sided = false
+		lb.double_sided = true
 		lb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var far = float(sp2[1]) > 20.0
 		lb.font_size = 84 if far else 72
@@ -25685,7 +25754,7 @@ func _camera_main(dt: float) -> void:
 		# nur zum Testen: Blick schräg von oben auf die eigene Strecke
 		var cc = _ev("CUSTCAM").split(",")
 		cam.global_position = Vector3(float(cc[0]), float(cc[1]), float(cc[2]))
-		cam.look_at(Vector3(float(cc[3]), 0.0, float(cc[4])), Vector3.UP)
+		cam.look_at(Vector3(float(cc[3]), float(cc[5]) if cc.size() > 5 else 0.0, float(cc[4])), Vector3.UP)
 		cam.fov = 60.0
 		cam.far = 2000.0
 		return

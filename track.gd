@@ -377,7 +377,7 @@ static func flat_k(zl: float) -> float:
 		return 0.0
 	var k := 0.0
 	for t in CTUN:
-		if t.size() > 2 and bool(t[2]):
+		if t.size() > 2 and int(t[2]) == 1:
 			k = maxf(k, clampf(minf(zl - float(t[0]) + 3.0, float(t[1]) - zl + 1.0) / 4.0, 0.0, 1.0))
 	return k
 

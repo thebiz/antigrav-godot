@@ -37,11 +37,12 @@ const PIECES := {
 	"eng": {"name": "Engstelle", "kind": "narrow", "n": 2, "w": 7.5},
 	"tunnel": {"name": "Tunnel", "kind": "straight", "n": 2, "tunnel": true},
 	"wasser": {"name": "Wasser", "kind": "straight", "n": 2, "water": true},
+	"dunkeltunnel": {"name": "Dunkeltunnel", "kind": "straight", "n": 2, "tunnel": true, "dark": true},
 	"flachtunnel": {"name": "Flachtunnel", "kind": "straight", "n": 2, "tunnel": true, "flat": true},
 	"boost": {"name": "Boost", "kind": "straight", "n": 1, "boost": true},
 }
 const PALETTE := ["gerade", "lang", "kurve_l", "kurve_r", "bogen_l", "bogen_r", "steil_l", "steil_r",
-	"hoch", "runter", "kuppe", "schikane", "eng", "boost", "tunnel", "flachtunnel", "wasser"]
+	"hoch", "runter", "kuppe", "schikane", "eng", "boost", "tunnel", "flachtunnel", "dunkeltunnel", "wasser"]
 const EXAMPLE := ["ziel", "lang", "steil_r", "steil_r", "hoch", "runter", "boost", "bogen_r", "bogen_r", "kuppe"]
 
 var pieces: Array = []        # Liste der Teil-IDs, Teil 0 ist immer der Start
@@ -640,6 +641,12 @@ func _sync_mods() -> void:
 
 
 # Flachtunnel: breit und niedrig mit Neonleisten quer unter der Decke (John)
+# Tunnelstil: 0 = normal, 1 = flach, 2 = dunkel (schwarz mit Neon-Graffiti, John)
+func _tstyle(i: int) -> int:
+	var p: Dictionary = PIECES[pieces[i]]
+	return 1 if p.get("flat", false) else (2 if p.get("dark", false) else 0)
+
+
 func _is_flat(i: int) -> bool:
 	return bool(PIECES[pieces[i]].get("flat", false))
 
@@ -2242,15 +2249,15 @@ func _export_race() -> void:
 			var o1 := track.closest_offset(g.segs[g.segs.size() - 1].pos) * k + 20.0
 			if o1 < o0:
 				o1 = 20.0 + lap
-			tun.append([o0, o1, _is_flat(i)])
+			tun.append([o0, o1, _tstyle(i)])
 	# zusammenhängende Tunnelstücke zusammenfassen
 	tun.sort_custom(func(x, y): return float(x[0]) < float(y[0]))
 	var tm: Array = []
 	for t in tun:
-		if not tm.is_empty() and float(t[0]) <= float(tm[tm.size() - 1][1]) + 1.0 and bool(tm[tm.size() - 1][2]) == bool(t[2]):
+		if not tm.is_empty() and float(t[0]) <= float(tm[tm.size() - 1][1]) + 1.0 and int(tm[tm.size() - 1][2]) == int(t[2]):
 			tm[tm.size() - 1][1] = maxf(float(tm[tm.size() - 1][1]), float(t[1]))
 		else:
-			tm.append([float(t[0]), float(t[1]), bool(t[2])])
+			tm.append([float(t[0]), float(t[1]), int(t[2])])
 	# Wasser (John): die Fahrbahn endet, man gleitet über einen See – im Rennen geht ein zusammenhängender Abschnitt
 	var wat: Array = []
 	var wi := 0
@@ -2421,7 +2428,8 @@ func _rebuild_tunnels() -> void:
 			continue
 		var a := i
 		var fl := _is_flat(i)
-		while i + 1 < pieces.size() and _is_tunnel(i + 1) and _is_flat(i + 1) == fl:
+		var sty := _tstyle(i)
+		while i + 1 < pieces.size() and _is_tunnel(i + 1) and _tstyle(i + 1) == sty:
 			i += 1
 		var b := i
 		var g1: Dictionary = geo[b]
@@ -2431,12 +2439,12 @@ func _rebuild_tunnels() -> void:
 			if o1 < 1.0:
 				o1 = L
 			else:
-				tunnel_root.add_child(_tunnel_mesh(o0, L, true, false, fl))
+				tunnel_root.add_child(_tunnel_mesh(o0, L, true, false, fl, sty == 2))
 				o0 = 0.0
-				tunnel_root.add_child(_tunnel_mesh(o0, o1, false, true, fl))
+				tunnel_root.add_child(_tunnel_mesh(o0, o1, false, true, fl, sty == 2))
 				i += 1
 				continue
-		tunnel_root.add_child(_tunnel_mesh(o0, o1, true, true, fl))
+		tunnel_root.add_child(_tunnel_mesh(o0, o1, true, true, fl, sty == 2))
 		i += 1
 	_rebuild_water()
 	_start_mark()
@@ -2545,7 +2553,7 @@ func _tprof(th: float, R: float, flat: bool) -> Array:
 	return [Vector3(-R, H - (s - H - 2.0 * R), 0.0), Vector3(1, 0, 0)]
 
 
-func _tunnel_mesh(o0: float, o1: float, portal0: bool, portal1: bool, flat := false) -> Node3D:
+func _tunnel_mesh(o0: float, o1: float, portal0: bool, portal1: bool, flat := false, dark := false) -> Node3D:
 	var root := Node3D.new()
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -2614,6 +2622,11 @@ func _tunnel_mesh(o0: float, o1: float, portal0: bool, portal1: bool, flat := fa
 	if ResourceLoader.exists("res://tex/rail_cr.png"):
 		m.albedo_texture = load("res://tex/rail_cr.png")
 		m.albedo_color = Color(0.45, 0.46, 0.5)
+	if dark:
+		m.albedo_texture = null
+		m.albedo_color = Color(0.015, 0.015, 0.02)
+		m.metallic = 0.0
+		m.roughness = 1.0
 	mi.material_override = m
 	root.add_child(mi)
 	var li := MeshInstance3D.new()
@@ -2621,7 +2634,7 @@ func _tunnel_mesh(o0: float, o1: float, portal0: bool, portal1: bool, flat := fa
 	var lm := StandardMaterial3D.new()
 	lm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	lm.cull_mode = BaseMaterial3D.CULL_DISABLED
-	lm.albedo_color = Color(0.5, 0.95, 1.0) * 1.5
+	lm.albedo_color = (Color(1.0, 0.3, 0.8) if dark else Color(0.5, 0.95, 1.0)) * 1.5
 	li.material_override = lm
 	li.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(li)

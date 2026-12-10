@@ -75,7 +75,14 @@ func _draw() -> void:
 		var cx := r.get_center()
 		for sd in [-1.0, 1.0]:
 			draw_colored_polygon(PackedVector2Array([cx + Vector2(sd * 22, -16), cx + Vector2(sd * 6, 0), cx + Vector2(sd * 22, 16)]), accent)
-	if p.get("water", false):
+	if p.get("dark", false):
+		# Dunkeltunnel: schwarzer Bogen, Neon-Kritzel
+		var cx := r.get_center()
+		draw_arc(cx + Vector2(0, 10), 24, PI, TAU, 24, Color(0.25, 0.25, 0.3), 7.0, true)
+		draw_line(cx + Vector2(-14, -4), cx + Vector2(-4, 4), Color(1.0, 0.3, 0.8), 3.0)
+		draw_line(cx + Vector2(-4, 4), cx + Vector2(4, -6), Color(1.0, 0.3, 0.8), 3.0)
+		draw_line(cx + Vector2(6, 2), cx + Vector2(14, 2), Color(0.4, 1.0, 0.5), 3.0)
+	elif p.get("water", false):
 		# Wasser: drei Wellenlinien
 		var cx := r.get_center()
 		for k in 3:
@@ -91,7 +98,7 @@ func _draw() -> void:
 		for k in 5:
 			var x := -16.0 + k * 8.0
 			draw_line(cx + Vector2(x, 0), cx + Vector2(x + 3, 0), Color(0.4, 0.95, 1.0) if k % 2 == 0 else Color(1.0, 0.3, 0.75), 3.0)
-	elif p.get("tunnel", false):
+	elif p.get("tunnel", false) and not p.get("dark", false):
 		var cx := r.get_center()
 		draw_arc(cx + Vector2(0, 8), 20.0, PI, TAU, 16, Color(0.75, 0.78, 0.85), 6.0, true)
 		draw_arc(cx + Vector2(0, 8), 17.0, PI * 1.25, PI * 1.75, 8, Color(0.4, 0.95, 1.0), 2.5, true)
