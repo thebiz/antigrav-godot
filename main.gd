@@ -19806,6 +19806,16 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 	var turn: float = T.kap(z) * s.spd
 	if T.M or T.C:
 		turn *= 1.0 - 0.75 * clampf(absf(T.bank(z)) / 0.95, 0.0, 1.0)   # Steilkurve trägt einen durch die Kurve
+	# tubeOut, Turbo (John: „klebe in der Kurve an der Bande“): der Turbo folgt der Kurve weitgehend selbst – halber
+	# Autopilot, man lenkt nur noch zum Ausweichen. Weich ein- und ausgeblendet.
+	var tg_t = 1.0 if _turbo_guard(s) else 0.0
+	s.tg = float(s.get("tg", 0.0)) + (tg_t - float(s.get("tg", 0.0))) * (1.0 - exp(-dt / (0.15 if tg_t > 0.5 else 0.6)))
+	if float(s.tg) > 0.001:
+		turn *= 1.0 - float(s.tg)
+		# ohne Lenken sanft zur Mitte zurück; wer lenkt, bekommt keinen Gegenzug
+		s.lat -= float(s.tg) * s.lat * dt * 0.6 * (1.0 - clampf(absf(float(s.u)) * 2.0, 0.0, 1.0))
+	if is_p and _ev("TGDBG") != "" and Engine.get_process_frames() % 10 == 0 and racing:
+		print("TG t=", snappedf(race_t, 0.1), " tg=", snappedf(float(s.tg), 0.01), " lat=", snappedf(s.lat, 0.01), " lim=", snappedf(T.lim(z), 0.01), " kap=", snappedf(T.kap(z), 0.001), " spd=", snappedf(s.spd, 0.1))
 	var yk = YAW_P * float(fx.steer.power) if is_p else YAW_AI
 	if is_p:
 		# bei hohem Tempo etwas sanfter (fest eingebaut, war dein Wunsch)
