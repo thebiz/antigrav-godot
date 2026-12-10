@@ -17453,6 +17453,8 @@ func _weapons(dt: float, racing: bool) -> void:
 				vs *= float(fx.phys.get("hmSpeed", 1.0))   # tubeOut: selbst einstellbar im Fahrphysik-Panel (John)
 		elif sh.get("mega", false):
 			vs = base_spd * 3.75 * float(fx.rak.speed)   # Mega: ein Blitz – selbst eine ganze Runde dauert nur Sekunden
+			if T.TUBE and sh.hm:
+				vs *= float(fx.phys.get("hmSpeed", 1.0))   # tubeOut: Regler „Lenkrakete Tempo“ gilt auch für die Mega-Lenkrakete (John)
 		elif not sh.pl:
 			vs = maxf(spd, float(sh.get("ov", 0.0)) + base_spd * 1.4)   # normale Rakete immer klar schneller als ihr Schütze – sonst bleibt sie hinter dir und man sieht sie nie
 		var drp = float(sh.get("drp", 0.0))   # normal 0: zündet sofort; nur beim Close-up klinkt sie sichtbar aus
