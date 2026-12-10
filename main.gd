@@ -50,7 +50,7 @@ const YAW_P = 1.4
 const YAW_AI = 1.5
 const INTRO_T = 3.2
 const BASE_DEF = 12.0  # Grundtempo (Einheiten/s) bei Tempo 100 %
-const NAMES = ["You", "Vega", "Kato", "Mira"]
+const NAMES = ["You", "Vega", "Kato", "Mira", "Nova", "Rex", "Juno", "Axel", "Lyra", "Zed", "Orion"]   # ab 5: tubeOut mit mehr Gegnern
 
 var laps: Array[Node3D] = []
 var lap_meshes = []
@@ -2441,7 +2441,9 @@ const FXS = {
 		["grav", "Schwerkraft (m/s²)", 1.6, 60.0, 30.0], ["align", "Nase folgt der Strecke am Boden (Tempo)", 0.5, 30.0, 7.0],
 		["alignAir", "Nase folgt der Strecke in der Luft (Tempo)", 0.2, 15.0, 2.0], ["airPitch", "Nase in der Luft nach Flugbahn (0 = flach)", 0.0, 1.5, 0.7],
 		["maxPitch", "Max. Nasenwinkel (°) – gilt für alles zusammen", 0.0, 40.0, 26.0], ["gasNose", "Nase hoch beim Gasgeben (°)", 0.0, 10.0, 1.0],
-		["bank", "Kurvenneigung (1 = 45° bei vollem Einschlag)", 0.0, 3.0, 0.7], ["yawNose", "Nase dreht in Kurve (1 = wie gefahren, 0 = längs der Strecke)", 0.0, 1.5, 1.0], ["bob", "Wippen beim Schweben (m)", 0.0, 0.3, 0.0]],
+		["bank", "Kurvenneigung (1 = 45° bei vollem Einschlag)", 0.0, 3.0, 0.7], ["yawNose", "Nase dreht in Kurve (1 = wie gefahren, 0 = längs der Strecke)", 0.0, 1.5, 1.0], ["bob", "Wippen beim Schweben (m)", 0.0, 0.3, 0.0],
+		["hmSpeed", "tubeOut: Tempo der Lenkrakete (1 = wie bisher)", 0.5, 3.0, 1.0], ["opp", "tubeOut: Zahl der Gegner (ab nächstem Rennen)", 1.0, 10.0, 3.0],
+		["dmg", "tubeOut: Schaden insgesamt (1 = wie bisher)", 0.2, 2.0, 1.0]],
 	"ship": [["height", "Hover height", 0.2, 8.0, 1.0], ["bob", "Hover bob", 0.0, 10.0, 1.0], ["pitch", "Nose pitch", 0.0, 8.0, 1.0],
 		["wobble", "Spring wobble", 0.0, 8.0, 0.0], ["stiff", "Spring stiffness", 0.2, 5.0, 1.0],
 		["trim", "Nose trim (down +)", -1.0, 1.0, 0.0], ["rdots", "Rear rival dots range (0 = off)", 0.0, 40.0, 15.0],
@@ -11277,19 +11279,27 @@ func _rel_xf(top: Node3D, n: Node) -> Transform3D:
 func _spawn_ships() -> void:
 	var z0 = T.ZST
 	var starts = [[z0, 0.0], [z0 + 3.2, -0.5], [z0 + 6.4, 0.5], [z0 + 9.6, 0.0]]
+	for k in range(4, 11):   # tubeOut mit mehr Gegnern: weiter nach vorn gestaffelt, versetzt
+		starts.append([z0 + 3.2 * k, [-0.7, 0.7, 0.0][k % 3]])
 	var others = []
 	for i in range(SHIPS.size()):
 		if i != int(cfg.ship):
 			others.append(i)
 	others.shuffle()
-	for i in range(4):
+	# tubeOut: Gegnerzahl im Fahrphysik-Panel (1–3); AntiGrav fährt immer mit drei
+	var nsh = 4
+	if T.TUBE and rpf.is_empty():
+		nsh = 1 + clampi(int(round(float(fx.phys.get("opp", 3.0)))), 1, 10)
+		if _ev("TOPP") != "":
+			nsh = 1 + clampi(int(_ev("TOPP")), 1, 10)
+	for i in range(nsh):
 		var sm = int(cfg.ship) if i == 0 else others[(i - 1) % others.size()]
 		if not rpf.is_empty():
 			var rsm: Array = rpf.get("sm", [])
 			if i < rsm.size():
 				sm = clampi(int(rsm[i]), 0, SHIPS.size() - 1)
 		var s = {"z": starts[i][0], "lat": starts[i][1], "psi": 0.0, "vpsi": 0.0, "u": 0.0, "spd": 0.0, "boost": 0.0, "slow": 1.0,
-			"h": 0.0, "vy": 0.0, "air": false, "padK": -1, "hitT": -9.0, "sk": (1.0 + (i - 1) * 0.035) * float(cfg.ai) if i > 0 else 1.0, "sk0": 0.0, "lane": randf_range(-0.7, 0.7), "tl": 0.0, "wT": 0.0, "orbs": 0.0,
+			"h": 0.0, "vy": 0.0, "air": false, "padK": -1, "hitT": -9.0, "sk": (1.0 + ((i - 1) % 4) * 0.035) * float(cfg.ai) if i > 0 else 1.0, "sk0": 0.0, "lane": randf_range(-0.7, 0.7), "tl": 0.0, "wT": 0.0, "orbs": 0.0,
 			"ai": randf() * 100.0, "node": _ship_node(sm), "sm": sm, "fin": 0.0, "roll": 0.0,
 			"en": 1.0, "out": false, "dealt": 0.0, "outT": 0.0, "wpn": "", "wpK": -1, "shield": 0.0, "auto": 0.0, "turbo": 0.0, "slowT": 0.0, "enL": 0, "idx": i, "sup": false, "sorb": false, "sauto": false, "flare": 1}
 		s.sk0 = s.sk
@@ -11899,8 +11909,9 @@ void fragment(){
 	bt.modulate = Color(1, 0.75, 0.4)
 	hud.boardt = bt
 	hud.rows = []
-	for i in range(4):
+	for i in range(11):
 		var row = HBoxContainer.new()
+		row.visible = i < 4
 		bd.add_child(row)
 		var cols = []
 		for c in range(3):
@@ -11911,6 +11922,7 @@ void fragment(){
 				l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			cols.append(l)
 		hud.rows.append(cols)
+		hud["rowbox%d" % i] = row
 	var rb = _solid(_btn("EXIT REPLAY"))
 	rb.anchor_left = 0.5
 	rb.anchor_right = 0.5
@@ -14471,11 +14483,19 @@ func _prot(o: Dictionary) -> bool:
 	return o.shield > 0.0 or o.orbs > 0.0 or (o.idx == 0 and (o.auto > 0.0 or not mc.is_empty()))
 
 
+func _ord(n: int) -> String:
+	if n % 100 in [11, 12, 13]:
+		return "%dth" % n
+	return "%d%s" % [n, ["th", "st", "nd", "rd", "th", "th", "th", "th", "th", "th"][n % 10]]
+
+
 func _dmg(o: Dictionary, a: float, src := -1, kind := "", sup := false) -> void:
 	if free_ride:
 		return
 	if o.out or state != "race":
 		return
+	if T.TUBE:
+		a *= float(fx.phys.get("dmg", 1.0))   # tubeOut: Schaden insgesamt einstellbar (John: mit vielen Gegnern ist man sonst ruckzuck raus)
 	if int(o.idx) == 0 and src > 0:
 		_radio(src, "taunt", 0.6)    # ein Gegner hat dich erwischt: er lacht dich aus
 	elif int(o.idx) > 0 and src == 0:
@@ -17429,6 +17449,8 @@ func _weapons(dt: float, racing: bool) -> void:
 		var vs = spd
 		if hmk:
 			vs = base_spd * 3.75 * float(fx.rak.speed)   # so schnell wie die Mega-Rakete (John) – gilt für Normal und Super
+			if T.TUBE:
+				vs *= float(fx.phys.get("hmSpeed", 1.0))   # tubeOut: selbst einstellbar im Fahrphysik-Panel (John)
 		elif sh.get("mega", false):
 			vs = base_spd * 3.75 * float(fx.rak.speed)   # Mega: ein Blitz – selbst eine ganze Runde dauert nur Sekunden
 		elif not sh.pl:
@@ -19621,6 +19643,8 @@ func _board_update(dt: float) -> void:
 		board_pg = pg
 		var a0 = (pg - 2) * 4
 		hud.boardt.text = "HIGHSCORE  %d–%d" % [a0 + 1, a0 + 4]
+		for i in range(hud.rows.size()):
+			(hud["rowbox%d" % i] as Control).visible = i < 4
 		for i in range(4):
 			var cols2: Array = hud.rows[i]
 			var r = a0 + i
@@ -19654,10 +19678,12 @@ func _board_update(dt: float) -> void:
 			if ka == 1:
 				return a.z > b.z
 			return a.outT > b.outT)
+	for i in range(hud.rows.size()):
+		(hud["rowbox%d" % i] as Control).visible = i < list.size()
 	for i in range(list.size()):
 		var o: Dictionary = list[i]
 		var cols: Array = hud.rows[i]
-		cols[0].text = ["1st", "2nd", "3rd", "4th"][i]
+		cols[0].text = _ord(i + 1)
 		cols[1].text = "YOU" if o.idx == 0 else NAMES[o.idx].to_upper()
 		if dmg_mode:
 			cols[2].text = "%d %%" % int(round(o.dealt * 100.0))
@@ -20009,6 +20035,8 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 		var vis_on = s.rsT <= 0.0 or fmod(s.rsT, 0.09) > 0.035
 		if (s.node as Node3D).visible != vis_on:
 			(s.node as Node3D).visible = vis_on
+	if is_p and _ev("TOPP") != "" and not s.get("topp", false):
+		s.topp = true
 	if is_p and _ev("TWPN") != "" and racing and race_t > 2.0 and not s.get("twpn", false):
 		s.twpn = true   # nur zum Testen: Waffe geben und sofort zünden
 		s.wpn = _ev("TWPN")
@@ -21332,7 +21360,7 @@ func _process(delta: float) -> void:
 		if place == 1:
 			get_tree().create_timer(3.0).timeout.connect(func(): _stadium("an_wow", 0.0))
 		get_tree().create_timer(3.4 if place == 1 else 1.6).timeout.connect(func(): _snd(pv, 3.0))
-		hud.res.text = "%s  ·  %s" % [["1st", "2nd", "3rd", "4th"][place - 1], _fmt(race_t)]
+		hud.res.text = "%s  ·  %s" % [_ord(place), _fmt(race_t)]
 		_fin_flow(place)
 		_records_end(true)
 	_cp("board")
@@ -21354,7 +21382,7 @@ func _process(delta: float) -> void:
 			pl_flash = 1.0
 			pl_col = Color(0.35, 1.0, 0.5) if place < last_place else Color(1.0, 0.35, 0.3)
 		last_place = place
-		hud.pl.text = ["1st", "2nd", "3rd", "4th"][clampi(place - 1, 0, 3)]
+		hud.pl.text = _ord(maxi(1, place))
 		hud.pln.text = "/%d" % alive
 	pl_flash = maxf(0.0, pl_flash - dt * 1.3)
 	hud.pl.modulate = Color(1, 1, 1).lerp(pl_col, pl_flash)
@@ -25383,7 +25411,8 @@ const PP_ROWS = [["pull", "Track Pull – mehr = klebt, weniger = springt", 2.0,
 	["hover", "Schwebehöhe", 0.05, " m"], ["range", "Feldreichweite – darüber fliegt er", 0.1, " m"], ["grav", "Schwerkraft", 1.0, " m/s²"],
 	["align", "Nase folgt Strecke am Boden", 0.5, ""], ["alignAir", "Nase folgt Strecke in der Luft", 0.2, ""],
 	["airPitch", "Nase in der Luft nach Flugbahn", 0.05, ""], ["maxPitch", "Max. Nasenwinkel (alles zusammen)", 1.0, "°"],
-	["gasNose", "Nase hoch beim Gasgeben", 0.5, "°"], ["bank", "Kurvenneigung", 0.05, ""], ["yawNose", "Nase dreht in Kurve", 0.05, ""], ["bob", "Wippen beim Schweben", 0.01, " m"]]
+	["gasNose", "Nase hoch beim Gasgeben", 0.5, "°"], ["bank", "Kurvenneigung", 0.05, ""], ["yawNose", "Nase dreht in Kurve", 0.05, ""], ["bob", "Wippen beim Schweben", 0.01, " m"],
+	["hmSpeed", "Lenkrakete Tempo", 0.05, "×"], ["opp", "Gegner (ab nächstem Rennen)", 1.0, ""], ["dmg", "Schaden insgesamt", 0.05, "×"]]
 var pp_on = false
 var pp = {}
 func _pp_open(on: bool) -> void:
@@ -25511,7 +25540,7 @@ func _pp_open(on: bool) -> void:
 	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sc.add_child(vb)
 	pp.rows = []
-	for r in PP_ROWS:
+	for r in PP_ROWS.filter(func(x): return T.TUBE or not (x[0] in ["hmSpeed", "opp", "dmg"])):
 		var rb = VBoxContainer.new()
 		rb.add_theme_constant_override("separation", 2)
 		vb.add_child(rb)
