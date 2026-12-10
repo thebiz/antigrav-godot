@@ -2615,7 +2615,19 @@ func _settings_text() -> String:
 	var c = cfg.duplicate(true)
 	c.erase("osong")
 	c.erase("osongn")
-	return "AGSET1\n" + var_to_str({"cfg": c, "fx": fx})
+	# gebaute Strecken (Baupläne) gleich mit – die Rennversion erzeugt der Baukasten danach selbst neu
+	var tr = {}
+	if FileAccess.file_exists("user://builder/strecken.json"):
+		tr["index"] = FileAccess.get_file_as_string("user://builder/strecken.json")
+		var files = {}
+		var j = JSON.parse_string(tr["index"])
+		if j is Dictionary and j.get("list") is Array:
+			for t in j.list:
+				var pth = "user://builder/tracks/%s/strecke.json" % str(t.get("id", ""))
+				if FileAccess.file_exists(pth):
+					files[str(t.id)] = FileAccess.get_file_as_string(pth)
+		tr["files"] = files
+	return "AGSET1\n" + var_to_str({"cfg": c, "fx": fx, "tracks": tr})
 
 
 func _settings_apply(t: String) -> bool:
@@ -2640,6 +2652,25 @@ func _settings_apply(t: String) -> bool:
 					if v is float or v is int:
 						fx[gk][it[0]] = clampf(float(v), it[2], it[3])
 		_fx_save()
+	var tr = d.get("tracks", {})
+	settings_tracks = false
+	if tr is Dictionary and str(tr.get("index", "")) != "" and tr.get("files") is Dictionary and not (tr.files as Dictionary).is_empty():
+		DirAccess.make_dir_recursive_absolute("user://builder/tracks")
+		for id in tr.files:
+			DirAccess.make_dir_recursive_absolute("user://builder/tracks/%s" % str(id))
+			var f2 = FileAccess.open("user://builder/tracks/%s/strecke.json" % str(id), FileAccess.WRITE)
+			if f2 != null:
+				f2.store_string(str(tr.files[id]))
+				f2.close()
+			if FileAccess.file_exists("user://builder/tracks/%s/strecke.tres" % str(id)):
+				DirAccess.remove_absolute("user://builder/tracks/%s/strecke.tres" % str(id))
+		var fi = FileAccess.open("user://builder/strecken.json", FileAccess.WRITE)
+		if fi != null:
+			fi.store_string(str(tr.index))
+			fi.close()
+		if FileAccess.file_exists(CUST_FILE):
+			DirAccess.remove_absolute(CUST_FILE)   # Baukasten erzeugt die Rennversion der gewählten Strecke neu
+		settings_tracks = true
 	return true
 
 
@@ -3499,8 +3530,8 @@ func _build_track() -> void:
 	if T.has_pipe():
 		var pz0 = float(T.pipe_r()[0])
 		var pz1 = float(T.pipe_r()[1])
-		var NP = 32 if T.TUBE else 48   # tubeOut: Röhre über die ganze Runde – etwas gröber, sonst zu viele Dreiecke
-		var DZ = 1.0 if T.TUBE else 0.5
+		var NP = 32 if T.TUBE_ALL else 48   # tubeOut: Röhre über die ganze Runde – etwas gröber, sonst zu viele Dreiecke
+		var DZ = 1.0 if T.TUBE_ALL else 0.5
 		var zt = pz0
 		st_uvz = 2
 		while zt < pz1 - 0.001:
@@ -3582,7 +3613,7 @@ void fragment(){
 	ALPHA=al;
 }""" % [T.PR, pz0, pz1])
 		# Ränder der Halbröhre an den Enden (wo noch keine geschlossene Röhre ist) – tubeOut: keine Enden
-		for side in ([] if T.TUBE else [-1.0, 1.0]):
+		for side in ([] if T.TUBE_ALL else [-1.0, 1.0]):
 			for rng in [[pz0, pz0 + T.PT], [pz1 - T.PT, pz1]]:
 				var ze = float(rng[0])
 				while ze < float(rng[1]) - 0.001:
@@ -12522,7 +12553,10 @@ func _menu() -> void:
 	bps.pressed.connect(func():
 		if _settings_apply(DisplayServer.clipboard_get()):
 			_toast("Settings taken over")
-			get_tree().reload_current_scene.call_deferred()
+			if settings_tracks:
+				get_tree().change_scene_to_file.call_deferred("res://builder/builder.tscn")
+			else:
+				get_tree().reload_current_scene.call_deferred()
 		else:
 			_toast("No settings in the clipboard – copy them in the other app first"))
 	sp.add_child(bps)
@@ -29521,7 +29555,8 @@ func _tube_app() -> bool:
 	return OS.has_feature("tubeout") or _ev("TUBEOUT") != ""
 
 
-var tube_note = ""   # tubeOut: welche Strecke gefahren wird (Hinweis beim Start)
+var tube_note = ""
+var settings_tracks = false   # beim Einfügen kamen Strecken mit → danach in den Baukasten (erzeugt die Rennversion)   # tubeOut: welche Strecke gefahren wird (Hinweis beim Start)
 
 
 func _custom_load(starter := false) -> bool:

@@ -36,7 +36,8 @@ const TUN_J := [[605.0, 655.0]]   # Erdtunnel mitten in der Steilkurve
 static var M := false
 # Eigene Strecke aus dem Baukasten: Rahmen-Tabelle statt Formeln (eine Runde = 700, alle 0,5 ein Eintrag)
 static var C := false
-static var TUBE := false   # tubeOut: die ganze eigene Strecke ist eine geschlossene Röhre (keine Außenwelt)
+static var TUBE := false
+static var TUBE_ALL := false   # ganze Strecke als geschlossene Röhre (vorerst aus – John fährt seine Strecken so, wie er sie baut)   # tubeOut: die ganze eigene Strecke ist eine geschlossene Röhre (keine Außenwelt)
 static var CC := PackedVector3Array()   # Mitte
 static var CF := PackedVector3Array()   # vorwärts
 static var CR := PackedVector3Array()   # rechts (wie frame().rr)
@@ -140,19 +141,19 @@ static func rings() -> Array:
 
 static func pipe_r() -> Array:
 	if C:
-		return [20.0, 20.0 + LAP]
+		return [20.0, 20.0 + LAP] if TUBE_ALL else [0.0, 0.0]
 	return PIPE_M if M else PIPE
 
 
 static func has_pipe() -> bool:
 	if C:
-		return TUBE
+		return TUBE_ALL
 	return not C and X and not J and not S and not M   # Mond: keine geschlossene Röhre mehr – nach dem Krater Ruhe zum Durchatmen
 
 
 static func tuns() -> Array:
 	if C:
-		return [] if TUBE else CTUN
+		return [] if TUBE_ALL else CTUN
 	if S:
 		return []
 	if M:
@@ -350,7 +351,7 @@ static func pipe_full(z: float) -> bool:
 # seitliche Grenze (statt der Bande): flach TW, in der Röhre bis zur Decke
 static func lim(z: float) -> float:
 	if C:
-		return PI * PR if TUBE else TW * cwidth(z)
+		return PI * PR if TUBE_ALL else TW * cwidth(z)
 	if M and fk(z) > 0.0:
 		return maxf(-edge_l(z), edge_r(z))
 	var k := pipe_k(z)
@@ -383,14 +384,14 @@ static func flat_k(zl: float) -> float:
 
 static func in_water(zl: float, m: float = 0.0) -> bool:
 	if C:
-		return not TUBE and CWAT.size() >= 2 and zl >= float(CWAT[0]) - m and zl <= float(CWAT[1]) + m
+		return not TUBE_ALL and CWAT.size() >= 2 and zl >= float(CWAT[0]) - m and zl <= float(CWAT[1]) + m
 	return X and not J and not S and not M and zl >= WAT[0] - m and zl <= WAT[1] + m
 
 
 # Abschnitte von a bis b ohne den Wasser-Abschnitt (für Fahrbahn, Bande und alles, was über dem See fehlt)
 static func dry(a: float, b: float) -> Array:
-	if C and TUBE:
-		return []   # tubeOut: keine Bande, die Röhre ist rundherum
+	if C and TUBE_ALL:
+		return []   # ganze Strecke als Röhre: keine Bande
 	if C and CWAT.size() < 2:
 		return [[a, b]]
 	if not C and not has_pipe():

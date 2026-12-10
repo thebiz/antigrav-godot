@@ -159,6 +159,9 @@ func _ready() -> void:
 	_apply_sky()
 	_rebuild()
 	_fit_view()
+	# Rennversion fehlt (z. B. Strecken frisch aus AntiGrav übernommen): gleich neu erzeugen
+	if not FileAccess.file_exists(RACE_FILE):
+		_export_race()
 	_set_tab("strecke")
 	set_swap(false)
 	_play_music()
