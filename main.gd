@@ -2560,7 +2560,9 @@ func _upd_check() -> void:
 		var n = int(str(d.get("tag_name", "")).trim_prefix("build-"))
 		for a in d.get("assets", []):
 			var u = str(a.get("browser_download_url", ""))
-			if u.ends_with("-godot47.apk") or (u.ends_with(".apk") and upd_url == ""):
+			# jede App holt ihr eigenes Paket – tubeOut darf nicht AntiGrav laden (John)
+			var mine_apk = ("/tubeOut-" in u and u.ends_with(".apk")) if _tube_app() else u.ends_with("-godot47.apk")
+			if mine_apk:
 				upd_url = u
 		upd_build = n
 		_upd_show())
