@@ -1048,6 +1048,9 @@ const CRED_GAP = 3.0
 
 # Logo-Schreibweise: A ohne Querstrich (griechisches Lambda), schlanke Inter – moderner (John)
 const LOGO_TXT = "ΛNTIGRΛV"
+# Spielname für Titel/Abspann/Tor: in tubeOut „tubeOut“ (John: im Neon Cruise stand noch ANTIGRAV)
+func _logo_txt() -> String:
+	return "tubeOut" if T.TUBE else LOGO_TXT
 var logo_font: Font
 func _logo_font() -> Font:
 	if logo_font == null:
@@ -1059,7 +1062,7 @@ func _logo_font() -> Font:
 
 
 func _credits_list() -> Array:
-	var c = [[LOGO_TXT, true], ["A game by John Oguagwula", false], ["Idea, design & direction\nJohn Oguagwula", false]]
+	var c = [[_logo_txt(), true], ["A game by John Oguagwula", false], ["Idea, design & direction\nJohn Oguagwula", false]]
 	for sh in SHIPS:
 		c.append([str(sh[1]) + "\n" + str(sh[3]), false])
 	c.append(["Characters, hologram & start girl\nJohn · 3D via Tripo AI · dance by Mixamo (Adobe)", false])
@@ -1072,7 +1075,7 @@ func _credits_list() -> Array:
 	c.append(["Earth maps\nSolar System Scope, CC BY 4.0", false])
 	c.append(["Hover physics inspired by\nNeon Velocity · Joakim Eriksson (MIT)  ·  Vector Rush · ToBeWin (MIT)", false])
 	c.append(["Made with Godot Engine\nprogrammed together with Claude (Anthropic)", false])
-	c.append([LOGO_TXT, true])
+	c.append([_logo_txt(), true])
 	return c
 
 
@@ -24550,7 +24553,7 @@ func _cine_start() -> void:
 	root.add_child(brk)
 	# Titel: dieselbe Stelle und Größe wie im Menü, Buchstaben einzeln – die Plasmastrahlen schreiben sie
 	var tl = []
-	var word = LOGO_TXT
+	var word = _logo_txt()
 	var fnt: Font = (ui.title[0] as Label).get_theme_font("font")
 	var fs = 96
 	var wtot = 0.0
@@ -29444,7 +29447,7 @@ func _gate_state() -> Array:
 	if chill and state == "done":
 		return ["chill", "", Color(1, 0.4, 0.7), false]
 	if ships.is_empty() or state == "menu":
-		return ["menu", "ANTIGRAV", Color(1.0, 0.55, 0.15), false]
+		return ["menu", "TUBEOUT" if T.TUBE else "ANTIGRAV", Color(1.0, 0.55, 0.15), false]
 	var g: Dictionary = ships[0]
 	if free_ride:
 		return ["free", "FREE RIDE", Color(0.4, 0.95, 1.0), false]

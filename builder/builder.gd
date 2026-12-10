@@ -30,6 +30,11 @@ const PIECES := {
 	"bogen_r": {"name": "Bogen", "kind": "turn", "s": 2, "d": 1, "bank": 10.0},
 	"steil_l": {"name": "Steilkurve", "kind": "turn", "s": 2, "d": -1, "bank": 30.0},
 	"steil_r": {"name": "Steilkurve", "kind": "turn", "s": 2, "d": 1, "bank": 30.0},
+	# weite Kurven (3 Felder Radius) – bei Tempo und Turbo viel leichter zu fahren (John)
+	"weit_l": {"name": "Weitbogen", "kind": "turn", "s": 3, "d": -1, "bank": 8.0},
+	"weit_r": {"name": "Weitbogen", "kind": "turn", "s": 3, "d": 1, "bank": 8.0},
+	"steilweit_l": {"name": "Weit steil", "kind": "turn", "s": 3, "d": -1, "bank": 26.0},
+	"steilweit_r": {"name": "Weit steil", "kind": "turn", "s": 3, "d": 1, "bank": 26.0},
 	"hoch": {"name": "Berg hoch", "kind": "straight", "n": 2, "dl": 1},
 	"runter": {"name": "Berg runter", "kind": "straight", "n": 2, "dl": -1},
 	"kuppe": {"name": "Kuppe", "kind": "bump", "n": 2, "bump": 5.0},
@@ -41,7 +46,7 @@ const PIECES := {
 	"flachtunnel": {"name": "Flachtunnel", "kind": "straight", "n": 2, "tunnel": true, "flat": true},
 	"boost": {"name": "Boost", "kind": "straight", "n": 1, "boost": true},
 }
-const PALETTE := ["gerade", "lang", "kurve_l", "kurve_r", "bogen_l", "bogen_r", "steil_l", "steil_r",
+const PALETTE := ["gerade", "lang", "kurve_l", "kurve_r", "bogen_l", "bogen_r", "steil_l", "steil_r", "weit_l", "weit_r", "steilweit_l", "steilweit_r",
 	"hoch", "runter", "kuppe", "schikane", "eng", "boost", "tunnel", "flachtunnel", "dunkeltunnel", "wasser"]
 const EXAMPLE := ["ziel", "lang", "steil_r", "steil_r", "hoch", "runter", "boost", "bogen_r", "bogen_r", "kuppe"]
 
@@ -243,8 +248,12 @@ func _piece_geo(id: String, cur: Dictionary) -> Dictionary:
 				cells = [[c, l, l]]
 				nxt = {"c": c + r2, "h": posmod(h + sd, 4), "l": l}
 			else:
-				cells = [[c, l, l], [c + d2, l, l], [c + r2, l, l], [c + d2 + r2, l, l]]
-				nxt = {"c": c + d2 + r2 * 2, "h": posmod(h + sd, 4), "l": l}
+				# s×s Felder: einfahren in c, ausfahren s−1 Felder voraus und s Felder zur Seite
+				cells = []
+				for ii in s:
+					for jj in s:
+						cells.append([c + d2 * ii + r2 * jj, l, l])
+				nxt = {"c": c + d2 * (s - 1) + r2 * s, "h": posmod(h + sd, 4), "l": l}
 	return {"id": id, "start": cur, "E": E, "tan0": d, "segs": segs, "cells": cells, "next": nxt, "objs": objs}
 
 
@@ -475,12 +484,13 @@ func add_piece(id: String, at: int = -1) -> void:
 	_sync_mods()
 	mods_h.insert(at, mods_h[at - 1] if at - 1 < mods_h.size() else 0.0)
 	mods_t.insert(at, 0.0)
-	mods_tun.insert(at, bool(mods_tun[at - 1]) if at - 1 < mods_tun.size() and at < pieces.size() - 1 else false)
+	mods_tun.insert(at, mods_tun[at - 1] if at - 1 < mods_tun.size() and at < pieces.size() - 1 else 0)
 	if start_piece > 0 and at <= start_piece:
 		start_piece += 1
 	cursor = at if at < pieces.size() - 1 else -1
 	sel_a = cursor
 	_rebuild()
+	_fit_view()   # beim Bauen immer alles im Blick (John)
 	_save()
 	_sfx_click()
 	if bad.has(at):
@@ -543,6 +553,7 @@ func replace_sel(id: String) -> void:
 				mods_tun.insert(sel_a, false)
 			cursor = sel_a + cnt - 1
 			_rebuild()
+			_fit_view()
 			_save()
 			_sfx_click()
 			_say("Getauscht: %s (Länge bleibt gleich)" % PIECES[id].name)
@@ -609,6 +620,7 @@ func delete_piece() -> void:
 	cursor = i - 1 if i - 1 > 0 and i - 1 < pieces.size() else -1
 	sel_a = cursor
 	_rebuild()
+	_fit_view()
 	_save()
 	_sfx_click()
 
@@ -644,7 +656,13 @@ func _sync_mods() -> void:
 # Tunnelstil: 0 = normal, 1 = flach, 2 = dunkel (schwarz mit Neon-Graffiti, John)
 func _tstyle(i: int) -> int:
 	var p: Dictionary = PIECES[pieces[i]]
-	return 1 if p.get("flat", false) else (2 if p.get("dark", false) else 0)
+	if p.get("flat", false):
+		return 1
+	if p.get("dark", false):
+		return 2
+	if i < mods_tun.size() and mods_tun[i] != null and int(mods_tun[i]) == 2:
+		return 2
+	return 0
 
 
 func _is_flat(i: int) -> bool:
@@ -652,7 +670,7 @@ func _is_flat(i: int) -> bool:
 
 
 func _is_tunnel(i: int) -> bool:
-	return bool(PIECES[pieces[i]].get("tunnel", false)) or (i < mods_tun.size() and bool(mods_tun[i]))
+	return bool(PIECES[pieces[i]].get("tunnel", false)) or (i < mods_tun.size() and mods_tun[i] != null and int(mods_tun[i]) > 0)
 
 
 # Tunnel über die Markierung legen oder wegnehmen
@@ -662,15 +680,17 @@ func toggle_tunnel() -> void:
 		return
 	_push_undo()
 	_sync_mods()
-	var all_on := true
+	# jeder Tipp schaltet weiter: kein Tunnel → Tunnel → Dunkeltunnel (nur tubeOut) → kein Tunnel – geht auf allen Teilen,
+	# auch Kurven und Start (John)
+	var cur := 0
 	for k in _sel_indices():
-		if not bool(mods_tun[k]):
-			all_on = false
+		cur = maxi(cur, int(mods_tun[k]) if mods_tun[k] != null else 0)
+	var nx := (cur + 1) % (3 if TUBE else 2)
 	for k in _sel_indices():
-		mods_tun[k] = not all_on
+		mods_tun[k] = nx
 	_rebuild()
 	_save()
-	_say("Tunnel weg" if all_on else "Tunnel drüber")
+	_say(["Tunnel weg", "Tunnel drüber", "Dunkeltunnel drüber"][nx])
 
 
 # Markierten Bereich anheben/absenken (dh in Metern) oder neigen (dt in Grad)
@@ -3043,6 +3063,7 @@ func _open_tools() -> void:
 		["Alle Bögen → Steilkurven", func() -> void: _tool_swap_all({"bogen_l": "steil_l", "bogen_r": "steil_r"}, "Steilkurven")],
 		["Alle Steilkurven → Bögen", func() -> void: _tool_swap_all({"steil_l": "bogen_l", "steil_r": "bogen_r"}, "Bögen")],
 		["Enge Kurven → weite Bögen", _tool_widen],
+		["Alle Kurven eine Stufe weiter (auch Steilkurven)", func() -> void: _tool_widen({"kurve_l": "bogen_l", "kurve_r": "bogen_r", "bogen_l": "weit_l", "bogen_r": "weit_r", "steil_l": "steilweit_l", "steil_r": "steilweit_r"})],
 		["Strecke verlängern", _tool_longer],
 		["Strecke verkürzen", _tool_shorter],
 		[("Markierte Teile glätten (%d)" % _sel_indices().size()) if _sel_indices().size() >= 2 else "Höhen glätten (ganze Strecke)", _tool_smooth],
@@ -3257,9 +3278,8 @@ func _tool_swap_all(m: Dictionary, what: String) -> void:
 
 
 # enge Kurven → weite Bögen: erst alle auf einmal, sonst paarweise, solange der Rundkurs zu bleibt
-func _tool_widen() -> void:
+func _tool_widen(mp: Dictionary = {"kurve_l": "bogen_l", "kurve_r": "bogen_r"}) -> void:
 	_sync_mods()
-	var mp := {"kurve_l": "bogen_l", "kurve_r": "bogen_r"}
 	var list := pieces.duplicate()
 	var all := list.duplicate()
 	var ks: Array = []
