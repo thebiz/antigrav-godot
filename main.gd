@@ -1788,6 +1788,8 @@ func _sounds() -> void:
 			"amb_city.ogg", "amb_jungle.ogg", "music_nr1.mp3", "music_nr2.mp3", "music_menu.ogg",
 			"cm_whoosh.wav", "cm_hit.wav", "cm_pop.wav", "cm_stamp.wav", "cm_crash.wav", "rk_loop.wav",
 			"heal.wav", "low_hp.wav", "flare.wav", "flare_charge.wav"]:
+		if _tube_app() and n in ["amb_city.ogg", "amb_jungle.ogg"]:
+			continue   # tubeOut: nicht in der App (keine Außenwelt)
 		snd[n.get_basename()] = load("res://sfx/" + n)
 	# Fahrer-Stimmen (japanisch) für die Comic-Seiten
 	for c in ["ren", "vega", "kato", "mira"]:
@@ -1796,7 +1798,7 @@ func _sounds() -> void:
 			if ResourceLoader.exists(pth):
 				snd["cv_%s_%s" % [c, k]] = load(pth)
 	_snd_custom_load()
-	snd["amb"] = snd["amb_jungle"] if _jungle() else (_moon_amb() if _moon() else snd["amb_city"])   # Hintergrund passend zur Strecke
+	snd["amb"] = snd.get("amb_jungle") if _jungle() else (_moon_amb() if _moon() else snd.get("amb_city"))   # Hintergrund passend zur Strecke
 	for k in ["engine", "idle", "field", "hover", "amb", "dmg_spark", "dmg_fire"]:
 		var p = AudioStreamPlayer.new()
 		p.stream = _loop_wrap(k)
@@ -17611,7 +17613,8 @@ func _weapons(dt: float, racing: bool) -> void:
 			if not mc.is_empty() and mc.get("sh") == sh:
 				_mcl("TREFFER %s (ziel war %s) z=%.1f lat=%.2f" % [NAMES[int(hit.idx)] if int(hit.idx) < NAMES.size() else str(hit.idx), (NAMES[int(sh.tg.idx)] if sh.tg != null else "keins"), float(hit.z), float(hit.lat)])
 			# Raketenkamera dabei: den Einschlag gleich noch einmal zeigen – Zeitlupe aus drei Blickwinkeln
-			if int(sh.own) == 0 and not mc.is_empty() and mc.sh == sh and not mc.has("ci") and kc.is_empty() and state == "race" and not free_ride:
+			# tubeOut: nur mit eingeschalteter Kill-Cam (John: Kill-Cam aus heißt keine Wiederholung)
+			if int(sh.own) == 0 and not mc.is_empty() and mc.sh == sh and not mc.has("ci") and kc.is_empty() and state == "race" and not free_ride and (not T.TUBE or int(cfg.get("kcam", 0)) == 1):
 				if kc_pending.is_empty():
 					kc_pending = {"idx": hit.idx, "t0": rec_clk, "kind": "rocket", "sid": int(sh.get("id", 0))}
 				kc_pending.force = true
