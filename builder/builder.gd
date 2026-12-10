@@ -98,6 +98,8 @@ var _t := 0.0
 
 # Deko und Himmel (Etappe 3 und 4)
 var tab := "strecke"          # "strecke", "deko", "himmel"
+# tubeOut (zweite App): keine Außenwelt – kein Himmel, keine Deko, kein Wasser im Baukasten (John)
+var TUBE := OS.has_feature("tubeout") or OS.get_environment("TUBEOUT") != ""
 var decos: Array = []         # [{id, mode, off/lat/side oder x/z, rot, sc}]
 var deco_sel := -1
 var placing := ""             # Deko „in der Hand“: nächster Tipp setzt sie ab
@@ -1375,7 +1377,8 @@ func _build_ui() -> void:
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 6)
 	bot.add_child(tabs)
-	for t in [["strecke", "Strecke"], ["deko", "Deko"], ["himmel", "Himmel"]]:
+	tabs.visible = not TUBE
+	for t in ([["strecke", "Strecke"]] if TUBE else [["strecke", "Strecke"], ["deko", "Deko"], ["himmel", "Himmel"]]):
 		var b := _btn(t[1])
 		b.add_theme_font_size_override("font_size", 26)
 		b.custom_minimum_size.y = 70
@@ -1419,7 +1422,7 @@ func _build_ui() -> void:
 	grid.add_theme_constant_override("h_separation", 6)
 	grid.add_theme_constant_override("v_separation", 6)
 	pv.add_child(grid)
-	for id in PALETTE:
+	for id in PALETTE.filter(func(x): return not (TUBE and x == "wasser")):
 		var pc := Control.new()
 		pc.set_script(preload("res://builder/piece_button.gd"))
 		pc.set("builder", self)
@@ -2354,6 +2357,19 @@ func _build_env() -> void:
 func _apply_sky() -> void:
 	sky = SkyLib.merged(sky)
 	SkyLib.build(sky, env_node.environment, sun, ground)
+	if TUBE:
+		# tubeOut: nur die Strecke vor Schwarz, kein Himmel, kein Boden, keine Deko
+		var e: Environment = env_node.environment
+		e.sky = null
+		e.background_mode = Environment.BG_COLOR
+		e.background_color = Color(0, 0, 0)
+		e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		e.ambient_light_color = Color(0.55, 0.6, 0.7)
+		e.fog_enabled = false
+		if ground != null:
+			ground.visible = false
+		if deco_root != null:
+			deco_root.visible = false
 
 
 # Stützen unter angehobener Fahrbahn und Deko an ihren Platz
