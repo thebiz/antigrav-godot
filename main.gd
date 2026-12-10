@@ -1923,8 +1923,32 @@ func _voice_probe() -> void:
 	_snd(l[vo_probe_i])
 
 
+# tubeOut: höchstens SND_CAP Einmal-Töne gleichzeitig (sonst knackt es auf dem Handy, John) – Ansagen, Stimmen und Menü-Klicks zählen nicht
+const SND_CAP = 22
+var snd_n = 0
+var snd_last = {}
+
+
+func _snd_ok(k: String, at) -> bool:
+	if not T.TUBE or snd_ui or k == "click" or k == "incoming" or k.begins_with("vo_") or k.begins_with("cv_") or k.begins_with("an_"):
+		return true
+	if snd_n >= SND_CAP:
+		return false
+	var now = Time.get_ticks_msec()
+	if at != null:
+		if now - int(snd_last.get(k, -1000)) < 30:
+			return false   # derselbe Ton schon in diesem Augenblick – hört man nicht doppelt
+		var c3 = get_viewport().get_camera_3d()
+		if c3 != null and (at as Vector3).distance_to(c3.global_position) > (110.0 if k in ["boom", "ko_boom"] else 65.0):
+			return false   # zu weit weg, wäre ohnehin fast stumm
+	snd_last[k] = now
+	return true
+
+
 func _snd(k: String, db := 0.0, pitch := 1.0, at = null) -> void:
 	if warm or not snd.has(k):
+		return
+	if not _snd_ok(k, at):
 		return
 	var p
 	if at == null:
@@ -1960,6 +1984,9 @@ func _snd(k: String, db := 0.0, pitch := 1.0, at = null) -> void:
 	add_child(p)
 	p.play()
 	p.finished.connect(p.queue_free)
+	if T.TUBE:
+		snd_n += 1
+		p.tree_exiting.connect(func(): snd_n -= 1)
 
 
 func _sound_update(dt: float) -> void:
@@ -8822,6 +8849,11 @@ func _debris_update(dt: float) -> void:
 		(sc.m as ShaderMaterial).set_shader_parameter("heat", maxf(0.3, 1.0 - float(sc.t) / 25.0))
 	if debris.is_empty():
 		return
+	# tubeOut: höchstens 90 Trümmerteile (vorher blieben über 200 bis zum Rennende liegen) – die ältesten liegen weit hinten
+	while T.TUBE and debris.size() > 90:
+		if is_instance_valid(debris[0].n):
+			_qf(debris[0].n)
+		debris.remove_at(0)
 	for i in range(debris.size() - 1, -1, -1):
 		var d: Dictionary = debris[i]
 		if not is_instance_valid(d.n):
@@ -13615,6 +13647,10 @@ func _later(d: float, f: Callable) -> void:
 func _burst(pos: Vector3, mesh: Mesh, amount: int, life: float, vmin: float, vmax: float, spread: float, grav: Vector3, damp: float, smin: float, smax: float, ramp: GradientTexture1D, scurve: CurveTexture, align := false, spin := false, rad := 0.25) -> void:
 	if fx_age > life:
 		return
+	var blod = _fx_lod(pos, vmax * life * 0.5 + 1.0)
+	if blod <= 0.0:
+		return
+	amount = maxi(1, int(amount * blod))
 	# Budget: je nach Grafikstufe und wie viel gerade schon los ist
 	var q = [0.45, 0.7, 1.0][clampi(int(cfg.gfx), 0, 2)]
 	if live_bursts > 10 and not fx_rebuild:
@@ -13672,8 +13708,35 @@ func _deb_ramp(gl: float, hu := 0.0) -> GradientTexture1D:
 	return _ramp(_rh([[0.0, Color(7, 3.5, 1.2, 1) * gl], [0.3, Color(3, 0.8, 0.12, 1) * gl], [0.7, Color(0.5, 0.08, 0.01, 1) * gl], [1.0, Color(0, 0, 0, 1)]], hu))
 
 
+# tubeOut: Effekte außerhalb des Blickfelds sparen (John: was ich nicht sehe, ist egal).
+# 1 = voll, 0.5 = weit weg (halbe Menge), 0 = nicht zu sehen (hinter der Kamera / neben dem Bild) – gar nicht erst erzeugen.
+# Nur im laufenden Rennen mit normaler Kamera; Wiederholungen bauen ihre Effekte selbst aus der Aufnahme.
+func _fx_lod(pos: Vector3, r: float) -> float:
+	if not T.TUBE or not (state == "race" or state == "done") or not kc.is_empty() or fx_rebuild:
+		return 1.0
+	var c3 = get_viewport().get_camera_3d()
+	if c3 == null:
+		return 1.0
+	var cp = c3.global_position
+	var d = pos.distance_to(cp)
+	if d < r + 4.0:
+		return 1.0
+	if not c3.is_position_in_frustum(pos):
+		var b = c3.global_transform.basis
+		var seen = false
+		for o in [b.x * r, -b.x * r, b.y * r, -b.y * r, -b.z * r]:
+			if c3.is_position_in_frustum(pos + o):
+				seen = true
+				break
+		if not seen:
+			return 0.0
+	return 1.0 if d < 70.0 else 0.5
+
+
 func _fire_ball(pos: Vector3, k: float, am := 1.0, hu := 0.0) -> void:
 	if am < 0.01:
+		return
+	if _fx_lod(pos, k * 2.5) <= 0.0:
 		return
 	_fb_boom(pos, k * 0.95 * clampf(am, 0.5, 1.4), hu)
 
@@ -13779,8 +13842,11 @@ func _fb_boom(pos: Vector3, k: float, hu := 0.0) -> void:
 
 
 func _smoke_cloud(sf: Dictionary, pos: Vector3, k: float, amt: float, life: float) -> void:
-	var n = clampi(int(round(9.0 * k * amt)), 4, 22)
-	while smk.size() + n > SMOKE_MAX and smk.size() > 0:
+	var lod = _fx_lod(pos, k * 3.0)
+	if lod <= 0.0:
+		return
+	var n = clampi(int(round(9.0 * k * amt * lod)), 2 if lod < 1.0 else 4, 22)
+	while smk.size() + n > (90 if T.TUBE else SMOKE_MAX) and smk.size() > 0:
 		_qf(smk[0].n)
 		smk.remove_at(0)
 	for i in range(n):
@@ -15017,7 +15083,7 @@ func _rk_trail(sh: Dictionary, f: Dictionary, dt: float) -> void:
 	while float(sh.st) >= ev and k < 4:
 		sh.st = float(sh.st) - ev
 		k += 1
-		if smk.size() >= SMOKE_MAX:
+		if smk.size() >= (90 if T.TUBE else SMOKE_MAX):
 			_qf(smk[0].n)
 			smk.remove_at(0)
 		var p: Vector3 = lp.lerp(nz, float(k) / 4.0 if k < 4 else 1.0) + Vector3(randf_range(-0.05, 0.05), randf_range(-0.05, 0.05), randf_range(-0.05, 0.05))
