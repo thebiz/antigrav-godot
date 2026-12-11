@@ -123,19 +123,42 @@ func _draw() -> void:
 	draw_string(f, Vector2((size.x - tw) * 0.5, size.y - 6), nm, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, Color(1, 1, 1, 0.85))
 
 
+var _swiped := false
+func _row() -> ScrollContainer:
+	var p := get_parent()
+	while p != null:
+		if p is ScrollContainer:
+			return p
+		p = p.get_parent()
+	return null
+
+
 func _gui_input(e: InputEvent) -> void:
 	if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
 		if e.pressed:
 			_down = true
+			_swiped = false
 			_down_pos = e.position
 		else:
-			if _down and e.position.distance_to(_down_pos) < 20.0 and Rect2(Vector2.ZERO, size).has_point(e.position):
+			if _down and not _swiped and e.position.distance_to(_down_pos) < 20.0 and Rect2(Vector2.ZERO, size).has_point(e.position):
 				builder.add_piece(piece_id)
 			_down = false
 		queue_redraw()
+	elif e is InputEventMouseMotion and _down:
+		# in der Wisch-Reihe (tubeOut): seitlich wischen = Reihe schieben, nicht Teil ziehen
+		var sc := _row()
+		if sc != null:
+			var dd: Vector2 = e.position - _down_pos
+			if _swiped or (absf(dd.x) > 12.0 and absf(dd.x) > absf(dd.y)):
+				_swiped = true
+				sc.scroll_horizontal -= int(e.relative.x)
 
 
 func _get_drag_data(_at: Vector2) -> Variant:
+	if _row() != null:
+		var dd := get_local_mouse_position() - _down_pos
+		if _swiped or absf(dd.x) > absf(dd.y):
+			return null   # seitlich = wischen
 	_down = false
 	queue_redraw()
 	var pv := Control.new()

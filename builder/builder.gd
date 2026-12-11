@@ -588,6 +588,20 @@ func _plain_n(pid: String) -> int:
 	return int(p.get("n", 1))
 
 
+# Knopf in einer Wisch-Reihe: seitlich wischen schiebt die Reihe (auch direkt auf dem Knopf), Tippen löst aus
+func _swipe_hook(b: Control, sc: ScrollContainer) -> void:
+	b.gui_input.connect(func(e: InputEvent) -> void:
+		if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT and e.pressed:
+			b.set_meta("swiped", false)
+			b.set_meta("dx", 0.0)
+		elif e is InputEventMouseMotion and (e.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
+			var dx: float = float(b.get_meta("dx", 0.0)) + e.relative.x
+			b.set_meta("dx", dx)
+			if b.get_meta("swiped", false) or absf(dx) > 12.0:
+				b.set_meta("swiped", true)
+				sc.scroll_horizontal -= int(e.relative.x))
+
+
 func set_tun_mode(on: bool) -> void:
 	tun_mode = on
 	if piece_grid != null:
@@ -1457,6 +1471,18 @@ func _build_ui() -> void:
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.pressed.connect(d[1])
 		ch.add_child(b)
+		if d[0] in ["◂+", "+▸"]:
+			# Doppeltipp = alles markieren; gedrückt halten = erst einzeln, dann immer schneller (John)
+			var gact: Callable = d[1]
+			b.button_down.connect(func() -> void:
+				var now := Time.get_ticks_msec()
+				if now - _grow_tap < 350:
+					select_all()
+					_grow_tap = 0
+					return
+				_grow_tap = now
+				_hold_start(gact, true))
+			b.button_up.connect(_hold_stop)
 		if d[0] in ["▲", "▼", "⟲", "⟳"]:
 			# gedrückt halten = wiederholen (für große Höhen nicht 30-mal tippen)
 			var act: Callable = d[1]
@@ -1578,7 +1604,7 @@ func _build_ui() -> void:
 		gsc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 		gsc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
 		gsc.scroll_deadzone = 12
-		gsc.custom_minimum_size.y = 112
+		gsc.custom_minimum_size.y = 128
 		pv.add_child(gsc)
 		grid.columns = 64
 		gsc.add_child(grid)
@@ -1606,7 +1632,10 @@ func _build_ui() -> void:
 			tb.custom_minimum_size.x = 150
 			tb.add_theme_color_override("font_color", t[2])
 			var kd: int = t[0]
-			tb.pressed.connect(func() -> void: apply_tunnel(kd))
+			_swipe_hook(tb, tsc)
+			tb.pressed.connect(func() -> void:
+				if not tb.get_meta("swiped", false):
+					apply_tunnel(kd))
 			tun_grid.add_child(tb)
 	# tubeOut: Tunnel-Bauteile weg – Tunnel kommen nur noch über den Reiter „∩ Tunnel“ (passen so auf jedes Teil)
 	for id in PALETTE.filter(func(x): return not (TUBE and x in ["wasser", "tunnel", "flachtunnel", "dunkeltunnel"]) and not (not TUBE and x == "dunkeltunnel")):
@@ -3609,8 +3638,20 @@ var _hold_timer: Timer = null
 var _hold_act: Callable
 
 
-func _hold_start(act: Callable) -> void:
+var _grow_tap := 0
+var _hold_fast := false
+func select_all() -> void:
+	if pieces.is_empty():
+		return
+	sel_a = 0
+	cursor = pieces.size() - 1
+	_update_highlights()
+	_say("Alles markiert (%d Teile)" % pieces.size())
+
+
+func _hold_start(act: Callable, fast := false) -> void:
 	_hold_act = act
+	_hold_fast = fast
 	if _hold_timer == null:
 		_hold_timer = Timer.new()
 		_hold_timer.timeout.connect(func() -> void:
@@ -3619,7 +3660,8 @@ func _hold_start(act: Callable) -> void:
 			if not down or cursor < 0:
 				_hold_timer.stop()
 				return
-			_hold_timer.wait_time = 0.11
+			# beschleunigen: bei der Markierung immer schneller (bis 30 ms), sonst gleichmäßig
+			_hold_timer.wait_time = maxf(0.03, _hold_timer.wait_time * 0.8) if _hold_fast and _hold_timer.wait_time < 0.3 else (0.2 if _hold_fast else 0.11)
 			if _hold_act.is_valid():
 				_hold_act.call())
 		add_child(_hold_timer)
