@@ -93,7 +93,7 @@ const TUN_KINDS := [[0, "Kein Tunnel", Color(0.3, 0.32, 0.36)], [1, "Normal", Co
 	[6, "Industrie", Color(1.0, 0.75, 0.1)], [7, "Waben", Color(1.0, 0.55, 0.15)], [8, "Raster", Color(0.75, 0.3, 1.0)]]
 var tun_mode := false
 var tun_grid: GridContainer = null
-var piece_grid: GridContainer = null
+var piece_grid: Control = null
 var tun_btn: Button = null
 var _pick_cd := {}            # Waffensäulen: kurz weg nach dem Einsammeln
 var start_piece := 0          # an welchem Teil Start und Ziel liegen (nur beim Rundkurs verschiebbar)
@@ -593,7 +593,7 @@ func set_tun_mode(on: bool) -> void:
 	if piece_grid != null:
 		piece_grid.visible = not on
 	if tun_grid != null:
-		tun_grid.visible = on
+		tun_grid.get_parent().visible = on
 	if tun_btn != null:
 		var st := _style(Color(0.93, 0.41, 0.18) if on else Color(0.05, 0.06, 0.1, 0.82), Color(1, 0.7, 0.54) if on else Color(1, 1, 1, 0.25))
 		for k in ["normal", "hover", "focus"]:
@@ -1419,7 +1419,7 @@ func _build_ui() -> void:
 	cv.add_child(crow)
 	var bprev := _btn("◂")
 	bprev.add_theme_font_size_override("font_size", 28)
-	bprev.custom_minimum_size = Vector2(90, 56)
+	bprev.custom_minimum_size = Vector2(90, 44 if TUBE else 56)
 	bprev.tooltip_text = "Markierung ein Teil zurück"
 	bprev.pressed.connect(func() -> void: move_sel(-1))
 	crow.add_child(bprev)
@@ -1433,7 +1433,7 @@ func _build_ui() -> void:
 	crow.add_child(ctx_lbl)
 	var bnext := _btn("▸")
 	bnext.add_theme_font_size_override("font_size", 28)
-	bnext.custom_minimum_size = Vector2(90, 56)
+	bnext.custom_minimum_size = Vector2(90, 44 if TUBE else 56)
 	bnext.tooltip_text = "Markierung ein Teil vor"
 	bnext.pressed.connect(func() -> void: move_sel(1))
 	crow.add_child(bnext)
@@ -1452,7 +1452,7 @@ func _build_ui() -> void:
 	for d in cdefs:
 		var b := _btn(d[0])
 		b.add_theme_font_size_override("font_size", 30)
-		b.custom_minimum_size = Vector2(0, 76)
+		b.custom_minimum_size = Vector2(0, 58 if TUBE else 76)   # tubeOut: flacher, damit mehr Strecke zu sehen ist
 		b.tooltip_text = d[2]
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		b.pressed.connect(d[1])
@@ -1572,20 +1572,38 @@ func _build_ui() -> void:
 	grid.columns = 8
 	grid.add_theme_constant_override("h_separation", 6)
 	grid.add_theme_constant_override("v_separation", 6)
-	pv.add_child(grid)
-	piece_grid = grid
+	if TUBE:
+		# tubeOut (John: das Feld unten ragt zu weit ins Bild): Teile in EINER Reihe zum Wischen statt drei Reihen
+		var gsc := ScrollContainer.new()
+		gsc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		gsc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+		gsc.scroll_deadzone = 12
+		gsc.custom_minimum_size.y = 112
+		pv.add_child(gsc)
+		grid.columns = 64
+		gsc.add_child(grid)
+		piece_grid = gsc
+	else:
+		pv.add_child(grid)
+		piece_grid = grid
 	if TUBE:
 		tun_grid = GridContainer.new()
-		tun_grid.columns = 3
+		tun_grid.columns = 9   # eine Reihe zum Wischen, wie die Teile
 		tun_grid.add_theme_constant_override("h_separation", 6)
 		tun_grid.add_theme_constant_override("v_separation", 6)
-		tun_grid.visible = false
-		pv.add_child(tun_grid)
+		var tsc := ScrollContainer.new()
+		tsc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		tsc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+		tsc.scroll_deadzone = 12
+		tsc.custom_minimum_size.y = 64
+		tsc.visible = false
+		pv.add_child(tsc)
+		tsc.add_child(tun_grid)
 		for t in TUN_KINDS:
 			var tb := _btn(str(t[1]))
 			tb.add_theme_font_size_override("font_size", 22)
 			tb.custom_minimum_size.y = 58
-			tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			tb.custom_minimum_size.x = 150
 			tb.add_theme_color_override("font_color", t[2])
 			var kd: int = t[0]
 			tb.pressed.connect(func() -> void: apply_tunnel(kd))
