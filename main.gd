@@ -20717,12 +20717,13 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 			get_tree().create_timer(0.09).timeout.connect(func(): _vib(140, 0.6))
 
 
-# tubeOut-Katapultstart (John): beim GO werden alle Gleiter wie aus der Kanone geschossen – voller Boost-Schub
-# (wie ein Boost-Feld, klingt in ~1,5 s ab), dazu Ruck, Rumpeln und Zündgeräusch
+# tubeOut-Katapultstart (John): beim GO zünden alle Gleiter den Turbo wie die Boost-Waffe – 2,5 s Vollgas,
+# dann geht es sanft ins normale Tempo über; dazu Ruck, Rumpeln und Zündgeräusch
 func _catapult() -> void:
 	for o in ships:
 		if not o.out:
-			o.boost = maxf(float(o.boost), 1.0)
+			o.turbo = maxf(float(o.turbo), 2.5)
+			o.boost = maxf(float(o.boost), 2.0)
 	_snd("ignite", 5.0, 0.8)
 	_snd("boost", 3.0, 0.85)
 	shake = maxf(shake, 1.5)
