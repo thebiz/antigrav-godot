@@ -20198,7 +20198,7 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 	# kritisch gedämpft: drückt rein und kommt ohne Nachwippen zurück (das einmalige Nachfedern macht der Aufprall)
 	s.cmv = float(s.get("cmv", 0.0)) + (196.0 * (ct - float(s.get("cmp", 0.0))) - 2.0 * 1.0 * 14.0 * float(s.get("cmv", 0.0))) * dt
 	s.cmp = clampf(float(s.get("cmp", 0.0)) + float(s.cmv) * dt, -0.35, 0.6)
-	if is_p and T.C and state == "race":
+	if is_p and T.C and state == "race" and _ev("CDIAG") != "":   # Messzeile nur noch zum Testen (John: soll weg)
 		_cust_diag(s, sl0, dt)
 	if is_p and racing and not s.out:
 		var gk = float(s.gld)
