@@ -14566,6 +14566,15 @@ func _explode(z: float, lat: float, big := false, sc := 1.0) -> void:
 	lt.light_energy = 38.0 * float(X.light) * (0.3 if _cine() else 1.0)   # Wiederholung: Kamera dicht dran, sonst alles weiß
 	lt.position = pos + f.uu * 0.9
 	add_child(lt)
+	if T.TUBE:
+		# tubeOut (Leistung, bis zu 11 Fahrer; John): höchstens 2 Explosionslichter gleichzeitig – das neueste gewinnt, das älteste geht aus
+		var lts = []
+		for e0 in fxs:
+			if e0.has("l") and e0.l != null and is_instance_valid(e0.l) and (e0.l as Node3D).visible and e0.has("rg"):
+				lts.append(e0)
+		while lts.size() >= 2:
+			(lts[0].l as Node3D).visible = false
+			lts.remove_at(0)
 	fxs.append({"ring": ring, "rm": rm, "l": lt, "t": fx_age, "big": big, "f": f, "lat": lat, "rg": rg0, "sz": sz, "lk": float(X.light) * (0.3 if _cine() else 1.0), "hu": hu, "sf": sf0})
 	if not boom_mute:
 		_boom_snd(pos)
@@ -14574,7 +14583,11 @@ func _explode(z: float, lat: float, big := false, sc := 1.0) -> void:
 	var d = (pos - cam.global_position).length()
 	var near = clampf(1.0 - d / 35.0, 0.0, 1.0)
 	shake = maxf(shake, (2.0 if big else 1.3) * near * float(X.shake))
-	_flash(_hs(Color(1.0, 0.7, 0.4), hu), (0.55 if big else 0.35) * near * float(X.flash) * (0.35 if _cine() else 1.0))
+	# tubeOut (John): explodiert es hinter dir, blitzt nicht der ganze Bildschirm – dann sieht man nur den warmen
+	# Lichtschein der Explosion auf Fahrbahn und Wänden (das Licht oben), der nach außen ausläuft und verglimmt
+	var behind = T.TUBE and (pos - cam.global_position).dot(-cam.global_transform.basis.z) < 0.0
+	if not behind:
+		_flash(_hs(Color(1.0, 0.7, 0.4), hu), (0.55 if big else 0.35) * near * float(X.flash) * (0.35 if _cine() else 1.0))
 
 
 # Schaden: Schild schützt; leer = ausgeschieden; Meldung oben
@@ -18178,10 +18191,11 @@ func _fx_update(dt: float) -> void:
 		var kimp = state == "kill" and kc.get("ir", false)   # Einschlag-Wiederholung: Kamera ganz nah dran, Licht sonst grell weiß über allem
 		if kimp:
 			kdim = 0.06
-		lt2.light_energy = (38.0 * kdim * exp(-tl * 7.0) + 7.0 * (0.15 if kimp else (0.6 if state == "kill" else 1.0)) * pow(clampf(1.0 - tl / 2.2, 0.0, 1.0), 1.6) * (1.0 + 0.15 * sin(tl * 37.0))) * e.get("lk", 1.0)
+		var glo = 1.3 if T.TUBE else 2.2   # tubeOut: kürzeres Nachglühen (Leistung)
+		lt2.light_energy = (38.0 * kdim * exp(-tl * 7.0) + 7.0 * (0.15 if kimp else (0.6 if state == "kill" else 1.0)) * pow(clampf(1.0 - tl / glo, 0.0, 1.0), 1.6) * (1.0 + 0.15 * sin(tl * 37.0))) * e.get("lk", 1.0)
 		lt2.light_color = _hs(Color(1.0, 0.92, 0.8).lerp(Color(1.0, 0.4, 0.08), clampf(tl * 2.2, 0.0, 1.0)), e.get("hu", 0.0))
 		lt2.omni_range = e.rg * (0.7 + 0.5 * exp(-tl * 3.0))
-		if tl >= 2.2:
+		if tl >= glo:
 			_qf(lt2)
 			fxs.remove_at(i)
 	_zap_update(dt)
