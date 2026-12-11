@@ -3264,19 +3264,180 @@ func _sp(m: ShaderMaterial, p: StringName, v) -> void:
 # 3 Labor: klinisch weiß, schwarze Linien und Pfeile · 4 Puls: Leuchtringe mit Lauflicht nach vorn ·
 # 5 Industrie: Blech, Warnstreifen, orange Rundumleuchten · 6 Waben: Sechsecke glimmen in deiner Nähe auf ·
 # 7 Raster: schwarzes Neongitter. Kein zusätzliches Licht – nur Pixel-Muster, kostet kaum Leistung.
+# tubeOut: lebendige Tunnelwände – jedes Bild Tempo, Boost, Abschuss-Blitz und Spielerposition an die Tunnel-Shader.
+# Datenstrom: das Zeichenmuster steht normal in der Welt (rauscht vorbei); alle ~14 s läuft es 1,6 s mit dir mit
+# („fahr ich überhaupt?“) und schießt danach kurz doppelt so schnell vorbei; auf Boost zieht es ebenfalls an.
+var ts_flow = 0.0
+var ts_t = 0.0
+var ts_kill = 0.0
+func _tsty_tick(dt: float) -> void:
+	if not mats.has("tsty8") or ships.is_empty():
+		return
+	var o: Dictionary = ships[0]
+	var sp = absf(float(o.get("spd", 0.0)))
+	var bo = clampf((float(o.get("boost", 1.0)) - 1.0) * 2.0 + (1.0 if float(o.get("turbo", 0.0)) > 0.0 else 0.0), 0.0, 1.0)
+	ts_t += dt
+	var ph = fmod(ts_t, 14.0)
+	var rate = 0.0
+	if state == "race":
+		if ph > 12.4 - 1.6 and ph <= 12.4:
+			rate = sp           # Muster fährt mit – die Wand scheint stillzustehen
+		elif ph > 12.4:
+			rate = -sp * 1.2    # und rauscht danach umso schneller vorbei
+		elif bo > 0.3:
+			rate = -sp * 0.8 * bo
+	ts_flow += rate * dt
+	ts_kill = maxf(0.0, ts_kill - dt * 1.4)
+	for k in range(8, 15):
+		var m: ShaderMaterial = mats.get("tsty%d" % k)
+		if m == null:
+			continue
+		m.set_shader_parameter("spd", sp)
+		m.set_shader_parameter("flow", ts_flow)
+		m.set_shader_parameter("boost", bo)
+		m.set_shader_parameter("kill", ts_kill)
+		m.set_shader_parameter("pz", fposmod(float(o.z) - 20.0, T.LAP) + 20.0)
+
+
+# Abschuss im Themen-Tunnel: Wand blitzt rot auf, und im Datenstrom läuft der Name des Ausgeschalteten über die Wand
+func _tsty_kill(nm: String) -> void:
+	if not T.TUBE or ships.is_empty():
+		return
+	ts_kill = 1.0
+	var pz0 = fposmod(float(ships[0].z) - 20.0, T.LAP) + 20.0
+	if _tfloor(pz0) != 8 or _tfloor(pz0 + 30.0) != 8:
+		return
+	var f = T.sframe(pz0 + 30.0, 0.0)
+	var lb = Label3D.new()
+	lb.text = nm.to_upper() + "  ELIMINATED"
+	lb.font_size = 160
+	lb.pixel_size = 0.012
+	lb.modulate = Color(0.3, 1.0, 0.5)
+	lb.outline_size = 0
+	lb.shaded = false
+	lb.double_sided = true
+	lb.no_depth_test = false
+	add_child(lb)
+	var R = T.TW * T.cwidth(pz0 + 30.0) + 0.1
+	# rechte Wand, Schrift längs zur Fahrtrichtung, von innen lesbar
+	lb.global_transform = Transform3D(Basis(f.fw, f.uu, -f.rr), f.c + f.rr * (R * 0.92) + f.uu * 1.6)
+	var tw = create_tween()
+	tw.tween_property(lb, "modulate:a", 0.0, 2.5).set_delay(1.5)
+	tw.tween_callback(lb.queue_free)
+
+
+# tubeOut: Stil des Themen-Tunnels an der Stelle z (≥ 3), sonst -1 – dort ersetzt der Tunnelboden den Asphalt
+func _tfloor(z: float) -> int:
+	if not (T.TUBE and T.C):
+		return -1
+	for tu in T.tuns():
+		if tu.size() > 2 and int(tu[2]) >= 3 and z >= float(tu[0]) and z <= float(tu[1]):
+			return int(tu[2])
+	return -1
+
+
 const TSTY_SH = """
 shader_type spatial;
 render_mode cull_disabled;
 uniform int sty = 3;
+// vom Spiel jedes Bild gesetzt: Tempo (m/s), Musterversatz (Datenstrom), Boost 0..1, Abschuss-Blitz 0..1, Spieler-z
+uniform float spd = 0.;uniform float flow = 0.;uniform float boost = 0.;uniform float kill = 0.;uniform float pz = 0.;
 varying vec3 wp;
 void vertex(){wp=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;}
+float h2(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float glyph(vec2 c,vec2 f){vec2 g=floor(f*vec2(3.,4.));return step(.45,h2(c*7.31+g));}
 float ln(float d,float w){float f=fwidth(d)+.0005;return 1.-smoothstep(w,w+f*1.5,d);}
 vec4 hexc(vec2 uv){vec2 r=vec2(1.,1.732);vec2 h=r*.5;vec2 a=mod(uv,r)-h;vec2 b=mod(uv-h,r)-h;vec2 g=dot(a,a)<dot(b,b)?a:b;return vec4(g,uv-g);}
 float hexd(vec2 p){p=abs(p);return max(dot(p,normalize(vec2(1.,1.732))),p.x);}
 void fragment(){
 	float z=abs(UV.x);float v=UV.y;float s=v*9.;
 	vec3 alb=vec3(.05);vec3 em=vec3(0.);float rg=.6;float mt=0.;
-	if(sty==3){
+	if(v>1.5){
+		// Boden gehört zum Tunnel (John): Grundfläche in der Tunnelfarbe, feste Querfugen alle 4 m und Spurlinien
+		// bleiben stur stehen – daran sieht man das Tempo, egal was die Wände machen
+		float lt=v-2.;
+		vec3 ac=vec3(.2,1.,.9);
+		if(sty==3)ac=vec3(.1);else if(sty==5)ac=vec3(1.,.75,.1);else if(sty==6)ac=vec3(1.,.5,.12);else if(sty==7||sty==13)ac=vec3(.85,.3,1.);
+		else if(sty==8)ac=vec3(.2,1.,.45);else if(sty==9)ac=vec3(.5,.7,1.);else if(sty==10)ac=vec3(.9);else if(sty==11)ac=vec3(.1,.9,1.);
+		else if(sty==12)ac=vec3(1.,.15,.2);else if(sty==14)ac=vec3(1.,.75,.25);
+		alb=(sty==3)?vec3(.8,.81,.83):vec3(.025,.027,.035);rg=.35;mt=.4;
+		float bar=ln(abs(fract(z/4.)-.5)*4.,.06);
+		float lane=max(ln(abs(abs(lt)-.5),.012),ln(abs(abs(lt)-.97),.02));
+		float chev=0.;
+		if(sty==8||sty==9||sty==12){float cz=fract(z/8.)*8.;chev=ln(abs(cz-4.-abs(lt)*3.),.12)*step(abs(lt),.35);}
+		float k=max(bar,max(lane,chev));
+		if(sty==3){alb=mix(alb,vec3(.02),k);em=vec3(.12)*(1.-k);}
+		else{em=ac*k*(1.1+boost*1.5)+ac*.04;}
+		if(sty==13){float g=max(ln(abs(fract(z/2.)-.5)*2.,.03),ln(abs(fract(lt*4.)-.5)/4.,.006));em=max(em,vec3(1.,.2,.8)*g*1.4);}
+		if(sty==14){float tr=ln(abs(fract(lt*3.+.5)-.5)/3.,.008)*step(.6,h2(vec2(floor(lt*3.+.5),floor(z/6.))));
+			float pl=exp(-pow(fract((z-TIME*40.)/30.)*30.,2.)/8.);em=max(em,ac*tr*(.4+3.*pl));}
+		em+=vec3(1.,.1,.1)*kill*.6;
+	}else if(sty==8){
+		// Datenstrom: Zeichenkolonnen in Grün; das Muster liegt auf zz = z - flow (das Spiel lässt es mal stehen, mal mitfahren)
+		float zz=z-flow;
+		vec2 cs=vec2(.42,.55);vec2 c=floor(vec2(s,zz)/cs);vec2 f=fract(vec2(s,zz)/cs);
+		float col=h2(vec2(c.x,7.));
+		float head=fract(col*3.7-zz*(.02+col*.03)-TIME*(.25+col*.5));
+		float tr=pow(head,6.);
+		float gl=glyph(c+floor(TIME*(2.+col*6.)*step(.85,h2(c))),f)*step(.08,f.x)*step(.08,f.y)*step(f.x,.92)*step(f.y,.92);
+		alb=vec3(.01,.02,.012);rg=.4;
+		em=vec3(.15,1.,.4)*gl*(.12+1.6*tr)*(1.+1.5*boost)+vec3(.85,1.,.9)*gl*step(.985,head)*2.;
+		em+=vec3(.1,.6,.25)*ln(abs(fract(z/8.)-.5)*8.,.03)*.8;   // feste Fugen fürs Tempo
+		em=mix(em,vec3(1.,.15,.1)*max(gl,.2)*1.8,kill*.7);
+	}else if(sty==9){
+		// Hyperraum: Lichtstreifen, die mit dem Tempo länger werden
+		float lnI=floor(s/.22);float r=h2(vec2(lnI,3.));
+		float L=2.+spd*.12+boost*25.;float per=18.+r*30.;
+		float zz=fract((z+r*100.)/per)*per;
+		float st=step(zz,L)*smoothstep(0.,L,zz);
+		float w=ln(abs(fract(s/.22)-.5)*.22,.018);
+		alb=vec3(.005,.006,.012);rg=.3;
+		em=mix(vec3(.4,.6,1.),vec3(1.),r)*st*w*(1.4+boost*2.)+vec3(.05,.08,.2)*.15;
+		em+=vec3(.3,.45,1.)*ln(abs(fract(z/10.)-.5)*10.,.02)*.5;
+	}else if(sty==10){
+		// Dunkel mit aufblitzenden Zeichen
+		vec2 cs=vec2(.5,.7);vec2 c=floor(vec2(s,z)/cs);vec2 f=fract(vec2(s,z)/cs);
+		float t=floor(TIME*7.+h2(c)*13.);
+		float on=step(.988,h2(c+t*.37));
+		float gl=glyph(c+t,f)*step(.1,f.x)*step(.1,f.y)*step(f.x,.9)*step(f.y,.9);
+		alb=vec3(.008);rg=.8;
+		em=vec3(1.)*gl*on*2.5+vec3(.06)*ln(abs(fract(z/6.)-.5)*6.,.02);
+	}else if(sty==11){
+		// LED-Matrix: Punktraster, über das Lichtwellen und Streifen wandern
+		vec2 g=fract(vec2(s,z)/.25)-.5;float dot0=1.-smoothstep(.18,.26,length(g));
+		vec2 c=floor(vec2(s,z)/.25);
+		float w1=exp(-pow(fract((z-TIME*55.)/70.)*70.-6.,2.)/10.);
+		float w2=exp(-pow(fract((s*6.+z*.4+TIME*9.)/40.)*40.-3.,2.)/3.);
+		float top=step(v,.18)*exp(-pow(fract((z+TIME*30.)/25.)*25.-2.,2.)/6.);
+		float lv=.05+1.6*w1+1.1*w2+2.*top+.6*step(.993,h2(c+floor(TIME*5.)));
+		alb=vec3(.01);rg=.5;
+		em=mix(vec3(.1,.9,1.),vec3(1.,.25,.8),step(.5,fract(z/90.)))*dot0*lv*(1.+boost);
+	}else if(sty==12){
+		// Scanner: ein roter Laserring läuft vor dir durch die Röhre und macht das Gitter kurz sichtbar
+		float zr=pz+45.-fract(TIME*.7)*70.;
+		float d=abs(z-zr);
+		float ringL=exp(-d*d*3.);
+		float reveal=exp(-d/6.);
+		float g=max(ln(abs(fract(z/1.5)-.5)*1.5,.025),ln(abs(fract(s/1.)-.5),.025));
+		alb=vec3(.012);rg=.4;mt=.6;
+		em=vec3(1.,.1,.15)*ringL*4.+vec3(.2,.9,1.)*g*reveal*1.4+vec3(.08,.3,.4)*g*.06;
+	}else if(sty==13){
+		// Synthwave-Röhre: Farbverlauf Magenta → Violett, feines Neon-Raster, Sonnenstreifen an der Decke
+		vec3 a=mix(vec3(.5,.05,.4),vec3(.05,.02,.15),v);
+		float g=max(ln(abs(fract(z/3.)-.5)*3.,.03),ln(abs(fract(s/1.2)-.5)*1.2,.02));
+		float sun=step(v,.25)*step(.5,fract(v*24.))*(1.-v*3.);
+		alb=a*.25;rg=.3;
+		em=a*.35+vec3(.1,.9,1.)*g*.9+vec3(1.,.55,.2)*sun*.8;
+	}else if(sty==14){
+		// Platine: Leiterbahnen längs und quer, Lichtimpulse rasen nach vorn
+		float tx=floor(s/.6);float r=h2(vec2(tx,1.));
+		float tr=ln(abs(fract(s/.6)-.5)*.6,.03)*step(.35,r);
+		float seg=floor(z/(6.+r*10.));float jog=step(.7,h2(vec2(tx,seg)))*ln(abs(fract(z/(6.+r*10.))-.02)*(6.+r*10.),.03)*step(abs(fract(s/.6)-.5),.5);
+		float pad=1.-smoothstep(.06,.1,length(vec2(fract(s/.6)-.5,fract(z/3.)-.5)*vec2(.6,3.)));
+		float pl=exp(-pow(fract((z-TIME*(50.+r*40.)+r*200.)/(40.+r*30.))*(40.+r*30.),2.)/12.);
+		alb=vec3(.01,.03,.04);rg=.5;mt=.3;
+		em=vec3(1.,.72,.25)*(tr+jog)*(.18+3.*pl)*(1.+boost)+vec3(.2,.9,.8)*pad*step(.5,r)*.5;
+	}else if(sty==3){
 		float k=0.;
 		k=max(k,ln(abs(fract(z/6.)-.5)*6.,.04));
 		k=max(k,ln(abs(s-3.1),.025));k=max(k,ln(abs(s-5.7),.025));
@@ -3662,7 +3823,17 @@ func _build_track() -> void:
 			urow.append(float(us[i]) / (2.0 * TW) + 0.5)
 			# Dschungel: Piste wie eine ausgefahrene Rinne – zu den Rändern hin leicht hoch
 			row.append(f.c + f.rr * x + (f.uu * 0.06 * pow(absf(x) / TW, 3.0) if _jungle() else Vector3.ZERO))
-		if prev.size() > 0 and not T.gap(z - 0.25) and not T.in_water(z - 0.25) and not T.in_pipe(z - 0.25):
+		var tfl = _tfloor(z - 0.25)
+		if tfl >= 3 and prev.size() > 0:
+			# tubeOut: in Themen-Tunneln gehört der Boden zum Tunnel – statt Asphalt die Tunnelfläche (UV.y > 1.5 = Boden)
+			var fst = _st("tsty%d" % tfl)
+			for i in range(9):
+				if i == 4 and dvz < 0.001:
+					continue
+				var la0 = float(us[i]) / TW
+				var la1 = float(us[i + 1]) / TW
+				_quad(fst, prev[i], row[i], row[i + 1], prev[i + 1], f.uu, Vector2(z - 0.5, 2.0 + la0), Vector2(z, 2.0 + la0), Vector2(z, 2.0 + la1), Vector2(z - 0.5, 2.0 + la1))
+		elif prev.size() > 0 and not T.gap(z - 0.25) and not T.in_water(z - 0.25) and not T.in_pipe(z - 0.25):
 			for i in range(9):
 				if i == 4 and dvz < 0.001 and (not T.M or T.dv(z - 0.5) < 0.001):
 					continue
@@ -3691,7 +3862,7 @@ func _build_track() -> void:
 	# Mittellinie, gestrichelt (im Dschungel nicht)
 	var zz = 20.0 if not _jungle() else 9999.0
 	while zz < 20.0 + T.LAP:
-		if not T.in_water(zz, 1.5) and not T.in_pipe(zz, 1.5) and not T.in_fork(zz, 1.5):
+		if not T.in_water(zz, 1.5) and not T.in_pipe(zz, 1.5) and not T.in_fork(zz, 1.5) and _tfloor(zz) < 3:
 			_strip("line", zz, zz + 1.5, -0.012, 0.012, 0.005, 0.005)
 		zz += 3.33
 	# Tempo-Marken: dicht am Schiff huscht ständig etwas vorbei – Leuchtpfosten an der Bande (alle 2), Randstriche auf der
@@ -4053,7 +4224,7 @@ void fragment(){
 			_flat_tunnel(tu)   # eigene Strecke: Flachtunnel
 			continue
 		var tmat = "tdark" if tsty == 2 else "tube"   # Dunkeltunnel: lichtschluckendes Schwarz
-		if tsty >= 3 and tsty <= 7:
+		if tsty >= 3 and tsty <= 14:
 			tmat = "tsty%d" % tsty   # tubeOut-Themen: Labor, Puls, Industrie, Waben, Raster (Muster im Shader)
 		var R = TW + 0.25
 		var am = acos(maxf(-1.0, -0.56 / R))
@@ -4221,7 +4392,7 @@ void fragment(){
 	td.metallic_specular = 0.0
 	td.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mats["tdark"] = td
-	for ks in range(3, 8):
+	for ks in range(3, 15):
 		var tsm = _shader_mat(TSTY_SH)
 		tsm.set_shader_parameter("sty", ks)
 		mats["tsty%d" % ks] = tsm
@@ -14805,6 +14976,8 @@ func _dmg(o: Dictionary, a: float, src := -1, kind := "", sup := false) -> void:
 		(o.node as Node3D).visible = false
 		if (o.node as Node3D).has_meta("eng"):
 			((o.node as Node3D).get_meta("eng") as AudioStreamPlayer3D).stop()
+		if T.TUBE and o.idx != 0:
+			_tsty_kill(nm)
 		if T.TUBE and o.idx != 0 and src == 0:
 			_big("YOU ELIMINATED\n" + nm.to_upper(), Color(0.35, 1.0, 0.5))   # tubeOut (John): klar sehen, dass du es warst
 		else:
@@ -21384,6 +21557,8 @@ func _lap_pos(z: float) -> void:
 
 func _process(delta: float) -> void:
 	var dt = minf(delta, 0.05)
+	if T.TUBE:
+		_tsty_tick(dt)
 	# Blitz und Explosions-Helligkeit klingen in JEDEM Zustand ab (vorher nur in einzelnen Kameras –
 	# beim Rennende blieb das Bild sonst überstrahlt hängen, bis in die Siegerfeier)
 	_flash_fade(dt * 2.2)

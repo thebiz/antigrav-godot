@@ -90,7 +90,10 @@ var swap_btns := {}
 # mods_tun je Teil: 0 kein · 1 Tunnel · 2 Dunkel · 3 Flach · 4 Labor · 5 Puls · 6 Industrie · 7 Waben · 8 Raster
 const TUN_KINDS := [[0, "Kein Tunnel", Color(0.3, 0.32, 0.36)], [1, "Normal", Color(0.45, 0.85, 1.0)], [3, "Flach", Color(0.5, 0.7, 1.0)],
 	[2, "Dunkel", Color(1.0, 0.3, 0.8)], [4, "Labor", Color(0.95, 0.95, 0.95)], [5, "Puls", Color(0.2, 1.0, 0.9)],
-	[6, "Industrie", Color(1.0, 0.75, 0.1)], [7, "Waben", Color(1.0, 0.55, 0.15)], [8, "Raster", Color(0.75, 0.3, 1.0)]]
+	[6, "Industrie", Color(1.0, 0.75, 0.1)], [7, "Waben", Color(1.0, 0.55, 0.15)], [8, "Raster", Color(0.75, 0.3, 1.0)],
+	[9, "Datenstrom", Color(0.3, 1.0, 0.5)], [10, "Hyperraum", Color(0.55, 0.7, 1.0)], [11, "Zeichen", Color(0.95, 0.95, 0.95)],
+	[12, "LED-Matrix", Color(0.2, 0.9, 1.0)], [13, "Scanner", Color(1.0, 0.25, 0.3)], [14, "Synthwave", Color(1.0, 0.35, 0.85)],
+	[15, "Platine", Color(1.0, 0.75, 0.3)]]
 var tun_mode := false
 var tun_grid: GridContainer = null
 var piece_grid: Control = null
@@ -733,7 +736,8 @@ func _tun_name(i: int) -> String:
 	if not _is_tunnel(i):
 		return "kein Tunnel"
 	var st := _tstyle(i)
-	return ["Tunnel", "Flachtunnel", "Dunkeltunnel", "Labortunnel", "Pulstunnel", "Industrietunnel", "Wabentunnel", "Rastertunnel"][clampi(st, 0, 7)]
+	return ["Tunnel", "Flachtunnel", "Dunkeltunnel", "Labortunnel", "Pulstunnel", "Industrietunnel", "Wabentunnel", "Rastertunnel",
+		"Datenstrom", "Hyperraum", "Zeichentunnel", "LED-Matrix", "Scanner", "Synthwave", "Platine"][clampi(st, 0, 14)]
 
 
 func _is_flat(i: int) -> bool:
@@ -1614,7 +1618,7 @@ func _build_ui() -> void:
 		piece_grid = grid
 	if TUBE:
 		tun_grid = GridContainer.new()
-		tun_grid.columns = 9   # eine Reihe zum Wischen, wie die Teile
+		tun_grid.columns = TUN_KINDS.size()   # eine Reihe zum Wischen, wie die Teile
 		tun_grid.add_theme_constant_override("h_separation", 6)
 		tun_grid.add_theme_constant_override("v_separation", 6)
 		var tsc := ScrollContainer.new()
@@ -2859,7 +2863,10 @@ func _tunnel_mesh(o0: float, o1: float, portal0: bool, portal1: bool, flat := fa
 	# Vorschau der neuen Tunnelarten (tubeOut): Grundfarbe der Röhre und Farbe der Lichtleiste
 	var tcol := {3: [Color(0.85, 0.86, 0.88), Color(0.1, 0.1, 0.12)], 4: [Color(0.03, 0.05, 0.07), Color(0.2, 1.0, 0.9)],
 		5: [Color(0.35, 0.33, 0.28), Color(1.0, 0.7, 0.1)], 6: [Color(0.12, 0.07, 0.03), Color(1.0, 0.55, 0.15)],
-		7: [Color(0.02, 0.01, 0.04), Color(0.75, 0.3, 1.0)]}
+		7: [Color(0.02, 0.01, 0.04), Color(0.75, 0.3, 1.0)], 8: [Color(0.01, 0.04, 0.02), Color(0.3, 1.0, 0.5)],
+		9: [Color(0.01, 0.01, 0.04), Color(0.55, 0.7, 1.0)], 10: [Color(0.01, 0.01, 0.01), Color(0.95, 0.95, 0.95)],
+		11: [Color(0.02, 0.03, 0.05), Color(0.2, 0.9, 1.0)], 12: [Color(0.02, 0.01, 0.01), Color(1.0, 0.25, 0.3)],
+		13: [Color(0.25, 0.03, 0.2), Color(1.0, 0.35, 0.85)], 14: [Color(0.01, 0.03, 0.04), Color(1.0, 0.75, 0.3)]}
 	if tcol.has(sty):
 		m.albedo_texture = null
 		m.albedo_color = tcol[sty][0]
