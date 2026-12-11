@@ -58,7 +58,7 @@ var bld_mm: MultiMesh
 var cam: Camera3D
 var ships: Array = []  # Zustand je Gleiter (Dictionary), [0] = du
 var state = "menu"
-var cfg = {"pads": 0, "ship": 0, "speed": 1.0, "gfx": 2, "glow": 0.5, "neon": 0.8, "vol": 0.9, "ai": 1.05, "look": 0, "res": 0.85, "fps": 1, "fpsv": 0, "cap": 0, "perf": 0, "pname": "", "tips": 1, "tseen": "", "live": 0, "comic": 1, "hud": 2, "ctrl": 1, "music": 0.6, "voice": 1.0, "vib": 1, "kcam": 0, "mcam": 1, "view": 0, "vmode": 0, "trk": 1, "tmega": 0, "fblur": 1, "osong": "", "osongn": "", "duck": 0.5, "sfx": 1.0, "dvoice": 0.5, "osongl": [], "tsong": 0, "hvj": "", "phys_slots": [null, null, null]}
+var cfg = {"pads": 0, "ship": 0, "speed": 1.0, "gfx": 2, "glow": 0.5, "neon": 0.8, "vol": 0.9, "ai": 1.05, "look": 0, "res": 0.85, "fps": 1, "fpsv": 0, "cap": 0, "perf": 0, "pname": "", "tips": 1, "tseen": "", "live": 0, "comic": 1, "hud": 2, "ctrl": 1, "music": 0.6, "voice": 1.0, "vib": 1, "kcam": 0, "mcam": 1, "view": 0, "vmode": 0, "trk": 1, "tmega": 0, "emp": 1, "fblur": 1, "osong": "", "osongn": "", "duck": 0.5, "sfx": 1.0, "dvoice": 0.5, "osongl": [], "tsong": 0, "hvj": "", "phys_slots": [null, null, null]}
 var neon_mats = []  # [Material, Grundhelligkeit]
 var snd = {}
 var loops = {}
@@ -12664,6 +12664,14 @@ func _menu() -> void:
 		_save_cfg()
 		bmc.text = "Missile cam: " + ("On" if int(cfg.mcam) == 1 else "Off"))
 	sp.add_child(bmc)
+	if T.TUBE:
+		var bem = _btn("EMP weapon: " + ("On" if int(cfg.get("emp", 1)) == 1 else "Off"))
+		bem.add_theme_font_size_override("font_size", 30)
+		bem.pressed.connect(func():
+			cfg.emp = 1 - int(cfg.get("emp", 1))
+			_save_cfg()
+			bem.text = "EMP weapon: " + ("On" if int(cfg.emp) == 1 else "Off"))
+		sp.add_child(bem)
 	var btm = _btn("Test: Mega homing always: " + ("On" if int(cfg.get("tmega", 0)) == 1 else "Off"))
 	btm.add_theme_font_size_override("font_size", 30)
 	btm.pressed.connect(func():
@@ -13361,9 +13369,20 @@ func _wpx0(k: int) -> float:
 	return -0.55 * sin(posmod(k, T.PN) * 1.3 + 0.4) * T.TW / 1.6
 
 
+# EMP in den Einstellungen abschaltbar (tubeOut, John): dann gibt es ihn weder für dich noch für die Gegner
+func _emp_off() -> bool:
+	return T.TUBE and int(cfg.get("emp", 1)) == 0
+
+
 func _pick_w() -> String:
-	var r = randf()
+	var tot = 0.0
 	for w in WP:
+		if not (w[0] == "blk" and _emp_off()):
+			tot += float(w[1])
+	var r = randf() * tot
+	for w in WP:
+		if w[0] == "blk" and _emp_off():
+			continue
 		r -= w[1]
 		if r < 0.0:
 			return w[0]
@@ -14689,6 +14708,14 @@ func _impact(o: Dictionary, lx: float, lz: float, ly: float, fl: float, ff: floa
 	# Drehstoß nur fürs Aussehen: Kraft neben dem Schwerpunkt reißt die Nase herum (Hebel × Kraft) – die Fahrtrichtung
 	# bleibt aber gleich; die Druckwelle schiebt das Schiff seitlich weg, sie lenkt es nicht
 	var tq = (lz * fn.x - lx * fn.y) * 2.0 + signf(-lx + 0.001) * 0.5
+	if T.TUBE:
+		# tubeOut (John): bei Treffern dreht, rollt, schleudert und hüpft das Schiff nicht mehr – nur Seitenstoß und Schaden
+		if wound and float(fx.rak.get("wound", 1.0)) > 0.01:
+			_wound(o, lx, lz, ly, k)
+			_hit_shards(o, lx, lz, ly, k)
+			if int(o.get("chips", 0)) < 3 and (kp >= 1.0 or randf() < 0.45):
+				_hull_chip(o, lx, lz, ly, k)
+		return
 	o.ywv = float(o.get("ywv", 0.0)) + tq * 9.0 * kp
 	# harte Treffer: Rolle um die Längsachse (auch mal kopfüber) oder Schleudern um die Hochachse
 	if wound and kp >= 0.75 and float(o.get("evt", -1.0)) < 0.0:
@@ -15374,6 +15401,8 @@ func _ai_weapons(o: Dictionary, dt: float, racing: bool) -> void:
 			for w in WP_AI:
 				r -= w[1]
 				if r <= 0.0:
+					if w[0] == "blk" and _emp_off():
+						break   # EMP abgeschaltet: diesmal keine Waffe
 					o.wpn = w[0]
 					o.wpc = 1
 					break
