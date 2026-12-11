@@ -20717,6 +20717,19 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 			get_tree().create_timer(0.09).timeout.connect(func(): _vib(140, 0.6))
 
 
+# tubeOut-Katapultstart (John): beim GO werden alle Gleiter wie aus der Kanone geschossen – voller Boost-Schub
+# (wie ein Boost-Feld, klingt in ~1,5 s ab), dazu Ruck, Rumpeln und Zündgeräusch
+func _catapult() -> void:
+	for o in ships:
+		if not o.out:
+			o.boost = maxf(float(o.boost), 1.0)
+	_snd("ignite", 5.0, 0.8)
+	_snd("boost", 3.0, 0.85)
+	shake = maxf(shake, 1.5)
+	_vib(220, 1.0)
+	get_tree().create_timer(0.12).timeout.connect(func(): _vib(120, 0.6))
+
+
 # ---------------------------------------------------------------- Mond: Gabelung
 # Fahrbahnränder und Felsrücken in der Mitte. Der Rücken wächst als flacher Keil aus der Fahrbahn: wer mittig fährt,
 # wird sanft auf die Seite geschoben, auf der er gerade ist – nie frontal dagegen.
@@ -21754,6 +21767,8 @@ func _process(delta: float) -> void:
 		if c <= 0:
 			state = "race"
 			t_state = 0.0
+			if T.TUBE:
+				_catapult()
 	if state == "race" and t_state > 0.7 and hud.mid.text == "GO":
 		hud.mid.text = ""
 	if racing or state == "done":
