@@ -14571,6 +14571,7 @@ func _boom_snd(pos: Vector3) -> void:
 	_snd("boom", 0.0, 1.3)
 
 
+var boom_noflash = false   # gerade läuft ein Treffer von hinten auf dich (tubeOut): Explosion ohne Bildschirmblitz
 func _explode(z: float, lat: float, big := false, sc := 1.0) -> void:
 	if state == "kill" and not rp_ev:
 		return
@@ -14650,7 +14651,7 @@ func _explode(z: float, lat: float, big := false, sc := 1.0) -> void:
 	# tubeOut (John): explodiert es hinter dir, blitzt nicht der ganze Bildschirm – dann sieht man nur den warmen
 	# Lichtschein der Explosion auf Fahrbahn und Wänden (das Licht oben), der nach außen ausläuft und verglimmt
 	var behind = T.TUBE and (pos - cam.global_position).dot(-cam.global_transform.basis.z) < 0.0
-	if not behind:
+	if not behind and not boom_noflash:
 		_flash(_hs(Color(1.0, 0.7, 0.4), hu), (0.55 if big else 0.35) * near * float(X.flash) * (0.35 if _cine() else 1.0))
 
 
@@ -17798,6 +17799,8 @@ func _weapons(dt: float, racing: bool) -> void:
 				break
 		var dead = false
 		if hit != null:
+			# tubeOut (John): trifft dich eine Rakete von hinten, blitzt der Bildschirm nicht auf
+			boom_noflash = T.TUBE and int(hit.idx) == 0 and sdir > 0.0
 			if not _prot(hit):
 				hit.slow = minf(hit.slow, 0.35)
 			# Einschlagstelle: von hinten (oder vorn, je nach Flugrichtung), seitlich dort, wo die Rakete herkam
@@ -17836,6 +17839,7 @@ func _weapons(dt: float, racing: bool) -> void:
 			else:
 				_dmg(hit, 0.3 if sh.pl else 0.35, sh.own, "rocket", sh.get("sup", false) or sh.get("cl", false))
 				_shot_boom(sh, hit.z, hit.lat, hit.idx)   # Explosion genau am getroffenen Schiff
+			boom_noflash = false
 			# welche Rakete getroffen hat (die Einschlag-Wiederholung richtet sich nach ihr)
 			if not kc_pending.is_empty() and int(kc_pending.get("idx", -1)) == int(hit.idx) and not kc_pending.has("sid"):
 				kc_pending.sid = int(sh.get("id", 0))
