@@ -2845,6 +2845,16 @@ func _apply_cfg() -> void:
 	get_viewport().msaa_3d = Viewport.MSAA_DISABLED
 	get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if q == 1 else Viewport.SCREEN_SPACE_AA_DISABLED
 	get_viewport().scaling_3d_scale = [0.7, 0.8, 1.0][q] * float(cfg.res)
+	if T.TUBE:
+		# tubeOut (John: Optik wichtig, aber flüssig): FSR rechnet die kleinere Auflösung scharf hoch statt pixelig,
+		# ein einfacher Schatten (eine Stufe, kurze Reichweite, wenig Weichzeichnen) statt zwei Stufen
+		var vpt = get_viewport()
+		vpt.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if vpt.scaling_3d_scale < 0.99 else Viewport.SCALING_3D_MODE_BILINEAR
+		vpt.fsr_sharpness = 0.3
+		moon.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+		moon.directional_shadow_max_distance = 20.0
+		RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_LOW)
+		RenderingServer.directional_shadow_atlas_set_size(2048, true)
 	var GK = _glow_k()
 	wenv.glow_intensity = 1.6 * float(cfg.glow) * (0.7 if _noir() else 1.0) * GK.i
 	wenv.adjustment_contrast = 1.18 if _noir() else 1.05
@@ -2856,6 +2866,11 @@ func _apply_cfg() -> void:
 	if GK.has("lv"):
 		for li in range(mini(GK.lv.size(), 6)):
 			wenv.set_glow_level(li + 1, GK.lv[li])
+	if T.TUBE:
+		# Glow sparsamer: feinste (teuerste) Stufe weg, ihr Anteil geht in die nächste; kein bikubisches Hochrechnen
+		wenv.set_glow_level(2, wenv.get_glow_level(2) + wenv.get_glow_level(1) * 0.5)
+		wenv.set_glow_level(1, 0.0)
+		RenderingServer.environment_glow_set_use_bicubic_upscale(false)
 	for nm in neon_mats:
 		nm[0].emission_energy_multiplier = nm[1] * float(cfg.neon)
 	for b in lights_nodes:
@@ -8854,6 +8869,13 @@ func _debris_update(dt: float) -> void:
 		if is_instance_valid(debris[0].n):
 			_qf(debris[0].n)
 		debris.remove_at(0)
+	# tubeOut: Trümmer bleiben etwa eine Runde liegen (John) – ist man fast eine Runde weiter, sind sie weg
+	if T.TUBE and not ships.is_empty() and state == "race":
+		for i in range(debris.size() - 1, -1, -1):
+			if float(ships[0].z) - float(debris[i].z) > T.LAP * 0.9:
+				if is_instance_valid(debris[i].n):
+					_qf(debris[i].n)
+				debris.remove_at(i)
 	for i in range(debris.size() - 1, -1, -1):
 		var d: Dictionary = debris[i]
 		if not is_instance_valid(d.n):
@@ -10557,7 +10579,7 @@ var shield_hits = []
 func _props_make() -> void:
 	props.clear()
 	props0.clear()
-	if _jungle() or _moon() or T.S:
+	if _jungle() or _moon() or T.S or T.TUBE:   # tubeOut: keine Fässer und Leitkegel (John, Leistung)
 		return
 	for k in ["b", "c"]:
 		var pth = "res://city/%s.glb" % ("barrel" if k == "b" else "cone")
@@ -10898,7 +10920,7 @@ func _ship_node(idx: int) -> Node3D:
 	root.set_meta("haze", hz)
 	root.set_meta("hazen", hzn)
 	root.set_meta("light", lt)
-	root.set_meta("dg", _dangle_build(root, idx))
+	root.set_meta("dg", [] if T.TUBE else _dangle_build(root, idx))   # tubeOut: kein Behang am Gleiter (John, Leistung)
 	root.set_meta("rings", _rings_build(root, idx))
 	add_child(root)
 	return root
@@ -15531,6 +15553,9 @@ func _fire() -> void:
 func _fire_w(g: Dictionary, w: String, sup: bool) -> void:
 	match w:
 		"rak":
+			if T.TUBE and sup:
+				_salvo(g, [-1.1, 0.0, 1.1], false)   # tubeOut: Super = drei Raketen nebeneinander (John)
+				return
 			_add_shot(g, false, false, 1.0, sup)
 			if sup:
 				_braid(shots[shots.size() - 1], 2)   # Super: zwei Raketen im Zopf
@@ -15778,9 +15803,24 @@ func _demon_bite(d: Dictionary, tg: Dictionary) -> void:
 
 
 # MEGA: jede Waffe hat ihre eigene, große Wirkung – stark, aber kein Sofortsieg (höchstens ~40 % Schaden je Gegner)
+# mehrere normale Raketen nebeneinander: Versatz zur eigenen Spur (absl = false) oder feste Spurlagen (absl = true)
+func _salvo(g: Dictionary, lats: Array, absl: bool) -> void:
+	for lt in lats:
+		_add_shot(g, false, false, 1.0, false)
+		var s2: Dictionary = shots[shots.size() - 1]
+		s2.lat = clampf(float(lt) if absl else float(g.lat) + float(lt), -T.TW + 0.3, T.TW - 0.3)
+
+
 func _fire_mega(g: Dictionary, w: String) -> void:
 	_flash(Color(1.0, 0.45, 0.95), 0.3)
 	shake = maxf(shake, 0.8)
+	if T.TUBE and w == "rak":
+		# tubeOut: Mega = fünf Raketen nebeneinander über die ganze Spurbreite (John)
+		var five = []
+		for j in range(5):
+			five.append(lerpf(-T.TW * 0.8, T.TW * 0.8, j / 4.0))
+		_salvo(g, five, true)
+		return
 	match w:
 		"rak", "lenk":
 			# drei Raketen im Zopf, die dem Gegner vor dir hinterherjagen (Lenkrakete: dem eingerasteten Ziel)
@@ -17680,7 +17720,7 @@ func _weapons(dt: float, racing: bool) -> void:
 				_mcl("TREFFER %s (ziel war %s) z=%.1f lat=%.2f" % [NAMES[int(hit.idx)] if int(hit.idx) < NAMES.size() else str(hit.idx), (NAMES[int(sh.tg.idx)] if sh.tg != null else "keins"), float(hit.z), float(hit.lat)])
 			# Raketenkamera dabei: den Einschlag gleich noch einmal zeigen – Zeitlupe aus drei Blickwinkeln
 			# tubeOut: nur mit eingeschalteter Kill-Cam (John: Kill-Cam aus heißt keine Wiederholung)
-			if int(sh.own) == 0 and not mc.is_empty() and mc.sh == sh and not mc.has("ci") and kc.is_empty() and state == "race" and not free_ride and (not T.TUBE or int(cfg.get("kcam", 0)) == 1):
+			if int(sh.own) == 0 and not mc.is_empty() and mc.sh == sh and not mc.has("ci") and kc.is_empty() and state == "race" and not free_ride and not T.TUBE:   # tubeOut: keine Zeitlupen-Wiederholung (John) – stattdessen Orbit beim Einschlag
 				if kc_pending.is_empty():
 					kc_pending = {"idx": hit.idx, "t0": rec_clk, "kind": "rocket", "sid": int(sh.get("id", 0))}
 				kc_pending.force = true
@@ -20111,6 +20151,8 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 	if is_p and _ev("TWPN") != "" and racing and race_t > 2.0 and not s.get("twpn", false):
 		s.twpn = true   # nur zum Testen: Waffe geben und sofort zünden
 		s.wpn = _ev("TWPN")
+		s.sup = _ev("TSUP") != ""   # Test: Super-Waffe
+		s.mega = _ev("TMEGA") != ""   # Test: Mega-Waffe
 		_fire()
 	if is_p and _ev("TELEZ") != "" and racing and not s.get("telez", false):
 		s.telez = true   # nur zum Testen: Spieler an eine Stelle der Strecke setzen
@@ -25248,6 +25290,8 @@ func _mc_cam(dt: float) -> bool:
 		if hud.has("mcl") and is_instance_valid(hud.mcl):
 			(hud.mcl as CanvasItem).visible = false   # „MISSILE CAM“ gehört zur Raketenkamera
 		_flash(Color(1, 1, 1), 0.08)
+	if mc.has("ci") and T.TUBE:
+		return _mc_orbit(dt, sh)
 	if mc.has("ci"):
 		var rdt0 = dt / maxf(0.05, Engine.time_scale)
 		mc.ci = float(mc.ci) + rdt0   # echte Sekunden seit dem Schnitt
@@ -25384,6 +25428,61 @@ func _mc_cam(dt: float) -> bool:
 	if ((mc.l as Vector3) - (mc.p as Vector3)).length() > 0.01:
 		cam.look_at(mc.l, mc.up)
 	cam.fov = 74.0
+	_mcl_tick()
+	return true
+
+
+# tubeOut (John): keine Zeitlupe. Kurz vor dem Ziel Schnitt nach vorn (Blick auf die anfliegende Rakete), beim Einschlag
+# eine rasche Kreisfahrt (Orbit) – eine halbe Umdrehung um das getroffene Schiff in 2 s, in normalem Tempo. Im Tunnel
+# bleibt die Bahn innerhalb der Wände (seitlich enger, flacher).
+const MC_ORBIT_T = 2.0
+func _mc_orbit(dt: float, sh: Dictionary) -> bool:
+	mc.ci = float(mc.ci) + dt
+	if Engine.time_scale != 1.0:
+		Engine.time_scale = 1.0
+	_pss(1.0)
+	var ct = mc.get("ctg")
+	if ct == null or not is_instance_valid(ct.node):
+		_mc_end()
+		return false
+	var TP: Vector3 = (ct.node as Node3D).global_position
+	var f3 = T.sframe(float(ct.z), float(ct.lat))
+	var side = float(mc.get("side", 1.0))
+	if mc.hold < 0.0:
+		if not (shots.has(sh) and is_instance_valid(sh.n)) or float(mc.t) > 12.0:
+			mc.hend = MC_ORBIT_T
+			mc.hold = MC_ORBIT_T
+			mc.oa = 0.0
+		var want2 = TP + f3.fw * 4.6 + f3.rr * (1.5 * side) + f3.uu * 0.95
+		var look2 = TP - f3.fw * 2.5 + f3.uu * 0.2
+		if float(mc.ci) <= dt + 0.0001:
+			mc.p = want2
+			mc.l = look2
+		mc.p = (mc.p as Vector3).lerp(want2, 1.0 - exp(-dt * 10.0))
+		mc.l = (mc.l as Vector3).lerp(look2, 1.0 - exp(-dt * 10.0))
+	else:
+		mc.hold -= dt
+		mc.oa = float(mc.get("oa", 0.0)) + dt
+		var u = smoothstep(0.0, 1.0, clampf(float(mc.oa) / MC_ORBIT_T, 0.0, 1.0))
+		var a = 0.32 + PI * u   # von vorn-seitlich über die Seite nach hinten: halbe Umdrehung
+		var inner = T.pipe_k(float(ct.z)) > 0.05 or T.in_tun(T.lz(float(ct.z)), 3.0)
+		var rf = 6.0
+		var rl = 2.2 if inner else 6.0
+		var la = float(ct.lat) + sin(a) * rl * side
+		if inner:
+			la = clampf(la, -T.TW * 0.8, T.TW * 0.8)
+		var sfo = T.sframe(float(ct.z) + cos(a) * rf, la)
+		var want3: Vector3 = sfo.c + sfo.uu * (1.0 if inner else 1.7)
+		mc.p = (mc.p as Vector3).lerp(want3, 1.0 - exp(-dt * 12.0))
+		mc.l = (mc.l as Vector3).lerp(TP, 1.0 - exp(-dt * 14.0))
+		if mc.hold <= 0.0:
+			_mc_end()
+			return false
+	mc.up = f3.uu
+	cam.global_position = mc.p
+	if ((mc.l as Vector3) - (mc.p as Vector3)).length() > 0.01:
+		cam.look_at(mc.l, mc.up)
+	cam.fov = 60.0
 	_mcl_tick()
 	return true
 
@@ -26941,7 +27040,7 @@ func _ck_hud_draw(c: Control) -> void:
 		if wt < 0.5:
 			_ha(c, P, 18.0 * u * (1.0 + wt * 3.0), 0.0, TAU, 24, Color(wc, (1.0 - wt * 2.0) * 0.8), lw * 1.2, true)
 	# --- Gegner dicht hinter dir: kleiner Pfeil unten zwischen den Klammern (Gegner vor dir bekommen keinen Rahmen mehr – nur die Zielerfassung der Lenkrakete)
-	if state in ["race", "count", "replay"]:
+	if state in ["race", "count", "replay"] and not T.TUBE:   # tubeOut: keine Anzeigen für Gegner hinter dir (John)
 		for i in range(ships.size()):
 			var o: Dictionary = ships[i]
 			if int(o.idx) == int(g.idx) or o.out:
