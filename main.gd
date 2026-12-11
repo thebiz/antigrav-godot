@@ -3240,6 +3240,62 @@ func _sp(m: ShaderMaterial, p: StringName, v) -> void:
 		m.set_shader_parameter(p, v)
 
 
+# tubeOut-Tunnelthemen (John): ein Shader für alle, Muster nur aus UV (u = ±Weg längs, v = 0 Decke … 1 Fahrbahnrand)
+# 3 Labor: klinisch weiß, schwarze Linien und Pfeile · 4 Puls: Leuchtringe mit Lauflicht nach vorn ·
+# 5 Industrie: Blech, Warnstreifen, orange Rundumleuchten · 6 Waben: Sechsecke glimmen in deiner Nähe auf ·
+# 7 Raster: schwarzes Neongitter. Kein zusätzliches Licht – nur Pixel-Muster, kostet kaum Leistung.
+const TSTY_SH = """
+shader_type spatial;
+render_mode cull_disabled;
+uniform int sty = 3;
+varying vec3 wp;
+void vertex(){wp=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;}
+float ln(float d,float w){float f=fwidth(d)+.0005;return 1.-smoothstep(w,w+f*1.5,d);}
+vec4 hexc(vec2 uv){vec2 r=vec2(1.,1.732);vec2 h=r*.5;vec2 a=mod(uv,r)-h;vec2 b=mod(uv-h,r)-h;vec2 g=dot(a,a)<dot(b,b)?a:b;return vec4(g,uv-g);}
+float hexd(vec2 p){p=abs(p);return max(dot(p,normalize(vec2(1.,1.732))),p.x);}
+void fragment(){
+	float z=abs(UV.x);float v=UV.y;float s=v*9.;
+	vec3 alb=vec3(.05);vec3 em=vec3(0.);float rg=.6;float mt=0.;
+	if(sty==3){
+		float k=0.;
+		k=max(k,ln(abs(fract(z/6.)-.5)*6.,.04));
+		k=max(k,ln(abs(s-3.1),.025));k=max(k,ln(abs(s-5.7),.025));
+		float y=s-4.4;float cz=(fract(z/2.)-.5)*2.;
+		float ch=ln(abs(cz+abs(y)*1.4-.35),.09)*step(abs(y),.55)*step(fract(z/24.),.34);
+		k=max(k,ch);
+		alb=mix(vec3(.86,.87,.89),vec3(.02),k);rg=.35;em=vec3(.16)*(1.-k);
+	}else if(sty==4){
+		alb=vec3(.02,.03,.04);rg=.35;mt=.5;
+		float ring=ln(abs(fract(z/5.)-.5)*5.,.12);
+		float d=fract((z-TIME*75.)/120.)*120.;float dw=min(d,120.-d);
+		float pl=exp(-dw*dw/70.);
+		em=vec3(.2,1.,.9)*ring*(.35+3.2*pl);
+	}else if(sty==5){
+		alb=vec3(.33,.32,.3);mt=.6;rg=.45;
+		alb*=1.-.6*ln(abs(fract(z/4.)-.5)*4.,.03);
+		float inb=step(6.7,s)*step(s,7.7);
+		float stp=step(.5,fract((z+s)*.5));
+		alb=mix(alb,mix(vec3(.02),vec3(1.,.78,.05),stp),inb);
+		vec2 p=vec2((fract(z/20.)-.5)*20.,s-2.2);float r=length(p);
+		float a=TIME*6.+floor(z/20.)*1.7;
+		float sw=pow(max(0.,cos(atan(p.y,p.x)-a)),10.)*(1.-smoothstep(.3,3.,r));
+		em=vec3(1.,.45,.05)*(ln(r,.28)*2.6+sw*1.1);
+	}else if(sty==6){
+		vec4 hc=hexc(vec2(z,s)*.9);
+		float e=smoothstep(.38,.47,hexd(hc.xy));
+		float nr=exp(-max(0.,distance(wp,CAMERA_POSITION_WORLD)-3.)/12.);
+		alb=vec3(.08,.06,.05);rg=.5;
+		em=vec3(1.,.5,.12)*(e*(.08+2.2*nr)+(1.-e)*nr*.12);
+	}else{
+		float g=max(ln(abs(fract(z/2.)-.5)*2.,.03),ln(abs(fract(s/1.5)-.5)*1.5,.03));
+		alb=vec3(.01);rg=.3;
+		em=mix(vec3(.75,.3,1.),vec3(.1,.9,1.),step(.5,fract(z/40.)))*g*1.8;
+	}
+	ALBEDO=alb;ROUGHNESS=rg;METALLIC=mt;EMISSION=em;
+}
+"""
+
+
 func _shader_mat(code: String) -> ShaderMaterial:
 	# gleicher Code = gleicher Shader: wird nur einmal kompiliert (sonst ruckelt jede Explosion)
 	if not shader_cache.has(code):
@@ -3977,6 +4033,8 @@ void fragment(){
 			_flat_tunnel(tu)   # eigene Strecke: Flachtunnel
 			continue
 		var tmat = "tdark" if tsty == 2 else "tube"   # Dunkeltunnel: lichtschluckendes Schwarz
+		if tsty >= 3 and tsty <= 7:
+			tmat = "tsty%d" % tsty   # tubeOut-Themen: Labor, Puls, Industrie, Waben, Raster (Muster im Shader)
 		var R = TW + 0.25
 		var am = acos(maxf(-1.0, -0.56 / R))
 		var na = 22
@@ -4006,7 +4064,7 @@ void fragment(){
 						ub *= sg
 						v0 = absf(-am + 2.0 * am * i / na) / am
 						v1 = absf(-am + 2.0 * am * (i + 1) / na) / am
-					if tsty != 2 and (i == na / 2 - 1 or i == na / 2):
+					if tsty == 0 and (i == na / 2 - 1 or i == na / 2):
 						# Notluke: in der Deckenmitte ein Energiefeld statt Blech (dort schießen Rettungskapseln durch)
 						var e0 = R * (-am + 2.0 * am * i / na)
 						var e1 = R * (-am + 2.0 * am * (i + 1) / na)
@@ -4018,6 +4076,8 @@ void fragment(){
 		if tsty == 2:
 			_graffiti(tu, R, am)
 			continue
+		if tsty >= 3:
+			continue   # Themen-Tunnel bringen ihr Licht im Shader mit – keine Ringe und Leisten
 		var zt: float = tu[0] + 1.0 if not _jungle() else 9999.0   # Erdtunnel: keine Leuchtringe
 		var ti = 0
 		while zt < tu[1]:
@@ -4141,6 +4201,10 @@ void fragment(){
 	td.metallic_specular = 0.0
 	td.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mats["tdark"] = td
+	for ks in range(3, 8):
+		var tsm = _shader_mat(TSTY_SH)
+		tsm.set_shader_parameter("sty", ks)
+		mats["tsty%d" % ks] = tsm
 	mats["efield"] = _shader_mat(EF_SHADER)
 	mats["ringA"] = _shader_mat("""
 shader_type spatial;

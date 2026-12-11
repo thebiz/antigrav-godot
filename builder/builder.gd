@@ -86,6 +86,15 @@ var _ang := 0.0               # Winkel zwischen zwei Fingern (Drehen)
 var _mid := Vector2.ZERO      # Mitte zwischen zwei Fingern (Kippen)
 var swap_mode := false       # „Tauschen“: Teile-Knopf ersetzt die markierten Teile
 var swap_btns := {}
+# tubeOut: Tunnel-Reiter unten – Tunnelarten werden über die Markierung gelegt (auch Kurven), die Strecke bleibt (John)
+# mods_tun je Teil: 0 kein · 1 Tunnel · 2 Dunkel · 3 Flach · 4 Labor · 5 Puls · 6 Industrie · 7 Waben · 8 Raster
+const TUN_KINDS := [[0, "Kein Tunnel", Color(0.3, 0.32, 0.36)], [1, "Normal", Color(0.45, 0.85, 1.0)], [3, "Flach", Color(0.5, 0.7, 1.0)],
+	[2, "Dunkel", Color(1.0, 0.3, 0.8)], [4, "Labor", Color(0.95, 0.95, 0.95)], [5, "Puls", Color(0.2, 1.0, 0.9)],
+	[6, "Industrie", Color(1.0, 0.75, 0.1)], [7, "Waben", Color(1.0, 0.55, 0.15)], [8, "Raster", Color(0.75, 0.3, 1.0)]]
+var tun_mode := false
+var tun_grid: GridContainer = null
+var piece_grid: GridContainer = null
+var tun_btn: Button = null
 var _pick_cd := {}            # Waffensäulen: kurz weg nach dem Einsammeln
 var start_piece := 0          # an welchem Teil Start und Ziel liegen (nur beim Rundkurs verschiebbar)
 var _last_tap_t := -10.0
@@ -579,7 +588,42 @@ func _plain_n(pid: String) -> int:
 	return int(p.get("n", 1))
 
 
+func set_tun_mode(on: bool) -> void:
+	tun_mode = on
+	if piece_grid != null:
+		piece_grid.visible = not on
+	if tun_grid != null:
+		tun_grid.visible = on
+	if tun_btn != null:
+		var st := _style(Color(0.93, 0.41, 0.18) if on else Color(0.05, 0.06, 0.1, 0.82), Color(1, 0.7, 0.54) if on else Color(1, 1, 1, 0.25))
+		for k in ["normal", "hover", "focus"]:
+			tun_btn.add_theme_stylebox_override(k, st)
+	if on:
+		for k in swap_btns:
+			var st2 := _style(Color(0.05, 0.06, 0.1, 0.82), Color(1, 1, 1, 0.25))
+			for kk in ["normal", "hover", "focus"]:
+				(swap_btns[k] as Button).add_theme_stylebox_override(kk, st2)
+		_say("Tunnel: Teile markieren, dann eine Tunnelart antippen – sie wird drübergelegt, auch auf Kurven")
+
+
+func apply_tunnel(kind: int) -> void:
+	if cursor < 0:
+		_say("Erst ein Teil antippen (oder mehrere markieren)")
+		return
+	_push_undo()
+	_sync_mods()
+	for k in _sel_indices():
+		mods_tun[k] = kind
+	_rebuild()
+	_save()
+	for t in TUN_KINDS:
+		if int(t[0]) == kind:
+			_say(("Tunnel weg" if kind == 0 else "%s-Tunnel drübergelegt" % t[1]))
+
+
 func set_swap(on: bool) -> void:
+	if tun_mode:
+		set_tun_mode(false)
 	swap_mode = on
 	for k in swap_btns:
 		var b: Button = swap_btns[k]
@@ -660,13 +704,19 @@ func _tstyle(i: int) -> int:
 		return 1
 	if p.get("dark", false):
 		return 2
-	if i < mods_tun.size() and mods_tun[i] != null and int(mods_tun[i]) == 2:
-		return 2
+	if i < mods_tun.size() and mods_tun[i] != null:
+		var mt := int(mods_tun[i])
+		if mt == 2:
+			return 2
+		if mt == 3:
+			return 1   # Flachtunnel über beliebigem Teil
+		if mt >= 4:
+			return mt - 1   # 3 Labor · 4 Puls · 5 Industrie · 6 Waben · 7 Raster
 	return 0
 
 
 func _is_flat(i: int) -> bool:
-	return bool(PIECES[pieces[i]].get("flat", false))
+	return bool(PIECES[pieces[i]].get("flat", false)) or (i < mods_tun.size() and mods_tun[i] != null and int(mods_tun[i]) == 3)
 
 
 func _is_tunnel(i: int) -> bool:
@@ -675,6 +725,9 @@ func _is_tunnel(i: int) -> bool:
 
 # Tunnel über die Markierung legen oder wegnehmen
 func toggle_tunnel() -> void:
+	if TUBE:
+		set_tun_mode(not tun_mode)   # tubeOut: ∩ öffnet unten die Tunnelarten
+		return
 	if cursor < 0:
 		_say("Erst ein Teil antippen")
 		return
@@ -1488,13 +1541,38 @@ func _build_ui() -> void:
 	btool.custom_minimum_size.y = 56
 	btool.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btool.pressed.connect(_open_tools)
+	if TUBE:
+		tun_btn = _btn("∩ Tunnel")
+		tun_btn.add_theme_font_size_override("font_size", 22)
+		tun_btn.custom_minimum_size.y = 56
+		tun_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tun_btn.pressed.connect(func() -> void: set_tun_mode(not tun_mode))
+		sw.add_child(tun_btn)
 	sw.add_child(btool)
 	var grid := GridContainer.new()
 	grid.columns = 8
 	grid.add_theme_constant_override("h_separation", 6)
 	grid.add_theme_constant_override("v_separation", 6)
 	pv.add_child(grid)
-	for id in PALETTE.filter(func(x): return not (TUBE and x == "wasser") and not (not TUBE and x == "dunkeltunnel")):
+	piece_grid = grid
+	if TUBE:
+		tun_grid = GridContainer.new()
+		tun_grid.columns = 3
+		tun_grid.add_theme_constant_override("h_separation", 6)
+		tun_grid.add_theme_constant_override("v_separation", 6)
+		tun_grid.visible = false
+		pv.add_child(tun_grid)
+		for t in TUN_KINDS:
+			var tb := _btn(str(t[1]))
+			tb.add_theme_font_size_override("font_size", 22)
+			tb.custom_minimum_size.y = 58
+			tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			tb.add_theme_color_override("font_color", t[2])
+			var kd: int = t[0]
+			tb.pressed.connect(func() -> void: apply_tunnel(kd))
+			tun_grid.add_child(tb)
+	# tubeOut: Tunnel-Bauteile weg – Tunnel kommen nur noch über den Reiter „∩ Tunnel“ (passen so auf jedes Teil)
+	for id in PALETTE.filter(func(x): return not (TUBE and x in ["wasser", "tunnel", "flachtunnel", "dunkeltunnel"]) and not (not TUBE and x == "dunkeltunnel")):
 		var pc := Control.new()
 		pc.set_script(preload("res://builder/piece_button.gd"))
 		pc.set("builder", self)
@@ -2506,12 +2584,12 @@ func _rebuild_tunnels() -> void:
 			if o1 < 1.0:
 				o1 = L
 			else:
-				tunnel_root.add_child(_tunnel_mesh(o0, L, true, false, fl, sty == 2))
+				tunnel_root.add_child(_tunnel_mesh(o0, L, true, false, fl, sty))
 				o0 = 0.0
-				tunnel_root.add_child(_tunnel_mesh(o0, o1, false, true, fl, sty == 2))
+				tunnel_root.add_child(_tunnel_mesh(o0, o1, false, true, fl, sty))
 				i += 1
 				continue
-		tunnel_root.add_child(_tunnel_mesh(o0, o1, true, true, fl, sty == 2))
+		tunnel_root.add_child(_tunnel_mesh(o0, o1, true, true, fl, sty))
 		i += 1
 	_rebuild_water()
 	_start_mark()
@@ -2620,7 +2698,8 @@ func _tprof(th: float, R: float, flat: bool) -> Array:
 	return [Vector3(-R, H - (s - H - 2.0 * R), 0.0), Vector3(1, 0, 0)]
 
 
-func _tunnel_mesh(o0: float, o1: float, portal0: bool, portal1: bool, flat := false, dark := false) -> Node3D:
+func _tunnel_mesh(o0: float, o1: float, portal0: bool, portal1: bool, flat := false, sty := 0) -> Node3D:
+	var dark := sty == 2
 	var root := Node3D.new()
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
@@ -2694,6 +2773,13 @@ func _tunnel_mesh(o0: float, o1: float, portal0: bool, portal1: bool, flat := fa
 		m.albedo_color = Color(0.015, 0.015, 0.02)
 		m.metallic = 0.0
 		m.roughness = 1.0
+	# Vorschau der neuen Tunnelarten (tubeOut): Grundfarbe der Röhre und Farbe der Lichtleiste
+	var tcol := {3: [Color(0.85, 0.86, 0.88), Color(0.1, 0.1, 0.12)], 4: [Color(0.03, 0.05, 0.07), Color(0.2, 1.0, 0.9)],
+		5: [Color(0.35, 0.33, 0.28), Color(1.0, 0.7, 0.1)], 6: [Color(0.12, 0.07, 0.03), Color(1.0, 0.55, 0.15)],
+		7: [Color(0.02, 0.01, 0.04), Color(0.75, 0.3, 1.0)]}
+	if tcol.has(sty):
+		m.albedo_texture = null
+		m.albedo_color = tcol[sty][0]
 	mi.material_override = m
 	root.add_child(mi)
 	var li := MeshInstance3D.new()
@@ -2701,7 +2787,7 @@ func _tunnel_mesh(o0: float, o1: float, portal0: bool, portal1: bool, flat := fa
 	var lm := StandardMaterial3D.new()
 	lm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	lm.cull_mode = BaseMaterial3D.CULL_DISABLED
-	lm.albedo_color = (Color(1.0, 0.3, 0.8) if dark else Color(0.5, 0.95, 1.0)) * 1.5
+	lm.albedo_color = (Color(1.0, 0.3, 0.8) if dark else (tcol[sty][1] if tcol.has(sty) else Color(0.5, 0.95, 1.0))) * 1.5
 	li.material_override = lm
 	li.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(li)
@@ -3122,7 +3208,7 @@ func _open_tools() -> void:
 		b.custom_minimum_size.y = 80
 		b.pressed.connect(d[1])
 		v.add_child(b)
-	_tool_slider(v, "r_width", "Fahrbahnbreite", func(x: float) -> String: return "%d %%" % int(round(lerpf(70.0, 150.0, x))), true)
+	_tool_slider(v, "r_width", "Fahrbahnbreite", func(x: float) -> String: return "%d %%" % int(round(lerpf(70.0, 150.0, x))), true, 2.25 if TUBE else 1.0)   # tubeOut: bis 250 % (John)
 	_tool_slider(v, "r_size", "Größe im Rennen", func(x: float) -> String: return ("×%.1f" % lerpf(0.8, 2.0, x)).replace(".", ",") + " (links kompakt und kurvig, rechts weit)", false)
 	# Rundenzahl im Rennen (John): Auto = nach Streckenlänge (ein Rennen dauert etwa gleich lang)
 	var rl := Label.new()
@@ -3191,13 +3277,13 @@ func _safe_slider(sl: HSlider) -> void:
 				_save())
 
 
-func _tool_slider(v: VBoxContainer, key: String, title: String, fmt: Callable, live: bool) -> void:
+func _tool_slider(v: VBoxContainer, key: String, title: String, fmt: Callable, live: bool, maxv := 1.0) -> void:
 	var lb := Label.new()
 	lb.add_theme_font_size_override("font_size", 22)
 	v.add_child(lb)
 	var sl := HSlider.new()
 	sl.min_value = 0.0
-	sl.max_value = 1.0
+	sl.max_value = maxv
 	sl.step = 0.005
 	sl.custom_minimum_size = Vector2(0, 52)
 	sl.value = float(SkyLib.merged(sky).get(key, 0.5))
