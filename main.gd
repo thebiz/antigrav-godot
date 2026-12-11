@@ -28483,8 +28483,8 @@ func _ga_draw(c: Control) -> void:
 	if free_ride:
 		_ga_txt(c, Vector2(78, 213), "FREE", 46, TXT, 0, 6)
 	else:
-		var pl = str(hud.pl.text).substr(0, 1)
-		_ga_txt(c, Vector2(156, 215), pl if pl != "" else "-", 62, Color(1, 1, 1), 2, 6)
+		var pl = str(int(str(hud.pl.text).to_int()))   # ganze Zahl (11th → 11; vorher nur erste Ziffer: 11. Platz stand als 1)
+		_ga_txt(c, Vector2(156, 215), pl if pl != "0" else "-", 62, Color(1, 1, 1), 2, 6)
 		_ga_txt(c, Vector2(162, 215), str(hud.pln.text), 34, TXT, 0, 5)
 	var lap = clampi(int(floor((g.z - T.ZST) / T.LAP)) + 1, 1, 99)
 	_ga_txt(c, Vector2(636, 165), "LAP", 22, OR2)
