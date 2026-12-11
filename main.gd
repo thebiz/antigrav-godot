@@ -3156,7 +3156,7 @@ func _rset(p: StringName, v) -> void:
 	if mats.has("pipe") and String(p).begins_with("q"):
 		(mats.pipe as ShaderMaterial).set_shader_parameter(p, v)   # Bebenwelle auch in der Röhre
 	if T.TUBE and String(p).begins_with("q"):
-		for k in range(3, 18):   # tubeOut: der Tunnelboden ersetzt die Fahrbahn – die Bebenwelle muss auch dort laufen
+		for k in range(3, 20):   # tubeOut: der Tunnelboden ersetzt die Fahrbahn – die Bebenwelle muss auch dort laufen
 			if mats.has("tsty%d" % k):
 				(mats["tsty%d" % k] as ShaderMaterial).set_shader_parameter(p, v)
 	if road_wet != null and (String(p).begins_with("qz") or String(p).begins_with("qs")):
@@ -3292,7 +3292,7 @@ func _tsty_tick(dt: float) -> void:
 			rate = -sp * 0.8 * bo
 	ts_flow += rate * dt
 	ts_kill = maxf(0.0, ts_kill - dt * 1.4)
-	for k in range(8, 18):
+	for k in range(8, 20):
 		var m: ShaderMaterial = mats.get("tsty%d" % k)
 		if m == null:
 			continue
@@ -3370,6 +3370,7 @@ void fragment(){
 		else if(sty==8)ac=vec3(.2,1.,.45);else if(sty==9)ac=vec3(.5,.7,1.);else if(sty==10)ac=vec3(.9);else if(sty==11)ac=vec3(.1,.9,1.);
 		else if(sty==12)ac=vec3(1.,.15,.2);else if(sty==14)ac=vec3(1.,.75,.25);
 		else if(sty==15)ac=vec3(.95);else if(sty==16)ac=vec3(.6,.9,1.);else if(sty==17)ac=vec3(.3,1.,.6);
+		else if(sty==18)ac=vec3(1.,.45,.15);else if(sty==19)ac=vec3(.35,.5,1.);
 		alb=(sty==3)?vec3(.8,.81,.83):vec3(.025,.027,.035);rg=.35;mt=.4;
 		float bar=ln(abs(fract(z/4.)-.5)*4.,.06);
 		float lane=max(ln(abs(abs(lt)-.5),.012),ln(abs(abs(lt)-.97),.02));
@@ -3448,6 +3449,37 @@ void fragment(){
 		float pl=exp(-pow(fract((z-TIME*(50.+r*40.)+r*200.)/(40.+r*30.))*(40.+r*30.),2.)/12.);
 		alb=vec3(.01,.03,.04);rg=.5;mt=.3;
 		em=vec3(1.,.72,.25)*(tr+jog)*(.18+3.*pl)*(1.+boost)+vec3(.2,.9,.8)*pad*step(.5,r)*.5;
+	}else if(sty==18){
+		// LED 2: große runde LEDs in Bernstein bis Pink; von Punkten vor dir laufen Kreiswellen über die Röhre,
+		// die Farbe wandert mit; dazu ein heller Lauf-Schriftbalken oben
+		vec2 cell=vec2(.32,.32);vec2 c=floor(vec2(s,z)/cell);vec2 g=fract(vec2(s,z)/cell)-.5;
+		float d0=1.-smoothstep(.22,.34,length(g));
+		vec2 cp=(c+.5)*cell;
+		float e=0.;
+		for(int i=0;i<3;i++){
+			float fi=float(i);
+			float per=2.2+fi*.7;float tt=TIME/per+fi*.37;float ph=fract(tt);
+			vec2 o=vec2(4.5+sin(floor(tt)*3.1+fi)*3.,pz+25.+fi*18.+h2(vec2(floor(tt),fi))*20.);
+			float r=length((cp-o)*vec2(1.,.5));
+			e+=exp(-pow(r-ph*26.,2.)/2.)*(1.-ph);
+		}
+		float top=step(v,.16)*step(.5,fract((z-TIME*24.)/3.));
+		vec3 col=.5+.5*cos(6.2832*(z*.01+TIME*.08+vec3(0.,.15,.35))+vec3(0.,0.,0.));
+		col=mix(vec3(1.,.45,.1),vec3(1.,.15,.6),col.x);
+		alb=vec3(.008);rg=.5;
+		em=col*d0*(.05+2.4*e+1.2*top)*(1.+boost);
+	}else if(sty==19){
+		// LED 3: eckige Pixel; Plasma-Farbfeld wie in alten Demos, dazu große Pfeile, die schnell nach vorn rasen
+		vec2 cell=vec2(.28,.28);vec2 c=floor(vec2(s,z)/cell);vec2 g=abs(fract(vec2(s,z)/cell)-.5);
+		float sq=step(max(g.x,g.y),.38);
+		vec2 q=c*.35;
+		float pl=sin(q.x+TIME*1.3)+sin(q.y*.5+TIME*.9)+sin((q.x+q.y)*.4+TIME*1.7)+sin(length(q-vec2(8.,pz*.17))*.6-TIME*2.);
+		vec3 col=.5+.5*cos(pl*1.4+vec3(0.,2.1,4.2));
+		col=mix(vec3(.1,.2,1.),vec3(.2,1.,.9),col.y)*mix(1.,1.6,col.z);
+		float zz=z-TIME*90.;float az=fract(zz/14.)*14.;float y=abs(s-4.5);
+		float arr=step(abs(az-7.+y*1.1),.6)*step(y,2.4);
+		alb=vec3(.006);rg=.45;
+		em=sq*(col*(.12+.35*step(.6,fract(pl)))+vec3(1.,.95,.8)*arr*1.8)*(1.+boost*1.5);
 	}else if(sty==15){
 		// Glitch: schwarz, weiße Strichcode-Balken quer zur Röhre, die immer wieder springen, mit Farbversatz
 		float t=floor(TIME*9.);float band=floor(z/2.5);
@@ -4266,7 +4298,7 @@ void fragment(){
 			_flat_tunnel(tu)   # eigene Strecke: Flachtunnel
 			continue
 		var tmat = "tdark" if tsty == 2 else "tube"   # Dunkeltunnel: lichtschluckendes Schwarz
-		if tsty >= 3 and tsty <= 17:
+		if tsty >= 3 and tsty <= 19:
 			tmat = "tsty%d" % tsty   # tubeOut-Themen: Labor, Puls, Industrie, Waben, Raster (Muster im Shader)
 		var R = TW + 0.25
 		var am = acos(maxf(-1.0, -0.56 / R))
@@ -4434,7 +4466,7 @@ void fragment(){
 	td.metallic_specular = 0.0
 	td.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mats["tdark"] = td
-	for ks in range(3, 18):
+	for ks in range(3, 20):
 		var tsm = _shader_mat(TSTY_SH)
 		tsm.set_shader_parameter("sty", ks)
 		mats["tsty%d" % ks] = tsm
@@ -30813,7 +30845,7 @@ func _cust_dust(dust: float, city: bool) -> void:
 
 # Bebenwelle auf eigenen Strecken: Fahrbahn-Shader nehmen die Streckenstelle aus UV2 statt aus der Welt-Position
 func _cust_quake_on() -> void:
-	for m in [mats.get("road"), mats.get("pipe"), road_wet] + range(3, 18).map(func(k): return mats.get("tsty%d" % k)):
+	for m in [mats.get("road"), mats.get("pipe"), road_wet] + range(3, 20).map(func(k): return mats.get("tsty%d" % k)):
 		if m is ShaderMaterial:
 			(m as ShaderMaterial).set_shader_parameter("cq", 1.0)
 	if _ev("CQUAKE") != "":

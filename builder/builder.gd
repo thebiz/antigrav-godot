@@ -92,9 +92,9 @@ const TUN_KINDS := [[0, "Kein Tunnel", Color(0.3, 0.32, 0.36)], [1, "Normal", Co
 	[2, "Dunkel", Color(1.0, 0.3, 0.8)], [4, "Labor", Color(0.95, 0.95, 0.95)], [5, "Puls", Color(0.2, 1.0, 0.9)],
 	[6, "Industrie", Color(1.0, 0.75, 0.1)], [7, "Waben", Color(1.0, 0.55, 0.15)], [8, "Raster", Color(0.75, 0.3, 1.0)],
 	[9, "Datenstrom", Color(0.3, 1.0, 0.5)], [10, "Hyperraum", Color(0.55, 0.7, 1.0)], [11, "Zeichen", Color(0.95, 0.95, 0.95)],
-	[12, "LED-Matrix", Color(0.2, 0.9, 1.0)], [13, "Scanner", Color(1.0, 0.25, 0.3)], [14, "Synthwave", Color(1.0, 0.35, 0.85)],
+	[12, "LED 1", Color(0.2, 0.9, 1.0)], [13, "Scanner", Color(1.0, 0.25, 0.3)], [14, "Synthwave", Color(1.0, 0.35, 0.85)],
 	[15, "Platine", Color(1.0, 0.75, 0.3)], [16, "Glitch", Color(0.95, 0.95, 0.95)], [17, "Hologramm", Color(0.6, 0.9, 1.0)],
-	[18, "Equalizer", Color(0.3, 1.0, 0.6)]]
+	[18, "Equalizer", Color(0.3, 1.0, 0.6)], [19, "LED 2", Color(1.0, 0.45, 0.4)], [20, "LED 3", Color(0.4, 0.6, 1.0)]]
 var tun_mode := false
 var tun_grid: GridContainer = null
 var piece_grid: Control = null
@@ -606,6 +606,74 @@ func _swipe_hook(b: Control, sc: ScrollContainer) -> void:
 				sc.scroll_horizontal -= int(e.relative.x))
 
 
+# Tunnel-Favoriten (John: die guten markieren, später die anderen löschen): Kachel lange drücken = ★ an/aus,
+# Favoriten stehen vorne in der Reihe. Gespeichert in user://builder/tun_fav.json
+const TUN_FAV_FILE := "user://builder/tun_fav.json"
+var tun_fav := {}
+func _load_tun_fav() -> void:
+	if FileAccess.file_exists(TUN_FAV_FILE):
+		var j = JSON.parse_string(FileAccess.get_file_as_string(TUN_FAV_FILE))
+		if j is Dictionary:
+			tun_fav = j
+
+
+func _toggle_tun_fav(kind: int) -> void:
+	var key := str(kind)
+	if tun_fav.has(key):
+		tun_fav.erase(key)
+	else:
+		tun_fav[key] = true
+	var f := FileAccess.open(TUN_FAV_FILE, FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify(tun_fav))
+		f.close()
+	_fill_tun_grid()
+	for t in TUN_KINDS:
+		if int(t[0]) == kind:
+			_say(("★ %s ist Favorit" if tun_fav.has(key) else "%s kein Favorit mehr") % t[1])
+
+
+func _fill_tun_grid() -> void:
+	if tun_grid == null:
+		return
+	if tun_fav.is_empty():
+		_load_tun_fav()
+	for c in tun_grid.get_children():
+		c.queue_free()
+	var tsc: ScrollContainer = tun_grid.get_parent()
+	var lst: Array = TUN_KINDS.duplicate()
+	# „Kein Tunnel“ bleibt vorn, dann die Favoriten, dann der Rest
+	var fav: Array = lst.filter(func(t): return int(t[0]) != 0 and tun_fav.has(str(t[0])))
+	var rest: Array = lst.filter(func(t): return int(t[0]) != 0 and not tun_fav.has(str(t[0])))
+	lst = [TUN_KINDS[0]] + fav + rest
+	for t in lst:
+		var isf: bool = tun_fav.has(str(t[0]))
+		var tb := _btn(("★ " if isf else "") + str(t[1]))
+		tb.add_theme_font_size_override("font_size", 22)
+		tb.custom_minimum_size.y = 58
+		tb.custom_minimum_size.x = 150
+		tb.add_theme_color_override("font_color", t[2])
+		if isf:
+			var st := _style(Color(0.25, 0.18, 0.02, 0.9), Color(1.0, 0.8, 0.2))
+			for k in ["normal", "hover", "focus"]:
+				tb.add_theme_stylebox_override(k, st)
+		var kd: int = t[0]
+		_swipe_hook(tb, tsc)
+		tb.button_down.connect(func() -> void:
+			tb.set_meta("held", false)
+			if kd == 0:
+				return
+			var tm := get_tree().create_timer(0.6)
+			tm.timeout.connect(func() -> void:
+				if is_instance_valid(tb) and tb.button_pressed and not tb.get_meta("swiped", false):
+					tb.set_meta("held", true)
+					_toggle_tun_fav(kd)))
+		tb.pressed.connect(func() -> void:
+			if not tb.get_meta("swiped", false) and not tb.get_meta("held", false):
+				apply_tunnel(kd))
+		tun_grid.add_child(tb)
+
+
 func set_tun_mode(on: bool) -> void:
 	tun_mode = on
 	if piece_grid != null:
@@ -621,7 +689,7 @@ func set_tun_mode(on: bool) -> void:
 			var st2 := _style(Color(0.05, 0.06, 0.1, 0.82), Color(1, 1, 1, 0.25))
 			for kk in ["normal", "hover", "focus"]:
 				(swap_btns[k] as Button).add_theme_stylebox_override(kk, st2)
-		_say("Tunnel: Teile markieren, dann eine Tunnelart antippen – sie wird drübergelegt, auch auf Kurven")
+		_say("Tunnel: Teile markieren, Tunnelart antippen · lange drücken = ★ Favorit")
 
 
 func apply_tunnel(kind: int) -> void:
@@ -738,7 +806,7 @@ func _tun_name(i: int) -> String:
 		return "kein Tunnel"
 	var st := _tstyle(i)
 	return ["Tunnel", "Flachtunnel", "Dunkeltunnel", "Labortunnel", "Pulstunnel", "Industrietunnel", "Wabentunnel", "Rastertunnel",
-		"Datenstrom", "Hyperraum", "Zeichentunnel", "LED-Matrix", "Scanner", "Synthwave", "Platine", "Glitch", "Hologramm", "Equalizer"][clampi(st, 0, 17)]
+		"Datenstrom", "Hyperraum", "Zeichentunnel", "LED 1", "Scanner", "Synthwave", "Platine", "Glitch", "Hologramm", "Equalizer", "LED 2", "LED 3"][clampi(st, 0, 19)]
 
 
 func _is_flat(i: int) -> bool:
@@ -1630,18 +1698,7 @@ func _build_ui() -> void:
 		tsc.visible = false
 		pv.add_child(tsc)
 		tsc.add_child(tun_grid)
-		for t in TUN_KINDS:
-			var tb := _btn(str(t[1]))
-			tb.add_theme_font_size_override("font_size", 22)
-			tb.custom_minimum_size.y = 58
-			tb.custom_minimum_size.x = 150
-			tb.add_theme_color_override("font_color", t[2])
-			var kd: int = t[0]
-			_swipe_hook(tb, tsc)
-			tb.pressed.connect(func() -> void:
-				if not tb.get_meta("swiped", false):
-					apply_tunnel(kd))
-			tun_grid.add_child(tb)
+		_fill_tun_grid()
 	# tubeOut: Tunnel-Bauteile weg – Tunnel kommen nur noch über den Reiter „∩ Tunnel“ (passen so auf jedes Teil)
 	for id in PALETTE.filter(func(x): return not (TUBE and x in ["wasser", "tunnel", "flachtunnel", "dunkeltunnel"]) and not (not TUBE and x == "dunkeltunnel")):
 		var pc := Control.new()
@@ -2869,7 +2926,8 @@ func _tunnel_mesh(o0: float, o1: float, portal0: bool, portal1: bool, flat := fa
 		11: [Color(0.02, 0.03, 0.05), Color(0.2, 0.9, 1.0)], 12: [Color(0.02, 0.01, 0.01), Color(1.0, 0.25, 0.3)],
 		13: [Color(0.25, 0.03, 0.2), Color(1.0, 0.35, 0.85)], 14: [Color(0.01, 0.03, 0.04), Color(1.0, 0.75, 0.3)],
 		15: [Color(0.01, 0.01, 0.01), Color(0.95, 0.95, 0.95)], 16: [Color(0.15, 0.2, 0.25), Color(0.6, 0.9, 1.0)],
-		17: [Color(0.01, 0.02, 0.015), Color(0.3, 1.0, 0.6)]}
+		17: [Color(0.01, 0.02, 0.015), Color(0.3, 1.0, 0.6)], 18: [Color(0.04, 0.01, 0.02), Color(1.0, 0.45, 0.4)],
+		19: [Color(0.01, 0.015, 0.05), Color(0.4, 0.6, 1.0)]}
 	if tcol.has(sty):
 		m.albedo_texture = null
 		m.albedo_color = tcol[sty][0]
