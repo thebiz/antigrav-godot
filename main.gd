@@ -12597,6 +12597,39 @@ func _menu() -> void:
 			)
 		sp.add_child(hs)
 		ui.sl[k] = lb
+	if T.TUBE:
+		# tubeOut (John): Rennen-Einstellungen gehören hierher, nicht in die Fahrphysik
+		sp.add_child(_lbl("Race", 32))
+		for it in [["opp", "Opponents", 1.0, 10.0, 1.0, 3.0], ["dmg", "Damage", 0.2, 2.0, 0.05, 1.0], ["hmSpeed", "Homing missile speed", 0.5, 3.0, 0.05, 1.0]]:
+			var k2: String = it[0]
+			var nm2: String = it[1]
+			var lb2 = _lbl("", 30)
+			sp.add_child(lb2)
+			var fmt2 = func(v: float) -> String:
+				return ("%s  %d" % [nm2, int(round(v))]) if k2 == "opp" else ("%s  %d %%" % [nm2, int(round(v * 100.0))])
+			var hs2 = HSlider.new()
+			hs2.min_value = it[2]
+			hs2.max_value = it[3]
+			hs2.step = it[4]
+			hs2.value = float(fx.phys.get(k2, it[5]))
+			hs2.custom_minimum_size = Vector2(0, 64)
+			hs2.add_theme_icon_override("grabber", _dot(40))
+			hs2.add_theme_icon_override("grabber_highlight", _dot(46))
+			var tsb = StyleBoxFlat.new()
+			tsb.bg_color = Color(1, 1, 1, 0.25)
+			tsb.content_margin_top = 6
+			tsb.content_margin_bottom = 6
+			tsb.set_corner_radius_all(6)
+			hs2.add_theme_stylebox_override("slider", tsb)
+			lb2.text = fmt2.call(hs2.value)
+			hs2.value_changed.connect(func(v):
+				fx.phys[k2] = v
+				lb2.text = fmt2.call(v)
+				_fx_save())
+			sp.add_child(hs2)
+		var rn = _lbl("Opponents apply from the next race", 22)
+		rn.modulate = Color(1, 1, 1, 0.55)
+		sp.add_child(rn)
 	sp.add_child(_lbl("Graphics", 32))
 	var gr = HBoxContainer.new()
 	gr.add_theme_constant_override("separation", 12)
@@ -25925,7 +25958,7 @@ func _pp_open(on: bool) -> void:
 	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sc.add_child(vb)
 	pp.rows = []
-	for r in PP_ROWS.filter(func(x): return T.TUBE or not (x[0] in ["hmSpeed", "opp", "dmg"])):
+	for r in PP_ROWS.filter(func(x): return not (x[0] in ["hmSpeed", "opp", "dmg"])):   # die drei stehen jetzt in den Settings
 		var rb = VBoxContainer.new()
 		rb.add_theme_constant_override("separation", 2)
 		vb.add_child(rb)
