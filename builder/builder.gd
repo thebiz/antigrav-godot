@@ -715,6 +715,13 @@ func _tstyle(i: int) -> int:
 	return 0
 
 
+func _tun_name(i: int) -> String:
+	if not _is_tunnel(i):
+		return "kein Tunnel"
+	var st := _tstyle(i)
+	return ["Tunnel", "Flachtunnel", "Dunkeltunnel", "Labortunnel", "Pulstunnel", "Industrietunnel", "Wabentunnel", "Rastertunnel"][clampi(st, 0, 7)]
+
+
 func _is_flat(i: int) -> bool:
 	return bool(PIECES[pieces[i]].get("flat", false)) or (i < mods_tun.size() and mods_tun[i] != null and int(mods_tun[i]) == 3)
 
@@ -891,12 +898,12 @@ func _tube_marks() -> void:
 	for o in track.data.objects:
 		if o.kind == AGTrackObject.Kind.BOOST:
 			var bm := BoxMesh.new()
-			bm.size = Vector3(o.width, 0.1, o.length)
+			bm.size = Vector3(maxf(o.width, 6.0), 0.1, maxf(o.length, 14.0))
 			put.call(o.offset, o.lateral, bm, mb, 0.15)
 	for e in decos:
 		if str(e.get("id", "")) == "waffe":
 			var wm := BoxMesh.new()
-			wm.size = Vector3(2.4, 8.0, 2.4)
+			wm.size = Vector3(4.0, 8.0, 4.0)
 			put.call(float(e.get("off", 0.0)), float(e.get("lat", 0.0)) / 0.8 * 0.9, wm, mw, 4.0)
 
 
@@ -1003,6 +1010,15 @@ func _update_ctx() -> void:
 		if float(mods_h[k]) != hh or float(mods_t[k]) != tt:
 			same = false
 	var txt := "%d %s markiert" % [n, "Teil" if n == 1 else "Teile"]
+	# Was ist das für ein Teil (John): Name und Tunnelart der Markierung
+	var names := {}
+	var tuns := {}
+	for k in _sel_indices():
+		names[str(PIECES[pieces[k]].name)] = true
+		tuns[_tun_name(k)] = true
+	var nm_txt := ", ".join(names.keys()) if names.size() <= 3 else "verschiedene Teile"
+	var tn_txt: String = str(tuns.keys()[0]) if tuns.size() == 1 else "gemischt"
+	txt = ("%s · %s" % [nm_txt, tn_txt]) if n == 1 else ("%d Teile (%s) · %s" % [n, nm_txt, tn_txt])
 	if same:
 		var pc: Dictionary = PIECES[pieces[sel_a]]
 		var all_turn := true
@@ -1472,8 +1488,11 @@ func _build_ui() -> void:
 	var dh := HBoxContainer.new()
 	dh.add_theme_constant_override("separation", 6)
 	dv.add_child(dh)
-	for d in [["⟲", func() -> void: deco_turn(-1.0)], ["⟳", func() -> void: deco_turn(1.0)],
-			["−", func() -> void: deco_scale(1.0 / 1.25)], ["+", func() -> void: deco_scale(1.25)], ["✕", deco_delete]]:
+	# tubeOut: Boost-Felder und Säulen liegen in drei Spuren – Links · Mitte · Rechts statt Drehen/Größe (John)
+	var lane_defs := [["◀ Links", func() -> void: deco_lane(-0.5)], ["Mitte", func() -> void: deco_lane(0.0)],
+			["Rechts ▶", func() -> void: deco_lane(0.5)], ["✕", deco_delete]]
+	for d in (lane_defs if TUBE else [["⟲", func() -> void: deco_turn(-1.0)], ["⟳", func() -> void: deco_turn(1.0)],
+			["−", func() -> void: deco_scale(1.0 / 1.25)], ["+", func() -> void: deco_scale(1.25)], ["✕", deco_delete]]):
 		var b := _btn(d[0])
 		b.add_theme_font_size_override("font_size", 30)
 		b.custom_minimum_size = Vector2(0, 76)
@@ -1873,9 +1892,26 @@ func clear_auto_deco() -> void:
 	_say("Alle %s entfernt" % PLURAL.get(only, only) if only != "" else "Automatische Deko entfernt – deine eigene bleibt")
 
 
+func deco_lane(v: float) -> void:
+	if deco_sel < 0 or deco_sel >= decos.size():
+		return
+	_push_undo()
+	decos[deco_sel].lat = v
+	decos[deco_sel].mode = "track"
+	_rebuild()
+	_rebuild_decos()
+	_update_sel_ring()
+	_update_deco_bar()
+	_save()
+	_say(["Links", "Mitte", "Rechts"][int(round(v * 2.0)) + 1])
+
+
 func _place_deco(id: String, p: Vector3) -> void:
 	_push_undo()
-	decos.append(DecoLib.place(track, id, p))
+	var ne: Dictionary = DecoLib.place(track, id, p)
+	if TUBE and id in ["boostpad", "waffe"] and str(ne.get("mode", "")) == "track":
+		ne.lat = clampf(snappedf(float(ne.get("lat", 0.0)), 0.5), -0.5, 0.5)   # tubeOut: auf links/mitte/rechts einrasten
+	decos.append(ne)
 	deco_sel = decos.size() - 1
 	if id == "boostpad":
 		_rebuild()
@@ -1934,7 +1970,7 @@ func _update_deco_bar() -> void:
 		if str(DecoLib.CAT[e.id].rule) == "onroad" or (str(DecoLib.CAT[e.id].rule) == "road" and str(e.get("mode", "")) == "track"):
 			var lat := float(e.get("lat", 0.0))
 			var side := "Mitte" if absf(lat) < 0.1 else ("links" if lat < 0.0 else "rechts")
-			deco_lbl.text = "%s · %s · ⟲⟳ schieben · woanders hintippen = versetzen" % [DecoLib.CAT[e.id].name, side]
+			deco_lbl.text = ("%s · %s · Spur wählen · woanders hintippen = versetzen" if TUBE else "%s · %s · ⟲⟳ schieben · woanders hintippen = versetzen") % [DecoLib.CAT[e.id].name, side]
 		else:
 			deco_lbl.text = "%s · Größe %d %% · woanders hintippen = versetzen" % [DecoLib.CAT[e.id].name, roundi(float(e.get("sc", 1.0)) * 100.0)]
 	_update_sel_ring()
