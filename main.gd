@@ -14745,12 +14745,18 @@ func _dmg(o: Dictionary, a: float, src := -1, kind := "", sup := false) -> void:
 		(o.node as Node3D).visible = false
 		if (o.node as Node3D).has_meta("eng"):
 			((o.node as Node3D).get_meta("eng") as AudioStreamPlayer3D).stop()
-		_big("ELIMINATED" if o.idx == 0 else "CONTENDER\nELIMINATED", Color(1, 0.3, 0.25) if o.idx == 0 else Color(1, 0.82, 0.25))
+		if T.TUBE and o.idx != 0 and src == 0:
+			_big("YOU ELIMINATED\n" + nm.to_upper(), Color(0.35, 1.0, 0.5))   # tubeOut (John): klar sehen, dass du es warst
+		else:
+			_big("ELIMINATED" if o.idx == 0 else "CONTENDER\nELIMINATED", Color(1, 0.3, 0.25) if o.idx == 0 else Color(1, 0.82, 0.25))
 		var kp: Vector3 = (o.node as Node3D).global_position
 		_snd("ko_boom", 3.0, randf_range(0.92, 1.05), null if o.idx == 0 else kp)
 		get_tree().create_timer(0.35).timeout.connect(func(): _snd("debris", 0.0, randf_range(0.9, 1.1), null if o.idx == 0 else kp))
 		if o.idx != 0:
-			_msg(nm.to_upper(), Color(1, 0.85, 0.5))
+			if T.TUBE and src > 0 and src < ships.size() and src != o.idx:
+				_msg("%s · BY %s" % [nm.to_upper(), NAMES[src].to_upper()], Color(1, 0.85, 0.5))   # wer ihn erwischt hat
+			elif not (T.TUBE and src == 0):
+				_msg(nm.to_upper(), Color(1, 0.85, 0.5))
 			_snd("vo_elim", 4.0)
 	elif o.idx == 0:
 		_msg("−%d %% ENERGY" % int(round(a * 100.0)), Color(1, 0.48, 0.35))
@@ -25617,7 +25623,7 @@ func _mc_orbit(dt: float, sh: Dictionary) -> bool:
 		# Anflug in Zeitlupe: Kamera vor dem Schiff, leicht rechts, Blick zurück auf die anfliegende Rakete
 		Engine.time_scale = MC_SLO
 		_pss(0.6)
-		var want2 = TP + f3.fw * 4.2 + f3.rr * 0.9 + f3.uu * 0.85
+		var want2 = TP + f3.fw * 6.0 + f3.rr * 0.9 + f3.uu * 1.0
 		var look2 = TP - f3.fw * 3.0 + f3.uu * 0.2
 		if float(mc.ci) <= rdt + 0.0001:
 			mc.p = want2
@@ -25632,13 +25638,16 @@ func _mc_orbit(dt: float, sh: Dictionary) -> bool:
 		var u = smoothstep(0.0, 1.0, clampf(float(mc.oa) / MC_ORBIT_T, 0.0, 1.0))
 		var a = lerpf(0.2, 2.55, u)   # vorn → rechts an der Seite vorbei → schräg hinten
 		var inner = T.pipe_k(float(ct.z)) > 0.05 or T.in_tun(T.lz(float(ct.z)), 3.0)
-		var rf = 5.0
-		var rl = 2.0 if inner else 5.0
+		# mehr Abstand (John: Gleiter ganz und mittig im Bild, vorne und hinten etwas Luft); im Tunnel seitlich
+		# nur bis kurz vor die Wand – den Rest gleicht der Bildwinkel unten aus
+		var rf = 8.0 if inner else 8.5
+		var rl = 7.0
 		var la = float(ct.lat) + sin(a) * rl
 		if inner:
-			la = clampf(la, -T.TW * 0.8, T.TW * 0.8)
+			var lw = T.lim(float(ct.z)) * 0.85
+			la = clampf(la, -lw, lw)
 		var sfo = T.sframe(float(ct.z) + cos(a) * rf, la)
-		var want3: Vector3 = sfo.c + sfo.uu * (1.0 if inner else 1.6)
+		var want3: Vector3 = sfo.c + sfo.uu * (1.5 if inner else 2.0)
 		mc.p = (mc.p as Vector3).lerp(want3, 1.0 - exp(-rdt * 14.0))
 		mc.l = (mc.l as Vector3).lerp(TP, 1.0 - exp(-rdt * 16.0))
 		if mc.hold <= 0.0:
@@ -25648,7 +25657,16 @@ func _mc_orbit(dt: float, sh: Dictionary) -> bool:
 	cam.global_position = mc.p
 	if ((mc.l as Vector3) - (mc.p as Vector3)).length() > 0.01:
 		cam.look_at(mc.l, mc.up)
-	cam.fov = 60.0
+	cam.fov = 62.0
+	if mc.hold >= 0.0:
+		# Bildwinkel so, dass der ganze Gleiter mit etwas Luft ins (hochkante) Bild passt
+		var vd: Vector3 = (TP - (mc.p as Vector3))
+		var dist = maxf(1.0, vd.length())
+		var side = (vd / dist).cross(f3.fw).length()   # 0 = von vorn/hinten, 1 = genau von der Seite
+		var ext = maxf(1.5, 2.9 * side + 0.9 * (1.0 - side)) * 1.3   # halbe sichtbare Breite + Luft
+		var vs = get_viewport().get_visible_rect().size
+		var asp = maxf(0.3, vs.x / maxf(1.0, vs.y))
+		cam.fov = clampf(rad_to_deg(2.0 * atan(ext / dist / asp)), 45.0, 110.0)
 	_mcl_tick()
 	return true
 
