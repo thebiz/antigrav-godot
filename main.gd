@@ -25844,6 +25844,7 @@ func _pp_open(on: bool) -> void:
 	# Einstellen = endlos fahren: keine Gegner, keine Runden, kein Ziel (wie „Free ride“)
 	if not free_ride and state in ["race", "count"]:
 		free_ride = true
+		pp_free = true   # nur fürs Einstellen frei gefahren – Restart soll wieder ein normales Rennen sein
 		for i in range(1, ships.size()):
 			ships[i].out = true
 			(ships[i].node as Node3D).visible = false
@@ -29024,7 +29025,14 @@ func _soft_reset() -> bool:
 	return true
 
 
+var pp_free = false
 func _race_again() -> void:
+	if pp_free:
+		# John: Restart nach dem Einstellen in der Fahrphysik = normales Rennen mit Gegnern, nicht wieder Einstellmodus
+		pp_free = false
+		free_ride = false
+		if pp_on:
+			_pp_open(false)
 	if _soft_reset():
 		_start()
 	else:
