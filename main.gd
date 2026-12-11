@@ -2559,6 +2559,7 @@ const UPD_API = "https://api.github.com/repos/thebiz/antigrav-godot/releases/lat
 static var upd_url = ""     # APK der neueren Version (bleibt über Neustarts der Szene erhalten)
 static var upd_build = 0
 static var upd_done = false
+static var upd_last = 0
 
 
 func _my_build() -> int:
@@ -2584,6 +2585,8 @@ func _upd_check() -> void:
 		if _ev("MYBUILD") != "":
 			print("UPD res=", res, " code=", code, " len=", body.size())
 		if res != HTTPRequest.RESULT_SUCCESS or code != 200:
+			upd_done = false
+			_upd_ver("no connection – tap to retry")
 			return
 		var d = JSON.parse_string(body.get_string_from_utf8())
 		if not (d is Dictionary):
@@ -2601,6 +2604,21 @@ func _upd_check() -> void:
 		h.queue_free()
 
 
+# Versionszeile im Menü (John): antippen = jetzt nach einem Update schauen, ohne das Spiel neu zu starten
+func _upd_ver(state: String) -> void:
+	if not ui.has("verb") or not is_instance_valid(ui.verb):
+		return
+	(ui.verb as Button).text = "v1.%d  ·  %s" % [_my_build(), state]
+
+
+func _upd_recheck() -> void:
+	upd_done = false
+	upd_url = ""
+	upd_build = 0
+	_upd_ver("checking …")
+	_upd_check()
+
+
 func _upd_open() -> void:
 	if upd_url != "":
 		OS.shell_open(upd_url)
@@ -2613,6 +2631,8 @@ func _upd_show() -> void:
 	var b: Button = ui.upd
 	b.visible = upd_url != "" and mine > 0 and upd_build > mine
 	b.text = "UPDATE  ·  Build %d  (you have %d)" % [upd_build, mine]
+	if upd_build > 0:
+		_upd_ver(("Build %d available ↑" % upd_build) if b.visible else "up to date ✓")
 	if _ev("MYBUILD") != "":
 		print("UPD show mine=", mine, " latest=", upd_build, " vis=", b.visible, " url=", upd_url)
 
@@ -12463,6 +12483,13 @@ func _menu() -> void:
 	bup.pressed.connect(_upd_open)
 	box.add_child(bup)
 	ui.upd = bup
+	var bver = _btn("v1.%d  ·  check for update" % _my_build())
+	bver.add_theme_font_size_override("font_size", 22)
+	bver.modulate = Color(1, 1, 1, 0.6)
+	bver.flat = true
+	bver.pressed.connect(_upd_recheck)
+	box.add_child(bver)
+	ui.verb = bver
 	_upd_check()
 	var bq = _btn("Quit")
 	bq.modulate = Color(1, 1, 1, 0.75)
@@ -20756,6 +20783,10 @@ func _notification(what: int) -> void:
 		_go_back()
 	elif what == NOTIFICATION_APPLICATION_FOCUS_IN or what == NOTIFICATION_APPLICATION_RESUMED:
 		_dg_mark("run")
+		# zurück aus dem Hintergrund und im Menü: von selbst nochmal nach einem Update schauen (höchstens jede Minute)
+		if state == "menu" and Time.get_ticks_msec() - upd_last > 60000:
+			upd_last = Time.get_ticks_msec()
+			_upd_recheck()
 	elif what == NOTIFICATION_WM_CLOSE_REQUEST:
 		_dg_mark("exit")
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
