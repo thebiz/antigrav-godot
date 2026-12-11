@@ -20057,6 +20057,9 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 		s.slow = 1.0
 		s.slowT = 0.0
 	s.slow += (1.0 - s.slow) * (1.0 - exp(-dt / 1.4))
+	if T.TUBE and is_p:
+		s.slow = 1.0   # tubeOut (John: „nix soll mich bremsen“): Treffer, Minen, Beben, Kraftfeld usw. nehmen dir kein Tempo
+		s.slowT = 0.0
 	s.boost *= exp(-dt / 1.4)
 	if T.M and T.in_acc(s.z) and not s.out:
 		# Beschleunigungstunnel: die Ringe schießen einen nach vorn – deutlich mehr als ein Boost-Feld
