@@ -3155,6 +3155,10 @@ func _rset(p: StringName, v) -> void:
 	mats.road.set_shader_parameter(p, v)
 	if mats.has("pipe") and String(p).begins_with("q"):
 		(mats.pipe as ShaderMaterial).set_shader_parameter(p, v)   # Bebenwelle auch in der Röhre
+	if T.TUBE and String(p).begins_with("q"):
+		for k in range(3, 18):   # tubeOut: der Tunnelboden ersetzt die Fahrbahn – die Bebenwelle muss auch dort laufen
+			if mats.has("tsty%d" % k):
+				(mats["tsty%d" % k] as ShaderMaterial).set_shader_parameter(p, v)
 	if road_wet != null and (String(p).begins_with("qz") or String(p).begins_with("qs")):
 		road_wet.set_shader_parameter(p, v)
 
@@ -3288,7 +3292,7 @@ func _tsty_tick(dt: float) -> void:
 			rate = -sp * 0.8 * bo
 	ts_flow += rate * dt
 	ts_kill = maxf(0.0, ts_kill - dt * 1.4)
-	for k in range(8, 15):
+	for k in range(8, 18):
 		var m: ShaderMaterial = mats.get("tsty%d" % k)
 		if m == null:
 			continue
@@ -3342,8 +3346,13 @@ render_mode cull_disabled;
 uniform int sty = 3;
 // vom Spiel jedes Bild gesetzt: Tempo (m/s), Musterversatz (Datenstrom), Boost 0..1, Abschuss-Blitz 0..1, Spieler-z
 uniform float spd = 0.;uniform float flow = 0.;uniform float boost = 0.;uniform float kill = 0.;uniform float pz = 0.;
+// Bebenwelle wie auf der Fahrbahn – nur der Tunnelboden (UV.y > 1.5) hebt sich und glüht
+uniform float qz=-1000.;uniform float qs=0.;uniform float qz2=-1000.;uniform float qs2=0.;uniform vec3 qc=vec3(1.,.42,.08);uniform float qg=1.;uniform float cq=0.;
+float qw(float d,float s){return s*(1.6*exp(-pow(abs(d/2.6),2.))-.5*exp(-pow(abs((d+6.)/2.6),2.))+.22*exp(-pow(abs((d+12.)/2.4),2.)));}
+float quake(float z){return qw(z-qz,qs)+qw(qz2-z,qs2);}
 varying vec3 wp;
-void vertex(){wp=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;}
+varying float qh;
+void vertex(){wp=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;qh=0.;if(UV.y>1.5){float wz=cq>.5?UV2.x:wp.z;qh=quake(wz);VERTEX+=NORMAL*qh;}}
 float h2(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float glyph(vec2 c,vec2 f){vec2 g=floor(f*vec2(3.,4.));return step(.45,h2(c*7.31+g));}
 float ln(float d,float w){float f=fwidth(d)+.0005;return 1.-smoothstep(w,w+f*1.5,d);}
@@ -3360,6 +3369,7 @@ void fragment(){
 		if(sty==3)ac=vec3(.1);else if(sty==5)ac=vec3(1.,.75,.1);else if(sty==6)ac=vec3(1.,.5,.12);else if(sty==7||sty==13)ac=vec3(.85,.3,1.);
 		else if(sty==8)ac=vec3(.2,1.,.45);else if(sty==9)ac=vec3(.5,.7,1.);else if(sty==10)ac=vec3(.9);else if(sty==11)ac=vec3(.1,.9,1.);
 		else if(sty==12)ac=vec3(1.,.15,.2);else if(sty==14)ac=vec3(1.,.75,.25);
+		else if(sty==15)ac=vec3(.95);else if(sty==16)ac=vec3(.6,.9,1.);else if(sty==17)ac=vec3(.3,1.,.6);
 		alb=(sty==3)?vec3(.8,.81,.83):vec3(.025,.027,.035);rg=.35;mt=.4;
 		float bar=ln(abs(fract(z/4.)-.5)*4.,.06);
 		float lane=max(ln(abs(abs(lt)-.5),.012),ln(abs(abs(lt)-.97),.02));
@@ -3372,6 +3382,7 @@ void fragment(){
 		if(sty==14){float tr=ln(abs(fract(lt*3.+.5)-.5)/3.,.008)*step(.6,h2(vec2(floor(lt*3.+.5),floor(z/6.))));
 			float pl=exp(-pow(fract((z-TIME*40.)/30.)*30.,2.)/8.);em=max(em,ac*tr*(.4+3.*pl));}
 		em+=vec3(1.,.1,.1)*kill*.6;
+		em+=qc*qg*clamp(abs(qh)*1.6,0.,3.);   // Bebenkamm glüht
 	}else if(sty==8){
 		// Datenstrom: Zeichenkolonnen in Grün; das Muster liegt auf zz = z - flow (das Spiel lässt es mal stehen, mal mitfahren)
 		float zz=z-flow;
@@ -3437,6 +3448,33 @@ void fragment(){
 		float pl=exp(-pow(fract((z-TIME*(50.+r*40.)+r*200.)/(40.+r*30.))*(40.+r*30.),2.)/12.);
 		alb=vec3(.01,.03,.04);rg=.5;mt=.3;
 		em=vec3(1.,.72,.25)*(tr+jog)*(.18+3.*pl)*(1.+boost)+vec3(.2,.9,.8)*pad*step(.5,r)*.5;
+	}else if(sty==15){
+		// Glitch: schwarz, weiße Strichcode-Balken quer zur Röhre, die immer wieder springen, mit Farbversatz
+		float t=floor(TIME*9.);float band=floor(z/2.5);
+		float gl=step(.82,h2(vec2(band,t)));
+		float bw=h2(vec2(floor(z*6.+gl*t*13.),band));
+		float bar=step(.55,bw)*step(abs(fract(z/2.5)-.5),.42);
+		float sh=gl*.08;
+		float r=step(.55,h2(vec2(floor((z+sh)*6.+gl*t*13.),band)))*step(abs(fract(z/2.5)-.5),.42);
+		alb=vec3(.005);rg=.6;
+		em=vec3(r,bar,bar)*(.25+gl*1.6)+vec3(.15)*ln(abs(fract(z/10.)-.5)*10.,.02);
+	}else if(sty==16){
+		// Hologramm: schillernde Folie, deren Farbe mit dem Blickwinkel wandert, feine Scanlinien laufen durch
+		float fr=1.-abs(dot(normalize(NORMAL),normalize(VIEW)));
+		vec3 ir=.5+.5*cos(6.2832*(fr*1.6+z*.02+vec3(0.,.33,.67)));
+		float scan=.7+.3*step(.5,fract(s*14.-TIME*2.));
+		float rib=ln(abs(fract(z/5.)-.5)*5.,.03);
+		alb=vec3(.02);rg=.15;mt=.8;
+		em=ir*(.18+fr*1.1)*scan+vec3(.7,.9,1.)*rib*.9;
+	}else if(sty==17){
+		// Equalizer: Balken wachsen an beiden Wänden von unten nach oben, wie eine Musikanzeige
+		float bx=floor(z/1.2);float f=fract(z/1.2);
+		float hgt=.15+.75*abs(sin(TIME*(2.+h2(vec2(bx,1.))*5.)+bx*.7))*(.6+.4*boost+.3*kill);
+		float on=step(1.-v,hgt)*step(.12,f)*step(f,.88);
+		float seg=step(.25,fract((1.-v)*14.));
+		vec3 col=mix(vec3(.2,1.,.5),vec3(1.,.2,.3),smoothstep(.3,.9,1.-v));
+		alb=vec3(.01);rg=.5;
+		em=col*on*seg*1.6+vec3(.1,.4,.25)*ln(abs(fract(z/6.)-.5)*6.,.02);
 	}else if(sty==3){
 		float k=0.;
 		k=max(k,ln(abs(fract(z/6.)-.5)*6.,.04));
@@ -3555,6 +3593,8 @@ func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, n: Vector3, ua = 
 			qa = Vector2(ua.y / 0.08, 0.0); qb = Vector2(ub.y / 0.08, 0.0); qc = Vector2(uc.y / 0.08, 0.0)
 		elif st_uvz == 2:
 			qa = Vector2(ua.y, 0.0); qb = Vector2(ub.y, 0.0); qc = Vector2(uc.y, 0.0)
+		elif st_uvz == 3:
+			qa = Vector2(ua.x, 0.0); qb = Vector2(ub.x, 0.0); qc = Vector2(uc.x, 0.0)   # Tunnelboden: Stelle in UV.x
 		st.set_normal(n); st.set_uv(ua); st.set_uv2(qa); st.add_vertex(a)
 		st.set_normal(n); st.set_uv(ub); st.set_uv2(qb); st.add_vertex(b)
 		st.set_normal(n); st.set_uv(uc); st.set_uv2(qc); st.add_vertex(c)
@@ -3827,12 +3867,14 @@ func _build_track() -> void:
 		if tfl >= 3 and prev.size() > 0:
 			# tubeOut: in Themen-Tunneln gehört der Boden zum Tunnel – statt Asphalt die Tunnelfläche (UV.y > 1.5 = Boden)
 			var fst = _st("tsty%d" % tfl)
+			st_uvz = 3
 			for i in range(9):
 				if i == 4 and dvz < 0.001:
 					continue
 				var la0 = float(us[i]) / TW
 				var la1 = float(us[i + 1]) / TW
 				_quad(fst, prev[i], row[i], row[i + 1], prev[i + 1], f.uu, Vector2(z - 0.5, 2.0 + la0), Vector2(z, 2.0 + la0), Vector2(z, 2.0 + la1), Vector2(z - 0.5, 2.0 + la1))
+			st_uvz = 1
 		elif prev.size() > 0 and not T.gap(z - 0.25) and not T.in_water(z - 0.25) and not T.in_pipe(z - 0.25):
 			for i in range(9):
 				if i == 4 and dvz < 0.001 and (not T.M or T.dv(z - 0.5) < 0.001):
@@ -4224,7 +4266,7 @@ void fragment(){
 			_flat_tunnel(tu)   # eigene Strecke: Flachtunnel
 			continue
 		var tmat = "tdark" if tsty == 2 else "tube"   # Dunkeltunnel: lichtschluckendes Schwarz
-		if tsty >= 3 and tsty <= 14:
+		if tsty >= 3 and tsty <= 17:
 			tmat = "tsty%d" % tsty   # tubeOut-Themen: Labor, Puls, Industrie, Waben, Raster (Muster im Shader)
 		var R = TW + 0.25
 		var am = acos(maxf(-1.0, -0.56 / R))
@@ -4392,7 +4434,7 @@ void fragment(){
 	td.metallic_specular = 0.0
 	td.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mats["tdark"] = td
-	for ks in range(3, 15):
+	for ks in range(3, 18):
 		var tsm = _shader_mat(TSTY_SH)
 		tsm.set_shader_parameter("sty", ks)
 		mats["tsty%d" % ks] = tsm
@@ -25854,6 +25896,11 @@ func _mc_orbit(dt: float, sh: Dictionary) -> bool:
 		return false
 	var TP: Vector3 = (ct.node as Node3D).global_position
 	var f3 = T.sframe(float(ct.z), float(ct.lat))
+	if mc.hold < 0.0 and float(mc.ci) > 1.6 and shots.has(sh) and is_instance_valid(sh.n):
+		# Zeitlupe höchstens ~1,5 s (John: blieb manchmal 10 s hängen – die Rakete hatte ein anderes Ziel genommen
+		# oder kam nicht an): dann zurück zur normalen Kamera, Rakete fliegt weiter
+		_mc_end()
+		return false
 	if mc.hold < 0.0 and (not (shots.has(sh) and is_instance_valid(sh.n)) or float(mc.t) > 12.0):
 		mc.hend = MC_ORBIT_T   # Einschlag
 		mc.hold = MC_ORBIT_T
@@ -30766,7 +30813,7 @@ func _cust_dust(dust: float, city: bool) -> void:
 
 # Bebenwelle auf eigenen Strecken: Fahrbahn-Shader nehmen die Streckenstelle aus UV2 statt aus der Welt-Position
 func _cust_quake_on() -> void:
-	for m in [mats.get("road"), mats.get("pipe"), road_wet]:
+	for m in [mats.get("road"), mats.get("pipe"), road_wet] + range(3, 18).map(func(k): return mats.get("tsty%d" % k)):
 		if m is ShaderMaterial:
 			(m as ShaderMaterial).set_shader_parameter("cq", 1.0)
 	if _ev("CQUAKE") != "":
