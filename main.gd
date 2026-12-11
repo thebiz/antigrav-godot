@@ -11965,10 +11965,20 @@ void fragment(){
 	bt.modulate = Color(1, 0.75, 0.4)
 	hud.boardt = bt
 	hud.rows = []
+	# Ergebnisliste: höchstens 5 Zeilen sichtbar, der Rest per Finger scrollbar (tubeOut mit bis zu 11 Fahrern, John)
+	var bsc = ScrollContainer.new()
+	bsc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	bsc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	bd.add_child(bsc)
+	var bdr = VBoxContainer.new()
+	bdr.add_theme_constant_override("separation", 10)
+	bdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bsc.add_child(bdr)
+	hud.bscroll = bsc
 	for i in range(11):
 		var row = HBoxContainer.new()
 		row.visible = i < 4
-		bd.add_child(row)
+		bdr.add_child(row)
 		var cols = []
 		for c in range(3):
 			var l = mk.call(32, [HORIZONTAL_ALIGNMENT_LEFT, HORIZONTAL_ALIGNMENT_LEFT, HORIZONTAL_ALIGNMENT_RIGHT][c])
@@ -19756,6 +19766,7 @@ func _board_update(dt: float) -> void:
 		hud.boardt.text = "HIGHSCORE  %d–%d" % [a0 + 1, a0 + 4]
 		for i in range(hud.rows.size()):
 			(hud["rowbox%d" % i] as Control).visible = i < 4
+		_board_fit(4, -1)
 		for i in range(4):
 			var cols2: Array = hud.rows[i]
 			var r = a0 + i
@@ -19791,6 +19802,11 @@ func _board_update(dt: float) -> void:
 			return a.outT > b.outT)
 	for i in range(hud.rows.size()):
 		(hud["rowbox%d" % i] as Control).visible = i < list.size()
+	var my_i = -1
+	for i in range(list.size()):
+		if int(list[i].idx) == 0:
+			my_i = i
+	_board_fit(list.size(), my_i)
 	for i in range(list.size()):
 		var o: Dictionary = list[i]
 		var cols: Array = hud.rows[i]
@@ -19807,6 +19823,26 @@ func _board_update(dt: float) -> void:
 		var c = Color(1, 0.85, 0.4) if o.idx == 0 else (Color(1, 0.45, 0.4) if o.out and not dmg_mode else Color(1, 1, 1))
 		for l in cols:
 			l.modulate = c
+
+
+# Höhe der Ergebnisliste: so viele Zeilen wie da sind, höchstens 5 – dann scrollen. Beim Seitenwechsel nach oben,
+# außer du bist weiter hinten: dann so weit, dass deine Zeile zu sehen ist.
+func _board_fit(n: int, mine: int) -> void:
+	if not hud.has("bscroll") or not is_instance_valid(hud.bscroll):
+		return
+	var sc: ScrollContainer = hud.bscroll
+	var rh = (hud["rowbox0"] as Control).get_combined_minimum_size().y
+	var k = mini(n, 5)
+	var h = k * rh + maxi(0, k - 1) * 10.0
+	if absf(sc.custom_minimum_size.y - h) > 0.5:
+		sc.custom_minimum_size = Vector2(0, h)
+	var pg = int(board_pg)
+	if sc.get_meta("pg", -99) != pg:
+		sc.set_meta("pg", pg)
+		var want = 0
+		if mine >= 5:
+			want = int((mine - 4) * (rh + 10.0))
+		sc.set_deferred("scroll_vertical", want)
 
 
 # ---------------------------------------------------------------- Leistungsmessung: Bildzeiten im Rennen, Ruckler mit Umständen
@@ -22443,6 +22479,9 @@ func _shot() -> void:
 				_fin_flow(1)
 			if _ev("PTDBG") != "" and shot_n % 100 == 0:
 				print("PT n=", shot_n, " state=", state, " fin=", fin.get("phase", -1), " pt=", fin.get("pt", -1), " party=", not party.is_empty())
+			if _ev("BOARDSHOT") != "" and shot_n == int(_ev("BOARDSHOT")):   # Test: Ergebnistafel abfotografieren
+				get_viewport().get_texture().get_image().save_png(_ev("SHOTPATH"))
+				get_tree().quit()
 			if shot_n == 60 and shot_s.contains("finwin"):
 				state = "done"
 				t_state = 0.0
