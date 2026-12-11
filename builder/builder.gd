@@ -800,6 +800,51 @@ func _rebuild() -> void:
 	_update_highlights()
 	_update_status()
 	_rebuild_dress()
+	_tube_marks()
+
+
+# tubeOut (John: „ich sehe unter dem Tunnel gar nicht, wo Beschleunigungsstreifen sind“): Boost-Felder (cyan) und
+# Waffensäulen (magenta) als Leuchtmarken, die durch Tunneldecken hindurch zu sehen sind – nur im Baukasten
+var tube_marks: Node3D = null
+func _tube_marks() -> void:
+	if not TUBE or track == null or track.data == null:
+		return
+	if tube_marks != null and is_instance_valid(tube_marks):
+		tube_marks.queue_free()
+	tube_marks = Node3D.new()
+	tube_marks.name = "TubeMarks"
+	track.add_child(tube_marks)
+	if track.get_length() <= 0.0:
+		return
+	var mk := func(col: Color) -> StandardMaterial3D:
+		var m := StandardMaterial3D.new()
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		m.no_depth_test = true
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		m.albedo_color = col
+		m.render_priority = 10
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
+		return m
+	var mb: StandardMaterial3D = mk.call(Color(0.2, 0.95, 1.0, 0.85))
+	var mw: StandardMaterial3D = mk.call(Color(1.0, 0.3, 0.9, 0.75))
+	var put := func(off: float, lat: float, mesh: Mesh, mat: Material, y: float) -> void:
+		var fr: Transform3D = track.frame_at(off)
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		mi.material_override = mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.transform = Transform3D(fr.basis, fr.origin + fr.basis.x * (lat * track.width_at(off) * 0.5) + fr.basis.y * y)
+		tube_marks.add_child(mi)
+	for o in track.data.objects:
+		if o.kind == AGTrackObject.Kind.BOOST:
+			var bm := BoxMesh.new()
+			bm.size = Vector3(o.width, 0.1, o.length)
+			put.call(o.offset, o.lateral, bm, mb, 0.15)
+	for e in decos:
+		if str(e.get("id", "")) == "waffe":
+			var wm := BoxMesh.new()
+			wm.size = Vector3(2.4, 8.0, 2.4)
+			put.call(float(e.get("off", 0.0)), float(e.get("lat", 0.0)) / 0.8 * 0.9, wm, mw, 4.0)
 
 
 # Andockstelle nach Teil i (−1 = Ende)
@@ -1404,8 +1449,8 @@ func _build_ui() -> void:
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 6)
 	bot.add_child(tabs)
-	tabs.visible = not TUBE
-	for t in ([["strecke", "Strecke"]] if TUBE else [["strecke", "Strecke"], ["deko", "Deko"], ["himmel", "Himmel"]]):
+	# tubeOut: Reiter Strecke · Säulen & Boost (nur Waffensäulen und Boost-Felder, keine Außenwelt – John)
+	for t in ([["strecke", "Strecke"], ["deko", "Säulen & Boost"]] if TUBE else [["strecke", "Strecke"], ["deko", "Deko"], ["himmel", "Himmel"]]):
 		var b := _btn(t[1])
 		b.add_theme_font_size_override("font_size", 26)
 		b.custom_minimum_size.y = 70
@@ -1598,7 +1643,7 @@ func _fill_deco_palette() -> void:
 		return
 	for c in deco_grid.get_children():
 		c.queue_free()
-	for id in DecoLib.WORLD[str(sky.get("world", "mond"))]:
+	for id in (["boostpad", "waffe"] if TUBE else DecoLib.WORLD[str(sky.get("world", "mond"))]):
 		var b := Control.new()
 		b.set_script(preload("res://builder/deco_button.gd"))
 		b.set("builder", self)
@@ -1706,6 +1751,8 @@ func auto_deco() -> void:
 			var g: Dictionary = geo[i]
 			avoid.append([track.closest_offset(g.E), track.closest_offset(g.segs[g.segs.size() - 1].pos)])
 	var neu := DecoLib.auto(track, str(sky.get("world", "mond")), randi(), avoid, keep, only, auto_den, auto_n)
+	if TUBE:
+		neu = neu.filter(func(e): return str(e.id) in ["boostpad", "waffe"])   # tubeOut: nur Säulen und Boost
 	decos = keep + neu
 	deco_sel = -1
 	if only != "":
@@ -2715,6 +2762,7 @@ func _rebuild_decos() -> void:
 	for i in range(used, old.size()):
 		old[i].queue_free()
 	_update_sel_ring()
+	_tube_marks()
 
 
 func _update_sel_ring() -> void:
