@@ -7530,6 +7530,13 @@ func _starter_live() -> void:
 		grow = 1.0 + 0.15 * u
 		hkk = 1.0 - 0.55 * u   # kommt sie nah, wird sie durchsichtiger (sonst strahlt das Bild weiß aus)
 	var bb: Basis = Basis.looking_at(fw, Vector3.UP)   # Modell-Vorderseite (+Z) zeigt so den Startenden entgegen
+	if T.TUBE:
+		# tubeOut: die Kamera neigt sich mit schrägen Startstrecken – damit sie im Bild senkrecht steht (John),
+		# steht sie senkrecht zur Fahrbahn statt zur Welt
+		var uu: Vector3 = (f.uu as Vector3).normalized()
+		var fw2: Vector3 = ((f.fw as Vector3) - uu * (f.fw as Vector3).dot(uu)).normalized()
+		bb = Basis.looking_at(fw2, uu)
+		base = f.c + uu * -0.2
 	bb = Basis(bb.x, lean) * bb   # nach vorn kippen: Kopf und Hände zu den Schiffen hin (in 167 war das Vorzeichen falsch – sie kippte nach hinten)
 	n.global_transform = Transform3D(bb.scaled(Vector3.ONE * sc * grow), base)
 	var sks: Skeleton3D = starter.sk
