@@ -25274,6 +25274,9 @@ func _mc_cam(dt: float) -> bool:
 		# ~50 m vor dem Ziel: Schnitt auf die Zeitlupe von vorn (live), die letzten Meter im Wärmebild entfallen (John)
 		# Schnitt so viel später, dass die Zeitlupe (Tempo 0,3) 0,5 s kürzer läuft – schneller zur Explosion (John)
 		near = dzi <= maxf(15.0, 50.0 - 0.5 * 0.3 * clo) and dzi < T.LAP * 0.5
+		if T.TUBE:
+			# tubeOut: Schnitt erst so nah, dass die Zeitlupe (Tempo MC_SLO) bis zum Einschlag etwa 1 s dauert (John)
+			near = dzi <= maxf(3.0, clo * MC_SLO * 1.0) and dzi < T.LAP * 0.5
 	if near and not mc.has("ci"):
 		mc.ci = 0.0
 		mc.side = 1.0 if randf() < 0.5 else -1.0
@@ -25432,49 +25435,52 @@ func _mc_cam(dt: float) -> bool:
 	return true
 
 
-# tubeOut (John): keine Zeitlupe. Kurz vor dem Ziel Schnitt nach vorn (Blick auf die anfliegende Rakete), beim Einschlag
-# eine rasche Kreisfahrt (Orbit) – eine halbe Umdrehung um das getroffene Schiff in 2 s, in normalem Tempo. Im Tunnel
-# bleibt die Bahn innerhalb der Wände (seitlich enger, flacher).
-const MC_ORBIT_T = 2.0
+# tubeOut (John): ca. 1 s vor dem Einschlag Schnitt – die Kamera steht vor dem Zielschiff, Blick zurück, und man sieht
+# in Zeitlupe die Rakete von hinten anfliegen. Beim Einschlag sofort wieder Normaltempo: die Kamera schwenkt in 1,5 s
+# rechts am Schiff vorbei bis schräg dahinter (Orbit), dann geht das Rennen weiter. Im Tunnel bleibt sie innerhalb der Wände.
+const MC_ORBIT_T = 1.5
+const MC_SLO = 0.3
 func _mc_orbit(dt: float, sh: Dictionary) -> bool:
-	mc.ci = float(mc.ci) + dt
-	if Engine.time_scale != 1.0:
-		Engine.time_scale = 1.0
-	_pss(1.0)
+	var rdt = dt / maxf(0.05, Engine.time_scale)   # echte Sekunden
+	mc.ci = float(mc.ci) + rdt
 	var ct = mc.get("ctg")
 	if ct == null or not is_instance_valid(ct.node):
 		_mc_end()
 		return false
 	var TP: Vector3 = (ct.node as Node3D).global_position
 	var f3 = T.sframe(float(ct.z), float(ct.lat))
-	var side = float(mc.get("side", 1.0))
+	if mc.hold < 0.0 and (not (shots.has(sh) and is_instance_valid(sh.n)) or float(mc.t) > 12.0):
+		mc.hend = MC_ORBIT_T   # Einschlag
+		mc.hold = MC_ORBIT_T
+		mc.oa = 0.0
 	if mc.hold < 0.0:
-		if not (shots.has(sh) and is_instance_valid(sh.n)) or float(mc.t) > 12.0:
-			mc.hend = MC_ORBIT_T
-			mc.hold = MC_ORBIT_T
-			mc.oa = 0.0
-		var want2 = TP + f3.fw * 4.6 + f3.rr * (1.5 * side) + f3.uu * 0.95
-		var look2 = TP - f3.fw * 2.5 + f3.uu * 0.2
-		if float(mc.ci) <= dt + 0.0001:
+		# Anflug in Zeitlupe: Kamera vor dem Schiff, leicht rechts, Blick zurück auf die anfliegende Rakete
+		Engine.time_scale = MC_SLO
+		_pss(0.6)
+		var want2 = TP + f3.fw * 4.2 + f3.rr * 0.9 + f3.uu * 0.85
+		var look2 = TP - f3.fw * 3.0 + f3.uu * 0.2
+		if float(mc.ci) <= rdt + 0.0001:
 			mc.p = want2
 			mc.l = look2
-		mc.p = (mc.p as Vector3).lerp(want2, 1.0 - exp(-dt * 10.0))
-		mc.l = (mc.l as Vector3).lerp(look2, 1.0 - exp(-dt * 10.0))
+		mc.p = (mc.p as Vector3).lerp(want2, 1.0 - exp(-rdt * 12.0))
+		mc.l = (mc.l as Vector3).lerp(look2, 1.0 - exp(-rdt * 12.0))
 	else:
-		mc.hold -= dt
-		mc.oa = float(mc.get("oa", 0.0)) + dt
+		Engine.time_scale = 1.0
+		_pss(1.0)
+		mc.hold -= rdt
+		mc.oa = float(mc.get("oa", 0.0)) + rdt
 		var u = smoothstep(0.0, 1.0, clampf(float(mc.oa) / MC_ORBIT_T, 0.0, 1.0))
-		var a = 0.32 + PI * u   # von vorn-seitlich über die Seite nach hinten: halbe Umdrehung
+		var a = lerpf(0.2, 2.55, u)   # vorn → rechts an der Seite vorbei → schräg hinten
 		var inner = T.pipe_k(float(ct.z)) > 0.05 or T.in_tun(T.lz(float(ct.z)), 3.0)
-		var rf = 6.0
-		var rl = 2.2 if inner else 6.0
-		var la = float(ct.lat) + sin(a) * rl * side
+		var rf = 5.0
+		var rl = 2.0 if inner else 5.0
+		var la = float(ct.lat) + sin(a) * rl
 		if inner:
 			la = clampf(la, -T.TW * 0.8, T.TW * 0.8)
 		var sfo = T.sframe(float(ct.z) + cos(a) * rf, la)
-		var want3: Vector3 = sfo.c + sfo.uu * (1.0 if inner else 1.7)
-		mc.p = (mc.p as Vector3).lerp(want3, 1.0 - exp(-dt * 12.0))
-		mc.l = (mc.l as Vector3).lerp(TP, 1.0 - exp(-dt * 14.0))
+		var want3: Vector3 = sfo.c + sfo.uu * (1.0 if inner else 1.6)
+		mc.p = (mc.p as Vector3).lerp(want3, 1.0 - exp(-rdt * 14.0))
+		mc.l = (mc.l as Vector3).lerp(TP, 1.0 - exp(-rdt * 16.0))
 		if mc.hold <= 0.0:
 			_mc_end()
 			return false
