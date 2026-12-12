@@ -58,7 +58,7 @@ var bld_mm: MultiMesh
 var cam: Camera3D
 var ships: Array = []  # Zustand je Gleiter (Dictionary), [0] = du
 var state = "menu"
-var cfg = {"pads": 0, "ship": 0, "speed": 1.0, "gfx": 2, "glow": 0.5, "neon": 0.8, "vol": 0.9, "ai": 1.05, "look": 0, "res": 0.85, "fps": 1, "fpsv": 0, "cap": 0, "perf": 0, "pname": "", "tips": 1, "tseen": "", "live": 0, "comic": 1, "hud": 2, "ctrl": 1, "music": 0.6, "voice": 1.0, "vib": 1, "kcam": 0, "mcam": 1, "view": 0, "vmode": 0, "trk": 1, "tmega": 0, "emp": 1, "pwarn": 0, "vtg": 1, "fblur": 1, "osong": "", "osongn": "", "duck": 0.5, "sfx": 1.0, "dvoice": 0.5, "osongl": [], "tsong": 0, "hvj": "", "phys_slots": [null, null, null]}
+var cfg = {"scol": 0, "pads": 0, "ship": 0, "speed": 1.0, "gfx": 2, "glow": 0.5, "neon": 0.8, "vol": 0.9, "ai": 1.05, "look": 0, "res": 0.85, "fps": 1, "fpsv": 0, "cap": 0, "perf": 0, "pname": "", "tips": 1, "tseen": "", "live": 0, "comic": 1, "hud": 2, "ctrl": 1, "music": 0.6, "voice": 1.0, "vib": 1, "kcam": 0, "mcam": 1, "view": 0, "vmode": 0, "trk": 1, "tmega": 0, "emp": 1, "pwarn": 0, "vtg": 1, "fblur": 1, "osong": "", "osongn": "", "duck": 0.5, "sfx": 1.0, "dvoice": 0.5, "osongl": [], "tsong": 0, "hvj": "", "phys_slots": [null, null, null]}
 var neon_mats = []  # [Material, Grundhelligkeit]
 var snd = {}
 var loops = {}
@@ -1440,7 +1440,7 @@ func _logo_font() -> Font:
 
 func _credits_list() -> Array:
 	var c = [[_logo_txt(), true], ["A game by John Oguagwula", false], ["Idea, design & direction\nJohn Oguagwula", false]]
-	for sh in SHIPS:
+	for sh in ([SHIPS[R37]] if T.TUBE else SHIPS):   # tubeOut: nur Johns R-37 (keine fremden Modelle)
 		c.append([str(sh[1]) + "\n" + str(sh[3]), false])
 	c.append(["Characters, hologram & start girl\nJohn · 3D via Tripo AI · dance by Mixamo (Adobe)", false])
 	if str(cfg.get("osongn", "")) != "" and music_cur == "own":
@@ -3039,6 +3039,8 @@ func _load_cfg() -> void:
 		cfg.tsong = 1
 		_save_cfg()
 	cfg.ship = clampi(int(cfg.ship), 0, SHIPS.size() - 1)
+	if T.TUBE or _tube_app():
+		cfg.ship = R37   # tubeOut (John): nur noch die eigene R-37, die Fahrer unterscheiden sich durch die Farbe
 	cfg.gfx = clampi(int(cfg.gfx), 0, 2)
 	if int(cfg.get("fpsv", 0)) == 0:   # FPS-Anzeige einmalig einschalten (John), danach gilt der Schalter in den Einstellungen
 		cfg.fps = 1
@@ -11674,7 +11676,7 @@ func _party_start() -> void:
 	for k in range(parked.size()):
 		var pk: Array = parked[k]
 		var idx = (int(g.get("sm", 0)) + 1 + k) % SHIPS.size()
-		var sn = _ship_node(idx)
+		var sn = _ship_node(idx, _racer_tint(k + 1))
 		party.get_or_add("parked", []).append(sn)
 		sn.reparent(root, false)   # _ship_node hängt es schon an die Szene – zur Feier umhängen, damit es mit ihr verschwindet
 		var pp: Vector3 = at.call(pk[0], pk[1])
@@ -12419,8 +12421,33 @@ func _shield_hits_update(dt: float) -> void:
 		(h.m as ShaderMaterial).set_shader_parameter("a", a)
 
 
+# tubeOut: alle fahren die R-37 (Johns Entwurf) – jeder Fahrer in eigener Lackfarbe. Farbe 0 = Original (Spieler)
+const R37 = 4
+const SCOLS = [["ORIGINAL", Color(0, 0, 0, 0)], ["RED", Color(1.0, 0.32, 0.3)], ["BLUE", Color(0.35, 0.55, 1.0)],
+	["GREEN", Color(0.4, 1.0, 0.5)], ["GOLD", Color(1.0, 0.8, 0.35)], ["VIOLET", Color(0.75, 0.45, 1.0)],
+	["CYAN", Color(0.35, 0.95, 1.0)], ["ORANGE", Color(1.0, 0.55, 0.2)], ["PINK", Color(1.0, 0.45, 0.8)],
+	["LIME", Color(0.75, 1.0, 0.3)], ["SILVER", Color(0.8, 0.82, 0.88)], ["CRIMSON", Color(0.85, 0.15, 0.25)]]
+
+
+func _ship_tint(m: Node3D, tint: Color) -> void:
+	if tint.a <= 0.0:
+		return
+	for mi in m.find_children("*", "MeshInstance3D", true, false):
+		var m3 := mi as MeshInstance3D
+		if m3.mesh == null:
+			continue
+		for si in range(m3.mesh.get_surface_count()):
+			var mat = m3.get_active_material(si)
+			if mat is BaseMaterial3D:
+				var d: BaseMaterial3D = (mat as BaseMaterial3D).duplicate()
+				d.albedo_color = d.albedo_color * Color(tint.r, tint.g, tint.b, 1.0)
+				m3.set_surface_override_material(si, d)
+
+
 # ---------------------------------------------------------------- Gleiter
-func _ship_node(idx: int) -> Node3D:
+func _ship_node(idx: int, tint := Color(0, 0, 0, 0)) -> Node3D:
+	if T.TUBE:
+		idx = R37
 	var root = Node3D.new()
 	var piv = Node3D.new()
 	root.add_child(piv)
@@ -12428,6 +12455,7 @@ func _ship_node(idx: int) -> Node3D:
 		piv.rotation.y = PI
 	var m: Node3D = load(SHIPS[idx][0]).instantiate()
 	piv.add_child(m)
+	_ship_tint(m, tint)
 	var jets = []
 	# Ständer aus dem Modell entfernen, Boost-Strahlen merken
 	for n in m.find_children("*", "", true, false):
@@ -12920,6 +12948,20 @@ func _rel_xf(top: Node3D, n: Node) -> Transform3D:
 	return xf
 
 
+func _racer_tint(i: int) -> Color:
+	if not T.TUBE:
+		return Color(0, 0, 0, 0)
+	var pc = clampi(int(cfg.get("scol", 0)), 0, SCOLS.size() - 1)
+	if i == 0:
+		return SCOLS[pc][1]
+	# Gegner: reihum durch die Farben, die Farbe des Spielers (und „Original“) bleibt ihm vorbehalten
+	var pool = []
+	for k in range(1, SCOLS.size()):
+		if k != pc:
+			pool.append(k)
+	return SCOLS[pool[(i - 1) % pool.size()]][1]
+
+
 func _spawn_ships() -> void:
 	var z0 = T.ZST
 	var starts = [[z0, 0.0], [z0 + 3.2, -0.5], [z0 + 6.4, 0.5], [z0 + 9.6, 0.0]]
@@ -12938,14 +12980,25 @@ func _spawn_ships() -> void:
 			nsh = 1 + clampi(int(_ev("TOPP")), 1, 10)
 	for i in range(nsh):
 		var sm = int(cfg.ship) if i == 0 else others[(i - 1) % others.size()]
+		if T.TUBE:
+			sm = R37   # tubeOut: alle R-37 (auch Trümmer beim Abschuss)
 		if not rpf.is_empty():
 			var rsm: Array = rpf.get("sm", [])
 			if i < rsm.size():
 				sm = clampi(int(rsm[i]), 0, SHIPS.size() - 1)
 		var s = {"z": starts[i][0], "lat": starts[i][1], "psi": 0.0, "vpsi": 0.0, "u": 0.0, "spd": 0.0, "boost": 0.0, "slow": 1.0,
 			"h": 0.0, "vy": 0.0, "air": false, "padK": -1, "hitT": -9.0, "sk": (1.0 + ((i - 1) % 4) * 0.035) * float(cfg.ai) if i > 0 else 1.0, "sk0": 0.0, "lane": randf_range(-0.7, 0.7), "tl": 0.0, "wT": 0.0, "orbs": 0.0,
-			"ai": randf() * 100.0, "node": _ship_node(sm), "sm": sm, "fin": 0.0, "roll": 0.0,
+			"ai": randf() * 100.0, "node": _ship_node(sm, _racer_tint(i)), "sm": sm, "fin": 0.0, "roll": 0.0,
 			"en": 1.0, "out": false, "dealt": 0.0, "outT": 0.0, "wpn": "", "wpK": -1, "shield": 0.0, "auto": 0.0, "turbo": 0.0, "slowT": 0.0, "enL": 0, "idx": i, "sup": false, "sorb": false, "sauto": false, "flare": 1}
+		if _ev("SHIPDBG") != "":
+			var mis = (s.node as Node3D).find_children("*", "MeshInstance3D", true, false)
+			var col = "-"
+			for mi0 in mis:
+				var mo = (mi0 as MeshInstance3D).get_surface_override_material(0) if (mi0 as MeshInstance3D).mesh != null and (mi0 as MeshInstance3D).mesh.get_surface_count() > 0 else null
+				if mo is BaseMaterial3D:
+					col = str((mo as BaseMaterial3D).albedo_color)
+					break
+			print("SHIP ", i, " sm=", sm, " meshes=", mis.size(), " tint=", col)
 		s.sk0 = s.sk
 		s.lane = s.lat
 		s.tl = s.lat
@@ -14596,6 +14649,8 @@ func _dot(r: int) -> ImageTexture:
 
 func _refresh_ui() -> void:
 	ui.ship.text = SHIPS[int(cfg.ship)][1].to_upper()
+	if T.TUBE:
+		ui.ship.text = "R-37 · " + str(SCOLS[clampi(int(cfg.get("scol", 0)), 0, SCOLS.size() - 1)][0])
 	ui.credit.text = "Ship: " + SHIPS[int(cfg.ship)][3] + " · Hologram: John, 3D via Tripo AI, dance by Mixamo (Adobe) · Textures: ambientCG (CC0) · Voices: ElevenLabs · Characters & start girl: John, 3D via Tripo AI · Earth maps: Solar System Scope, CC BY 4.0 · private use only"
 	ui.sl.speed.text = "Speed  %d %%" % int(round(float(cfg.speed) * 100.0))
 	ui.sl.ai.text = "Rivals speed  %d %%" % int(round(float(cfg.ai) * 100.0))
@@ -14642,7 +14697,10 @@ func _refresh_ui() -> void:
 
 
 func _pick_ship(d: int) -> void:
-	cfg.ship = (int(cfg.ship) + d + SHIPS.size()) % SHIPS.size()
+	if T.TUBE:
+		cfg.scol = (int(cfg.get("scol", 0)) + d + SCOLS.size()) % SCOLS.size()   # tubeOut: Pfeile wählen die Lackfarbe
+	else:
+		cfg.ship = (int(cfg.ship) + d + SHIPS.size()) % SHIPS.size()
 	_save_cfg()
 	for s in ships:
 		s.node.queue_free()
