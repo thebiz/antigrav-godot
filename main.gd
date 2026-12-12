@@ -13611,7 +13611,7 @@ func _menu() -> void:
 			_save_cfg()
 			bem.text = "EMP weapon: " + ("On" if int(cfg.emp) == 1 else "Off"))
 		sp.add_child(bem)
-		for opt in [["vtg", "Boost vertigo zoom"], ["shep", "Boost rising tone"]]:
+		for opt in [["vtg", "Boost vertigo zoom"]]:
 			var ok: String = opt[0]
 			var on: String = opt[1]
 			var bo = _btn(on + ": " + ("On" if int(cfg.get(ok, 1)) == 1 else "Off"))
@@ -22232,43 +22232,10 @@ func _lap_pos(z: float) -> void:
 			laps[i].position = p
 
 
-# tubeOut: Shepard-Ton beim Boost – ein Klang, der scheinbar endlos steigt (mehrere Oktaven gleichzeitig, oben blendet
-# einer aus, unten kommt leise einer dazu). Liegt leise unter der Musik, nur solange Boost/Turbo läuft
-var shep_p: AudioStreamPlayer
-var shep_v = 0.0
 # Vertigo beim Boost-Start: Sichtfeld reißt auf, die Kamera rückt gleichzeitig nach, das Schiff bleibt gleich groß –
 # die Röhre dahinter scheint sich zu dehnen
 var vtg_t = -1.0
 var vtg_prev = 0.0
-
-
-func _shep_tick(dt: float) -> void:
-	var g = ships[0] if not ships.is_empty() else null
-	var want = 0.0
-	if T.TUBE and state == "race" and g != null and not g.out and int(cfg.get("shep", 1)) == 1:
-		want = clampf(float(g.boost), 0.0, 1.0)
-		if float(g.get("turbo", 0.0)) > 0.0:
-			want = 1.0
-	shep_v = move_toward(shep_v, want, dt * (2.5 if want > shep_v else 1.2))
-	if shep_v <= 0.001:
-		if shep_p != null and shep_p.playing:
-			shep_p.stop()
-		return
-	if shep_p == null:
-		var st = load("res://sfx/shepard.wav")
-		if st == null:
-			return
-		st = st.duplicate()
-		(st as AudioStreamWAV).loop_mode = AudioStreamWAV.LOOP_FORWARD
-		(st as AudioStreamWAV).loop_begin = 0
-		(st as AudioStreamWAV).loop_end = int(round((st as AudioStreamWAV).get_length() * (st as AudioStreamWAV).mix_rate))
-		shep_p = AudioStreamPlayer.new()
-		shep_p.stream = st
-		shep_p.bus = "Game"
-		add_child(shep_p)
-	if not shep_p.playing:
-		shep_p.play()
-	shep_p.volume_db = linear_to_db(shep_v * 0.5)
 
 
 func _vertigo(g: Dictionary, dt: float) -> float:
@@ -22292,7 +22259,6 @@ func _process(delta: float) -> void:
 	var dt = minf(delta, 0.05)
 	if T.TUBE:
 		_tsty_tick(dt)
-		_shep_tick(dt)
 	# Blitz und Explosions-Helligkeit klingen in JEDEM Zustand ab (vorher nur in einzelnen Kameras –
 	# beim Rennende blieb das Bild sonst überstrahlt hängen, bis in die Siegerfeier)
 	_flash_fade(dt * 2.2)
