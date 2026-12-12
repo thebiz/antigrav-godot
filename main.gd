@@ -1080,6 +1080,8 @@ func _chill_step(dt: float) -> void:
 	var ct = 1.0 if chill and state == "done" else 0.0
 	# beginnt ~2 s nach dem ANTIGRAV-Schriftzug (Credits ab 48 s, Titel nach 3,5 s voll da), Übergang 8 s
 	ct *= smoothstep(0.5, 8.5, chill_t)   # Spiegel-Fahrbahn gleich ab dem Start
+	if T.TUBE:
+		ct = 0.0   # tubeOut: keine Spiegelung im Tunnel – stattdessen LED-Wände (_led_tick)
 	chill_chr = move_toward(chill_chr, ct, dt * (0.2 if ct > chill_chr else 0.8))
 	_chrome_apply(chill_chr)
 	# Candy-Finale: nach der Spiegel-Phase taucht alles in Rosa und Creme, Herztore über der Fahrbahn (10 s Übergang)
@@ -1090,7 +1092,7 @@ func _chill_step(dt: float) -> void:
 	_clean_world(chill_chr > 0.4)   # aufgeräumt: kein Behang, keine Schwebescheiben, keine Pylonen/Fässer
 	var gt = 1.0 if chill and state == "done" else 0.0
 	gt *= smoothstep(0.5, 9.0, chill_t)
-	if _moon():
+	if _moon() or T.TUBE:
 		gt = 0.0   # Mond: keine Golden Hour – das Sonnenlicht bleibt weiß, sonst sähe es aus wie auf dem Mars
 	chill_gold = move_toward(chill_gold, gt, dt * (0.12 if gt > chill_gold else 0.8))
 	_gold_apply(chill_gold, dt)
@@ -1116,6 +1118,299 @@ func _chill_step(dt: float) -> void:
 			_sp(post, "nrb", smoothstep(0.0, 6.0, rp) * (1.0 - smoothstep(18.0, 24.0, rp)))
 			_sp(post, "ncb", Vector3(cb.r, cb.g, cb.b))
 	_credits_step(dt)
+	if T.TUBE:
+		_led_tick(dt)
+
+
+# tubeOut Neon Cruise (John): statt Spiegel-Fahrbahn und Golden Hour werden die Tunnelwände zu LED-Leinwänden –
+# im Wechsel ein Retro-Arcade-Spiel (jedes Mal zufällig ein anderes, eigene Figuren im Geist der Klassiker),
+# dein Ergebnis in großer LED-Schrift und eine tanzende Pixel-Menge. Gezeichnet in ein kleines Bild (SubViewport),
+# das der Tunnel-Shader als grobes LED-Punktraster auf die Wände legt
+const LED_W = 192
+const LED_H = 72
+var led_vp: SubViewport
+var led_cv: Control
+var led_game = 0
+var led_t = 0.0
+var led_st = {}
+var my_kos = 0
+var chill_cru = 0.0
+
+
+func _led_setup() -> void:
+	if led_vp != null:
+		return
+	led_vp = SubViewport.new()
+	led_vp.size = Vector2i(LED_W, LED_H)
+	led_vp.transparent_bg = false
+	led_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	led_vp.disable_3d = true
+	led_cv = Control.new()
+	led_cv.size = Vector2(LED_W, LED_H)
+	led_cv.draw.connect(_led_draw)
+	led_vp.add_child(led_cv)
+	add_child(led_vp)
+
+
+func _led_start() -> void:
+	_led_setup()
+	led_game = randi() % 3
+	led_t = 0.0
+	led_st = {}
+
+
+# jedes Bild im Neon Cruise: Wände einblenden, LED-Bild weiterzeichnen
+func _led_tick(dt: float) -> void:
+	var want = 1.0 if (T.TUBE and chill and state == "done") else 0.0
+	want *= smoothstep(1.0, 4.0, chill_t)
+	chill_cru = move_toward(chill_cru, want, dt * (0.5 if want > chill_cru else 1.5))
+	if led_vp != null:
+		led_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if chill_cru > 0.0 else SubViewport.UPDATE_DISABLED
+	if chill_cru <= 0.0:
+		return
+	led_t += dt
+	led_cv.queue_redraw()
+	var tex = led_vp.get_texture()
+	for k in range(3, 40):
+		var m: ShaderMaterial = mats.get("tsty%d" % k)
+		if m != null:
+			m.set_shader_parameter("cru", chill_cru)
+			m.set_shader_parameter("led_t", tex)
+
+
+func _led_off() -> void:
+	chill_cru = 0.0
+	for k in range(3, 40):
+		var m: ShaderMaterial = mats.get("tsty%d" % k)
+		if m != null:
+			m.set_shader_parameter("cru", 0.0)
+
+
+# Ablauf: Spiel 16 s → Ergebnis 7 s → tanzende Menge 9 s → Spiel …
+func _led_draw() -> void:
+	var c = led_cv
+	c.draw_rect(Rect2(0, 0, LED_W, LED_H), Color(0, 0, 0))
+	var ph = fmod(led_t, 32.0)
+	if ph < 16.0:
+		match led_game:
+			0: _led_invaders(c, led_t)
+			1: _led_maze(c, led_t)
+			_: _led_pong(c, led_t)
+	elif ph < 23.0:
+		_led_results(c, ph - 16.0)
+	else:
+		_led_crowd(c, led_t)
+
+
+# kleine Pixelschrift: 3×5 Ziffern/Buchstaben (eigene Glyphen)
+const LED_FONT = {
+	"0": "111101101101111", "1": "010110010010111", "2": "111001111100111", "3": "111001111001111", "4": "101101111001001",
+	"5": "111100111001111", "6": "111100111101111", "7": "111001010010010", "8": "111101111101111", "9": "111101111001111",
+	"A": "010101111101101", "B": "110101110101110", "C": "011100100100011", "D": "110101101101110", "E": "111100110100111",
+	"F": "111100110100100", "G": "011100101101011", "H": "101101111101101", "I": "111010010010111", "K": "101101110101101",
+	"L": "100100100100111", "M": "101111111101101", "N": "110101101101101", "O": "010101101101010", "P": "110101110100100",
+	"R": "110101110101101", "S": "011100010001110", "T": "111010010010010", "U": "101101101101111", "V": "101101101101010",
+	"W": "101101111111101", "Y": "101101010010010", "X": "101101010101101", "Z": "111001010100111", ":": "000010000010000",
+	".": "000000000000010", "-": "000000111000000", "/": "001001010100100", " ": "000000000000000", "#": "101111101111101"}
+
+
+func _led_text(c: Control, p: Vector2, txt: String, sc: float, col: Color) -> float:
+	var x = p.x
+	for ch in txt.to_upper():
+		var g: String = LED_FONT.get(ch, LED_FONT[" "])
+		for i in range(15):
+			if g[i] == "1":
+				c.draw_rect(Rect2(x + (i % 3) * sc, p.y + int(i / 3) * sc, sc, sc), col)
+		x += 4.0 * sc
+	return x - p.x
+
+
+func _led_text_w(txt: String, sc: float) -> float:
+	return txt.length() * 4.0 * sc - sc
+
+
+# Spiel 1 – „Invasion“: Reihen eigener Pixel-Wesen rücken hin und her und herunter, unten eine Kanone, die schießt
+const INV_A = ["00100100", "00011000", "00111100", "01011010", "11111111", "10100101"]
+const INV_B = ["01000010", "00111100", "01111110", "11011011", "11111111", "01011010"]
+
+
+func _led_invaders(c: Control, t: float) -> void:
+	if not led_st.has("dead"):
+		led_st = {"dead": {}, "bul": [], "boom": [], "lt": 0.0}
+	var step = int(t * 2.0)
+	var dx = float((step % 16) if (step % 32) < 16 else 16 - (step % 16)) * 2.0
+	var dy = float(int(step / 32) % 4) * 3.0
+	var cols = [Color(0.3, 1.0, 0.4), Color(1.0, 0.85, 0.2), Color(1.0, 0.35, 0.6)]
+	for r in range(3):
+		for k in range(9):
+			var key = "%d_%d" % [r, k]
+			if led_st.dead.has(key) and t - float(led_st.dead[key]) < 6.0:
+				continue
+			var sp = INV_A if (step % 2 == 0) == (r % 2 == 0) else INV_B
+			var ox = 20.0 + dx + k * 16.0
+			var oy = 4.0 + dy + r * 10.0
+			for yy in range(sp.size()):
+				for xx in range(8):
+					if sp[yy][xx] == "1":
+						c.draw_rect(Rect2(ox + xx, oy + yy, 1, 1), cols[r])
+	# Kanone fährt hin und her
+	var gx = 96.0 + sin(t * 0.9) * 70.0
+	c.draw_rect(Rect2(gx - 6, LED_H - 5, 13, 3), Color(0.3, 0.8, 1.0))
+	c.draw_rect(Rect2(gx - 1, LED_H - 8, 3, 3), Color(0.3, 0.8, 1.0))
+	if t - float(led_st.lt) > 0.6:
+		led_st.lt = t
+		led_st.bul.append([gx, float(LED_H - 9)])
+	for b in led_st.bul.duplicate():
+		b[1] = float(b[1]) - 2.0
+		c.draw_rect(Rect2(float(b[0]), float(b[1]), 1, 3), Color(1, 1, 1))
+		# Treffer?
+		for r in range(3):
+			for k in range(9):
+				var key = "%d_%d" % [r, k]
+				if led_st.dead.has(key) and t - float(led_st.dead[key]) < 6.0:
+					continue
+				var ox = 20.0 + dx + k * 16.0
+				var oy = 4.0 + dy + r * 10.0
+				if float(b[0]) >= ox and float(b[0]) <= ox + 8 and float(b[1]) >= oy and float(b[1]) <= oy + 6:
+					led_st.dead[key] = t
+					led_st.boom.append([ox + 4, oy + 3, t])
+					led_st.bul.erase(b)
+		if float(b[1]) < 0.0:
+			led_st.bul.erase(b)
+	for bo in led_st.boom.duplicate():
+		var a = t - float(bo[2])
+		if a > 0.4:
+			led_st.boom.erase(bo)
+			continue
+		var rr = 2.0 + a * 12.0
+		for i in range(8):
+			var an = i * TAU / 8.0
+			c.draw_rect(Rect2(float(bo[0]) + cos(an) * rr, float(bo[1]) + sin(an) * rr, 1, 1), Color(1, 0.6, 0.2))
+	c.draw_rect(Rect2(0, LED_H - 2, LED_W, 1), Color(0.3, 0.8, 1.0, 0.5))
+
+
+# Spiel 2 – „Labyrinth“: ein eigenes Wesen (Raute mit Mund) frisst Punkte, zwei Verfolger mit Antennen hinterher
+func _led_maze(c: Control, t: float) -> void:
+	var blu = Color(0.2, 0.35, 1.0)
+	# Gänge: drei Reihen, Querverbindungen
+	for y in [10.0, 36.0, 62.0]:
+		c.draw_rect(Rect2(6, y - 6, 180, 1), blu)
+		c.draw_rect(Rect2(6, y + 6, 180, 1), blu)
+	var L = 174.0
+	var pos = fmod(t * 34.0, L * 3.0)
+	var row = int(pos / L)
+	var px = 12.0 + fmod(pos, L) if row % 2 == 0 else 12.0 + L - fmod(pos, L)
+	var dir = 1.0 if row % 2 == 0 else -1.0
+	var py = [10.0, 36.0, 62.0][row]
+	# Punkte: gefressen, wo das Wesen in dieser Runde schon war
+	for r in range(3):
+		var yy = [10.0, 36.0, 62.0][r]
+		for i in range(22):
+			var x = 14.0 + i * 8.0
+			var eaten = r < row or (r == row and ((dir > 0 and x < px) or (dir < 0 and x > px)))
+			if not eaten:
+				var big = i % 7 == 3
+				c.draw_rect(Rect2(x - (1 if big else 0), yy - (1 if big else 0), 3 if big else 1, 3 if big else 1), Color(1, 0.85, 0.6))
+	# Wesen: grüne Raute, Mund öffnet und schließt sich
+	var mo = absf(sin(t * 12.0))
+	for yy in range(-4, 5):
+		for xx in range(-4, 5):
+			if absi(xx) + absi(yy) > 4:
+				continue
+			var fx = xx * dir
+			if fx > 0 and absf(float(yy)) <= fx * mo:
+				continue
+			c.draw_rect(Rect2(px + xx, py + yy, 1, 1), Color(0.3, 1.0, 0.6))
+	# Verfolger: Quadrate mit Antennen und Augen
+	var gcols = [Color(1.0, 0.3, 0.3), Color(1.0, 0.5, 1.0)]
+	for gi in range(2):
+		var gx = px - dir * (22.0 + gi * 16.0)
+		var gc: Color = gcols[gi]
+		if fmod(t, 9.0) > 6.5:
+			gc = Color(0.3, 0.5, 1.0) if fmod(t * 6.0, 1.0) < 0.5 else Color(1, 1, 1)
+		c.draw_rect(Rect2(gx - 3, py - 3, 7, 7), gc)
+		c.draw_rect(Rect2(gx - 3, py - 6, 1, 3), gc)
+		c.draw_rect(Rect2(gx + 3, py - 6, 1, 3), gc)
+		c.draw_rect(Rect2(gx - 2 + dir, py - 1, 2, 2), Color(1, 1, 1))
+		c.draw_rect(Rect2(gx + 1 + dir, py - 1, 2, 2), Color(1, 1, 1))
+	var sc = "%04d" % int(fmod(t * 34.0, L * 3.0) / 8.0 * 10.0)
+	_led_text(c, Vector2(LED_W - _led_text_w(sc, 1.0) - 3, 1), sc, 1.0, Color(1, 1, 1, 0.8))
+
+
+# Spiel 3 – „Duell“: zwei Balken spielen sich einen Ball zu, Punktestand oben
+func _led_pong(c: Control, t: float) -> void:
+	var w = float(LED_W)
+	var h = float(LED_H)
+	var per = 2.6
+	var k = fmod(t, per * 2.0) / per
+	var bx = 8.0 + (w - 16.0) * (k if k < 1.0 else 2.0 - k)
+	var by = 6.0 + absf(fmod(t * 23.0, (h - 12.0) * 2.0) - (h - 12.0))
+	var ly = clampf(by + sin(t * 3.0) * 6.0, 8.0, h - 8.0)
+	var ry = clampf(by + cos(t * 2.3) * 6.0, 8.0, h - 8.0)
+	c.draw_rect(Rect2(4, ly - 7, 2, 14), Color(1, 1, 1))
+	c.draw_rect(Rect2(w - 6, ry - 7, 2, 14), Color(1, 1, 1))
+	c.draw_rect(Rect2(bx - 1, by - 1, 3, 3), Color(1, 1, 0.6))
+	for y in range(0, int(h), 6):
+		c.draw_rect(Rect2(w * 0.5, y, 1, 3), Color(1, 1, 1, 0.4))
+	var a = int(t / (per * 2.0)) % 10
+	var b = int((t + per) / (per * 2.0)) % 10
+	_led_text(c, Vector2(w * 0.5 - 22, 3), str(a), 3.0, Color(1, 1, 1, 0.75))
+	_led_text(c, Vector2(w * 0.5 + 13, 3), str(b), 3.0, Color(1, 1, 1, 0.75))
+
+
+# Ergebnis in großer LED-Schrift: Platz, beste Runde, Abschüsse – zeilenweise eingeblendet
+func _led_results(c: Control, a: float) -> void:
+	var g: Dictionary = ships[0] if not ships.is_empty() else {}
+	var pl = int(str(hud.pl.text).to_int()) if hud.has("pl") else 0
+	var sfx = "TH"
+	if pl % 100 < 11 or pl % 100 > 13:
+		sfx = ["TH", "ST", "ND", "RD", "TH", "TH", "TH", "TH", "TH", "TH"][pl % 10]
+	var l1 = ("%d%s PLACE" % [pl, sfx]) if pl > 0 else "FINISH"
+	var bl = float(g.get("bestlap", 0.0))
+	var l2 = "BEST LAP " + (_fmt(bl) if bl > 0.0 else "-")
+	var l3 = "KILLS %d" % my_kos
+	var col1 = Color(1.0, 0.8, 0.2) if pl == 1 else Color(0.3, 0.9, 1.0)
+	var lines = [[l1, 3.0, col1], [l2, 2.0, Color(1, 1, 1)], [l3, 2.0, Color(1.0, 0.35, 0.5)]]
+	var y = 4.0
+	for i in range(lines.size()):
+		var ln = lines[i]
+		if a > i * 0.6:
+			var sc = float(ln[1])
+			var wd = _led_text_w(str(ln[0]), sc)
+			var blink = a < i * 0.6 + 0.8 and fmod(a * 8.0, 1.0) < 0.5
+			if not blink:
+				_led_text(c, Vector2((LED_W - wd) * 0.5, y), str(ln[0]), sc, ln[2])
+		y += float(ln[1]) * 5.0 + 6.0
+
+
+# Tanzende Menge: Reihen einfacher Pixel-Figuren, jede in eigenem Takt, Arme hoch, wippen; Lichtkegel darüber
+func _led_crowd(c: Control, t: float) -> void:
+	var beat = t * 2.1
+	for i in range(3):
+		var x = 30.0 + i * 66.0 + sin(t * 0.7 + i) * 18.0
+		var lc = Color.from_hsv(fmod(t * 0.1 + i * 0.33, 1.0), 0.7, 0.35)
+		for yy in range(0, LED_H - 20, 2):
+			var wdt = 2.0 + yy * 0.35
+			c.draw_rect(Rect2(x - wdt * 0.5, yy, wdt, 1), lc)
+	for row in range(2):
+		for k in range(13):
+			var x = 6.0 + k * 14.5 + row * 7.0
+			var gy = LED_H - 3.0 - row * 9.0
+			var ph = beat + k * 0.37 + row * 0.5
+			var bob = absf(sin(ph * PI)) * 2.0
+			var col = Color.from_hsv(fmod(k * 0.13 + row * 0.4, 1.0), 0.55, 1.0 - row * 0.35)
+			var hy = gy - 12.0 - bob
+			c.draw_rect(Rect2(x - 1, hy, 3, 3), col)                      # Kopf
+			c.draw_rect(Rect2(x, hy + 3, 1, 5), col)                      # Körper
+			var up = int(floor(ph)) % 2 == 0
+			if up:
+				c.draw_rect(Rect2(x - 2, hy - 2, 1, 4), col)              # Arme hoch
+				c.draw_rect(Rect2(x + 2, hy - 2, 1, 4), col)
+			else:
+				c.draw_rect(Rect2(x - 2, hy + 4, 1, 3), col)
+				c.draw_rect(Rect2(x + 2, hy + 2, 1, 3), col)
+			c.draw_rect(Rect2(x - 1, hy + 8, 1, 4 - int(bob)), col)       # Beine
+			c.draw_rect(Rect2(x + 1, hy + 8, 1, 4 - int(bob)), col)
 
 
 # Abspann im Neon Cruise: Titel und Credits blenden einzeln ganz langsam ein und aus, klein und dezent
@@ -1620,6 +1915,8 @@ func _chill_begin() -> void:
 	chill_cam = 0.0
 	chill_z0 = float(ships[0].z) if not ships.is_empty() else 0.0
 	hud.layer.visible = false
+	if T.TUBE:
+		_led_start()
 
 
 func _chill_cam(S0: Vector3, f: Dictionary, ro: Vector3, ta: Vector3, uc: Vector3, dt: float) -> Array:
@@ -3238,7 +3535,7 @@ func _rset(p: StringName, v) -> void:
 	if mats.has("pipe") and String(p).begins_with("q"):
 		(mats.pipe as ShaderMaterial).set_shader_parameter(p, v)   # Bebenwelle auch in der Röhre
 	if T.TUBE and String(p).begins_with("q"):
-		for k in range(3, 37):   # tubeOut: der Tunnelboden ersetzt die Fahrbahn – die Bebenwelle muss auch dort laufen
+		for k in range(3, 40):   # tubeOut: der Tunnelboden ersetzt die Fahrbahn – die Bebenwelle muss auch dort laufen
 			if mats.has("tsty%d" % k):
 				(mats["tsty%d" % k] as ShaderMaterial).set_shader_parameter(p, v)
 	if road_wet != null and (String(p).begins_with("qz") or String(p).begins_with("qs")):
@@ -3402,11 +3699,15 @@ func _tsty_tick(dt: float) -> void:
 				fgap = minf(fgap, dz3)
 	var chasev = clampf(1.0 - bgap / 30.0, 0.0, 1.0)
 	var gapv = clampf(fgap / 60.0, 0.0, 1.0)
+	for pm in prop_mats.values():
+		(pm as ShaderMaterial).set_shader_parameter("boost", bo)
+		(pm as ShaderMaterial).set_shader_parameter("kill", ts_kill)
+		(pm as ShaderMaterial).set_shader_parameter("pz", fposmod(float(o.z) - 20.0, T.LAP) + 20.0)
 	if basalt_mat != null:
 		basalt_mat.set_shader_parameter("boost", bo)
 		basalt_mat.set_shader_parameter("kill", ts_kill)
 		basalt_mat.set_shader_parameter("pz", fposmod(float(o.z) - 20.0, T.LAP) + 20.0)
-	for k in range(8, 37):
+	for k in range(8, 40):
 		var m: ShaderMaterial = mats.get("tsty%d" % k)
 		if m == null:
 			continue
@@ -3472,6 +3773,8 @@ uniform float spd = 0.;uniform float flow = 0.;uniform float boost = 0.;uniform 
 uniform float mood = 0.;uniform float beat = 0.;uniform float plat = 0.;uniform vec3 pcol = vec3(.2,.9,1.);
 // Platz im Rennen, Nähe des nächsten Verfolgers (0 weit … 1 dicht dran), Abstand zum Vordermann (0 dicht … 1 weit)
 uniform float place = 1.;uniform float chase = 0.;uniform float gapf = 1.;
+// Neon Cruise: Wände werden zur LED-Leinwand (Bild aus dem Spiel, grob gerastert)
+uniform float cru = 0.;uniform sampler2D led_t : filter_nearest;
 // Bebenwelle wie auf der Fahrbahn – nur der Tunnelboden (UV.y > 1.5) hebt sich und glüht
 uniform float qz=-1000.;uniform float qs=0.;uniform float qz2=-1000.;uniform float qs2=0.;uniform vec3 qc=vec3(1.,.42,.08);uniform float qg=1.;uniform float cq=0.;
 float qw(float d,float s){return s*(1.6*exp(-pow(abs(d/2.6),2.))-.5*exp(-pow(abs((d+6.)/2.6),2.))+.22*exp(-pow(abs((d+12.)/2.4),2.)));}
@@ -3525,6 +3828,7 @@ void fragment(){
 		else if(sty==29)ac=vec3(1.,.9,.55);else if(sty==30)ac=vec3(1.,.08,.02);else if(sty==31)ac=.6+.4*cos(6.2832*(z*.01+vec3(0.,.33,.67)));
 		else if(sty==32)ac=vec3(1.,.78,.35);else if(sty==33)ac=vec3(1.,.35,.06);
 		else if(sty==34)ac=vec3(1.,.85,.1);else if(sty==35)ac=vec3(1.,.2,.8);else if(sty==36)ac=vec3(1.,.05,.05);
+		else if(sty==37)ac=vec3(.15,.85,1.);else if(sty==38)ac=vec3(1.,.1,.12);else if(sty==39)ac=vec3(1.,.55,.2);
 		alb=(sty==3)?vec3(.8,.81,.83):vec3(.025,.027,.035);rg=.35;mt=.4;
 		float bar=ln(abs(fract(z/4.)-.5)*4.,.06);
 		float lane=max(ln(abs(abs(lt)-.5),.012),ln(abs(abs(lt)-.97),.02));
@@ -3842,6 +4146,26 @@ void fragment(){
 		float bl2=ln(abs(r-.62),.02)*step(1.,chk);
 		alb=vec3(0.);rg=.6;
 		em=vec3(1.,.0,.0)*red*(.8+.4*pul)+vec3(.0,.12,1.)*(blu*.9+bl2*.6);
+	}else if(sty==37){
+		// Rippen: hinter den 3D-Spanten dunkle Metallpaneele mit feinen Fugen, die Lichtwelle spiegelt sich mit
+		float g=max(ln(abs(fract(z/1.5)-.5)*1.5,.015),ln(abs(fract(s/1.)-.5),.015));
+		float wz=pz+mod(TIME*55.,110.);
+		float wave=exp(-pow((z-wz)/5.,2.));
+		alb=vec3(.03,.034,.04);mt=.7;rg=.35;
+		em=vec3(.15,.85,1.)*(g*(.05+.6*wave)+wave*.08);
+	}else if(sty==38){
+		// Laser: fast schwarze Röhre, feines Raster, rote Glut wo die Strahlen die Wand treffen würden (oben)
+		float g=max(ln(abs(fract(z/2.)-.5)*2.,.012),ln(abs(fract(s/.9)-.5)*.9,.012));
+		float top=smoothstep(.55,.0,v);
+		float pul=.5+.5*sin(TIME*3.+z*.3);
+		alb=vec3(.012);rg=.3;mt=.5;
+		em=vec3(1.,.1,.12)*(g*.18+top*.05*pul)+vec3(.1,1.,.3)*g*.04;
+	}else if(sty==39){
+		// Monolith: hinter den Platten warmes Licht, das aus den Fugen dringt
+		float pul=.7+.3*sin(TIME*1.3+z*.08);
+		float low=smoothstep(.62,.8,v);
+		alb=vec3(.02);rg=.6;
+		em=vec3(1.,.55,.2)*(.28*pul*(1.-low)+.03);
 	}else if(sty==18){
 		// LED 2: große runde LEDs in Bernstein bis Pink; von Punkten vor dir laufen Kreiswellen über die Röhre,
 		// die Farbe wandert mit; dazu ein heller Lauf-Schriftbalken oben
@@ -3934,6 +4258,21 @@ void fragment(){
 		float g=max(ln(abs(fract(z/2.)-.5)*2.,.03),ln(abs(fract(s/1.5)-.5)*1.5,.03));
 		alb=vec3(.01);rg=.3;
 		em=mix(vec3(.75,.3,1.),vec3(.1,.9,1.),step(.5,fract(z/40.)))*g*1.8;
+	}
+	if(cru>.001&&v<1.5){
+		// LED-Leinwand an beiden Seiten: wandert mit dir mit (48 m pro Bild), von innen lesbar
+		float uu=UV.x-sign(UV.x)*(pz-16.);
+		float lu=fract(uu/48.);
+		float ly=(v-.1)/.8;
+		vec2 lg=vec2(192.,72.);
+		vec2 cell=floor(vec2(lu,ly)*lg);
+		vec2 fr=fract(vec2(lu,ly)*lg)-.5;
+		float dotm=1.-smoothstep(.28,.45,length(fr));
+		vec3 lc=texture(led_t,(cell+.5)/lg).rgb;
+		float ins=step(0.,ly)*step(ly,1.);
+		float fr2=max(ln(abs(lu)*48.,.08),ln(abs(lu-1.)*48.,.08));
+		vec3 led=lc*dotm*1.9*ins+vec3(.02,.02,.03)*dotm*ins+vec3(.6,.2,1.)*fr2*.4*ins;
+		em=mix(em,led,cru);alb=mix(alb,vec3(.01),cru);mt=mix(mt,.2,cru);rg=mix(rg,.5,cru);
 	}
 	ALBEDO=alb;ROUGHNESS=rg;METALLIC=mt;EMISSION=em;
 }
@@ -4106,6 +4445,207 @@ void fragment(){
 	em*=mix(.35,1.,smoothstep(45.,12.,dist));
 	ALBEDO=alb;ROUGHNESS=.8;METALLIC=0.;SPECULAR=.2;
 	EMISSION=em;
+}
+"""
+
+
+# tubeOut-Tunnel mit echten 3D-Teilen (wie Basalt): Rippen (Spanten), Monolith (Schuppen-Platten), Laser (Strahlen)
+var prop_pts = {}    # Art → Abschnitt → [[Transform3D, Custom-Farbe], …]
+var prop_mats = {}
+
+
+func _prop_add(kind: String, z: float, xf: Transform3D, cd: Color) -> void:
+	var ci = clampi(int(floor((z - 20.0) / CHUNK)), 0, int(T.LAP / CHUNK) - 1)
+	if not prop_pts.has(kind):
+		prop_pts[kind] = {}
+	if not prop_pts[kind].has(ci):
+		prop_pts[kind][ci] = []
+	prop_pts[kind][ci].append([xf, cd])
+
+
+func _tube_ra(z: float, am0: float) -> Array:
+	var R = T.TW + 0.25
+	var am = am0
+	if T.C:
+		R = T.TW * T.cwidth(z) + 0.25
+		am = acos(maxf(-1.0, -0.56 / R))
+	return [R, am]
+
+
+# Rippen: alle 3 m ein Spant rund um die Röhre (aus Segmenten), steht 0,3 m nach innen
+func _rib_collect(tu: Array, am0: float) -> void:
+	var z: float = float(tu[0]) + 1.5
+	while z < float(tu[1]) - 0.5:
+		var f = T.frame(z)
+		var ra = _tube_ra(z, am0)
+		var R: float = ra[0]
+		var amax: float = ra[1] * 0.9
+		var nseg = 18
+		var segw = 2.0 * amax * R / nseg
+		for k in range(nseg):
+			var ph = -amax + (k + 0.5) * 2.0 * amax / nseg
+			var out: Vector3 = f.rr * sin(ph) + f.uu * cos(ph)
+			var p: Vector3 = f.c + f.uu * 0.4 + out * (R - 0.12)
+			var yy: Vector3 = -out
+			var zz: Vector3 = (f.fw - yy * f.fw.dot(yy)).normalized()
+			var xx: Vector3 = yy.cross(zz)
+			var xf = Transform3D(Basis(xx * (segw * 1.04), yy, zz), p)
+			_prop_add("rib", z, xf, Color(float(k) / nseg, absf(ph) / ra[1], z, 0.0))
+		z += 3.0
+
+
+# Monolith: große dunkle Platten (1,5 × 2,6 m) in Reihen, klappen wie Schuppen an der Vorderkante auf – nur oben
+# und an den Wänden, unten bei der Fahrbahn bleibt alles flach
+func _mono_collect(tu: Array, am0: float) -> void:
+	var rng = RandomNumberGenerator.new()
+	rng.seed = int(tu[0] * 7.0) + 3
+	var z: float = float(tu[0]) + 1.5
+	var row = 0
+	while z < float(tu[1]) - 1.4:
+		var f = T.frame(z)
+		var ra = _tube_ra(z, am0)
+		var R: float = ra[0]
+		var amax: float = ra[1] * 0.74
+		var n_a = maxi(3, int(floor(2.0 * amax * R / 1.6)))
+		for k in range(n_a):
+			var ph = -amax + (k + 0.5 + 0.5 * float(row % 2)) * (2.0 * amax / n_a)
+			if ph > amax:
+				continue
+			var out: Vector3 = f.rr * sin(ph) + f.uu * cos(ph)
+			var p: Vector3 = f.c + f.uu * 0.4 + out * (R - 0.04)
+			var yy: Vector3 = -out
+			var zz: Vector3 = (f.fw - yy * f.fw.dot(yy)).normalized()
+			var xx: Vector3 = yy.cross(zz)
+			_prop_add("mono", z, Transform3D(Basis(xx, yy, zz), p), Color(rng.randf(), rng.randf(), z, absf(ph) / ra[1]))
+		z += 2.7
+		row += 1
+
+
+# Laser: alle 14 m ein Strahl quer durch die obere Röhrenhälfte, schwenkt langsam hin und her (nur Optik)
+func _laser_collect(tu: Array, am0: float) -> void:
+	var rng = RandomNumberGenerator.new()
+	rng.seed = int(tu[0] * 11.0) + 5
+	var z: float = float(tu[0]) + 4.0
+	while z < float(tu[1]) - 2.0:
+		var f = T.frame(z)
+		var ra = _tube_ra(z, am0)
+		var R: float = ra[0]
+		var xf = Transform3D(Basis(f.rr, f.uu, f.fw), f.c + f.uu * 0.4)
+		_prop_add("laser", z, xf, Color(rng.randf(), rng.randf(), z, R))
+		_prop_add("laser", z + 0.5, xf.translated(f.fw * 0.5), Color(rng.randf(), rng.randf(), z, R))   # zweiter Strahl, kreuzt den ersten
+		z += 9.0
+
+
+func _tprops_make(n: Node3D) -> void:
+	for kind in prop_pts.keys():
+		if not prop_mats.has(kind):
+			prop_mats[kind] = _shader_mat({"rib": RIB_SH, "mono": MONO_SH, "laser": LASER_SH}[kind])
+		var bm = BoxMesh.new()
+		match kind:
+			"rib": bm.size = Vector3(1.0, 0.34, 0.22)
+			"mono": bm.size = Vector3(1.45, 0.1, 2.55)
+			"laser": bm.size = Vector3(1.0, 0.07, 0.07)
+		for ci in prop_pts[kind].keys():
+			var arr: Array = prop_pts[kind][ci]
+			if arr.is_empty():
+				continue
+			var mm = MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.use_custom_data = true
+			mm.mesh = bm
+			mm.instance_count = arr.size()
+			for k in range(arr.size()):
+				mm.set_instance_transform(k, arr[k][0])
+				mm.set_instance_custom_data(k, arr[k][1])
+			var mi = MultiMeshInstance3D.new()
+			mi.multimesh = mm
+			mi.material_override = prop_mats[kind]
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi.extra_cull_margin = 6.0 if kind == "laser" else 1.0
+			n.add_child(mi)
+	prop_pts = {}
+
+
+const RIB_SH = """
+shader_type spatial;
+render_mode cull_back;
+uniform float boost = 0.;uniform float kill = 0.;uniform float pz = 0.;
+varying vec3 lp;varying float zc;varying float k;
+void vertex(){lp=VERTEX;zc=INSTANCE_CUSTOM.b;k=INSTANCE_CUSTOM.r;}
+void fragment(){
+	// Lichtwelle läuft vor dir her durch die Spanten, dazu leuchtet jeder Spant auf, wenn du durchfährst
+	float wz=pz+mod(TIME*55.,110.);
+	float wave=exp(-pow((zc-wz)/3.5,2.));
+	float near=exp(-abs(zc-pz-3.)/5.);
+	float edge=step(.15,abs(lp.y))*0.+smoothstep(.13,.17,abs(lp.y))*step(0.,lp.y);   // Innenkante
+	float fr=smoothstep(.09,.11,abs(lp.z));
+	vec3 cy=vec3(.15,.85,1.);vec3 wh=vec3(.9,.97,1.);
+	float g=.08+1.6*wave*(1.+boost)+1.1*near;
+	vec3 em=mix(cy,wh,wave)*(edge*g+fr*g*.35)+vec3(1.,.2,.15)*kill*edge;
+	ALBEDO=vec3(.04,.045,.055);METALLIC=.7;ROUGHNESS=.35;EMISSION=em;
+}
+"""
+
+
+const MONO_SH = """
+shader_type spatial;
+render_mode cull_disabled;
+uniform float boost = 0.;uniform float kill = 0.;uniform float pz = 0.;
+varying vec3 lp;varying float hh;
+void vertex(){
+	lp=VERTEX;
+	float r1=INSTANCE_CUSTOM.r;float r2=INSTANCE_CUSTOM.g;float zc=INSTANCE_CUSTOM.b;
+	// jede Platte klappt in eigenem Takt an der Vorderkante auf (Scharnier hinten), Boost-Welle klappt alle hoch
+	float h=.5+.5*sin(TIME*(.45+r1*.9)+r2*6.2832);
+	h=pow(h,1.6);
+	float wz=pz+mod(TIME*38.,76.);
+	h=clamp(h+boost*1.2*exp(-pow((zc-wz)/8.,2.)),0.,1.);
+	h*=1.-kill*.9;
+	hh=h;
+	float a=h*.36;
+	float hz=1.275;
+	vec3 v=VERTEX;
+	float dz=v.z-hz;
+	VERTEX.z=hz+dz*cos(a)-v.y*sin(a);
+	VERTEX.y=v.y*cos(a)-dz*sin(a);
+	NORMAL=vec3(0.,NORMAL.y*cos(a)-NORMAL.z*sin(a),NORMAL.z*cos(a)+NORMAL.y*sin(a));
+}
+void fragment(){
+	vec3 em=vec3(0.);
+	float inner=step(.045,lp.y);
+	// Unterseite (zur Wand hin) glüht, je weiter die Platte offen ist – das Licht kommt aus der Fuge
+	float under=step(lp.y,-.045);
+	vec3 lc=vec3(1.,.55,.2);
+	em+=lc*under*(.25+1.0*hh);
+	// Stirnseite: feine Leuchtkante
+	float e=max(abs(lp.x)/.725,abs(lp.z)/1.275);
+	em+=lc*smoothstep(.95,.99,e)*inner*(.12+.9*hh);
+	em+=vec3(1.,.2,.1)*kill*.5;
+	ALBEDO=vec3(.03,.03,.034);METALLIC=0.;ROUGHNESS=.7;SPECULAR=.2;EMISSION=em;
+}
+"""
+
+
+const LASER_SH = """
+shader_type spatial;
+render_mode unshaded,cull_disabled,blend_add,depth_draw_never,shadows_disabled,fog_disabled;
+uniform float boost = 0.;uniform float kill = 0.;
+varying float al;varying vec3 col;
+void vertex(){
+	float r1=INSTANCE_CUSTOM.r;float r2=INSTANCE_CUSTOM.g;float R=INSTANCE_CUSTOM.a;
+	// Sehne durch die obere Röhrenhälfte (Abstand d zur Mitte), schwenkt um die Röhrenachse
+	float th=sin(TIME*(.35+r1*.5)+r2*6.2832)*.75;
+	float d=R*.55;
+	float L=sqrt(max(.01,R*R-d*d))*1.96;
+	vec2 q=vec2(VERTEX.x*L,VERTEX.y*(1.+boost*1.5)+d);
+	float c=cos(th);float s=sin(th);
+	vec2 rq=vec2(q.x*c-q.y*s,q.x*s+q.y*c);
+	VERTEX=vec3(rq.x,rq.y,VERTEX.z*(1.+boost*1.5));
+	al=.8+.2*sin(TIME*20.+r2*40.);
+	col=mix(vec3(1.,.08,.1),vec3(.1,1.,.3),step(.65,r1));
+}
+void fragment(){
+	ALBEDO=col*al*1.5+vec3(1.)*kill;   // unbeleuchtet: Farbe direkt (Emission zählt hier nicht)
 }
 """
 
@@ -4802,13 +5342,14 @@ void fragment(){
 		_ring("ringC" if int(floor(zr / 150.0)) % 2 == 0 else "ringM", float(zr), TW + 0.55, 0.95, 0.065)
 	# Tunnel: Röhre innen, leuchtende Ringe, Deckenband
 	basalt_pts = {}
+	prop_pts = {}
 	for tu in T.tuns():   # Dschungel: ein dunkler Erdtunnel in der Steilkurve
 		var tsty = int(tu[2]) if (T.C and tu.size() > 2) else 0
 		if tsty == 1:
 			_flat_tunnel(tu)   # eigene Strecke: Flachtunnel
 			continue
 		var tmat = "tdark" if tsty == 2 else "tube"   # Dunkeltunnel: lichtschluckendes Schwarz
-		if tsty >= 3 and tsty <= 36:
+		if tsty >= 3 and tsty <= 39:
 			tmat = "tsty%d" % tsty   # tubeOut-Themen: Labor, Puls, Industrie, Waben, Raster (Muster im Shader)
 		var R = TW + 0.25
 		var am = acos(maxf(-1.0, -0.56 / R))
@@ -4853,6 +5394,12 @@ void fragment(){
 			continue
 		if tsty == 33:
 			_basalt_collect(tu, am)
+		elif tsty == 37:
+			_rib_collect(tu, am)
+		elif tsty == 38:
+			_laser_collect(tu, am)
+		elif tsty == 39:
+			_mono_collect(tu, am)
 		if tsty >= 3:
 			continue   # Themen-Tunnel bringen ihr Licht im Shader mit – keine Ringe und Leisten
 		var zt: float = tu[0] + 1.0 if not _jungle() else 9999.0   # Erdtunnel: keine Leuchtringe
@@ -4978,7 +5525,7 @@ void fragment(){
 	td.metallic_specular = 0.0
 	td.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mats["tdark"] = td
-	for ks in range(3, 37):
+	for ks in range(3, 40):
 		var tsm = _shader_mat(TSTY_SH)
 		tsm.set_shader_parameter("sty", ks)
 		mats["tsty%d" % ks] = tsm
@@ -5083,6 +5630,7 @@ void fragment(){vec3 c=texture(tx,vec2(UV.y*2.,UV.x)).rgb;ALBEDO=mix(c,vec3(dot(
 			lights_nodes.append(om)
 		if i == 0:
 			_basalt_make(n)
+			_tprops_make(n)
 		add_child(n)
 		# Lichtsäulen über den Waffenfeldern (schon von Weitem zu sehen)
 		if beam_mat == null:
@@ -15633,6 +16181,7 @@ func _dmg(o: Dictionary, a: float, src := -1, kind := "", sup := false) -> void:
 		if T.TUBE and o.idx != 0:
 			_tsty_kill(nm)
 		if T.TUBE and o.idx != 0 and src == 0:
+			my_kos += 1
 			_big("YOU ELIMINATED\n" + nm.to_upper(), Color(0.35, 1.0, 0.5))   # tubeOut (John): klar sehen, dass du es warst
 		else:
 			_big("ELIMINATED" if o.idx == 0 else "CONTENDER\nELIMINATED", Color(1, 0.3, 0.25) if o.idx == 0 else Color(1, 0.82, 0.25))
@@ -22282,6 +22831,12 @@ func _process(delta: float) -> void:
 	var dt = minf(delta, 0.05)
 	if T.TUBE:
 		_tsty_tick(dt)
+		if _ev("CHILLNOW") != "" and state == "race" and race_t > float(_ev("CHILLNOW")) and not chill:
+			state = "done"   # nur zum Testen: Rennen sofort beenden und in den Neon Cruise
+			_chill_begin()
+		if _ev("CHILLSHOT") != "" and chill and chill_t > float(_ev("CHILLSHOT")):
+			get_viewport().get_texture().get_image().save_png(_ev("CHILLSHOT_P"))
+			get_tree().quit()
 	# Blitz und Explosions-Helligkeit klingen in JEDEM Zustand ab (vorher nur in einzelnen Kameras –
 	# beim Rennende blieb das Bild sonst überstrahlt hängen, bis in die Siegerfeier)
 	_flash_fade(dt * 2.2)
@@ -22393,6 +22948,7 @@ func _process(delta: float) -> void:
 			t_state = 0.0   # Vorbeiflug wartet, bis der Comic durch ist
 	if state == "intro" and t_state > INTRO_T:
 		state = "count"
+		my_kos = 0
 		t_state = 0.0
 	elif state == "count":
 		var c = 3 - int(floor(t_state))
@@ -31643,7 +32199,7 @@ func _cust_dust(dust: float, city: bool) -> void:
 
 # Bebenwelle auf eigenen Strecken: Fahrbahn-Shader nehmen die Streckenstelle aus UV2 statt aus der Welt-Position
 func _cust_quake_on() -> void:
-	for m in [mats.get("road"), mats.get("pipe"), road_wet] + range(3, 37).map(func(k): return mats.get("tsty%d" % k)):
+	for m in [mats.get("road"), mats.get("pipe"), road_wet] + range(3, 40).map(func(k): return mats.get("tsty%d" % k)):
 		if m is ShaderMaterial:
 			(m as ShaderMaterial).set_shader_parameter("cq", 1.0)
 	if _ev("CQUAKE") != "":

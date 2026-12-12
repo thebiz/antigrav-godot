@@ -100,7 +100,8 @@ const TUN_KINDS := [[0, "Kein Tunnel", Color(0.3, 0.32, 0.36)], [1, "Normal", Co
 	[26, "Wächter", Color(0.3, 1.0, 0.5)], [27, "Stadion", Color(1.0, 0.8, 0.25)], [28, "Neuronen", Color(0.75, 0.45, 1.0)],
 	[29, "Verfolger", Color(1.0, 0.35, 0.3)], [30, "Himmel", Color(0.6, 0.85, 1.0)], [31, "Dämon", Color(1.0, 0.2, 0.1)],
 	[32, "Happy", Color(1.0, 0.6, 0.9)], [33, "Edel", Color(1.0, 0.8, 0.35)], [34, "Basalt", Color(1.0, 0.4, 0.1)], [35, "Hypnose", Color(1.0, 0.85, 0.1)],
-	[36, "Spirale", Color(1.0, 0.2, 0.8)], [37, "Tiefe", Color(1.0, 0.05, 0.1)]]
+	[36, "Spirale", Color(1.0, 0.2, 0.8)], [37, "Tiefe", Color(1.0, 0.05, 0.1)],
+	[38, "Rippen", Color(0.15, 0.85, 1.0)], [39, "Laser", Color(1.0, 0.1, 0.12)], [40, "Monolith", Color(1.0, 0.55, 0.2)]]
 var tun_mode := false
 var tun_grid: GridContainer = null
 var piece_grid: Control = null
@@ -848,7 +849,7 @@ func _tun_name(i: int) -> String:
 		return "kein Tunnel"
 	var st := _tstyle(i)
 	return ["Tunnel", "Flachtunnel", "Dunkeltunnel", "Labortunnel", "Pulstunnel", "Industrietunnel", "Wabentunnel", "Rastertunnel",
-		"Datenstrom", "Hyperraum", "Zeichentunnel", "LED 1", "Scanner", "Synthwave", "Platine", "Glitch", "Hologramm", "Equalizer", "LED 2", "LED 3", "Lebendig", "Fake-3D", "Atmend", "Herzschlag", "Spiegel", "Wächter", "Stadion", "Neuronen", "Verfolger", "Himmel", "Dämon", "Happy", "Edel", "Basalt", "Hypnose", "Spirale", "Tiefe"][clampi(st, 0, 36)]
+		"Datenstrom", "Hyperraum", "Zeichentunnel", "LED 1", "Scanner", "Synthwave", "Platine", "Glitch", "Hologramm", "Equalizer", "LED 2", "LED 3", "Lebendig", "Fake-3D", "Atmend", "Herzschlag", "Spiegel", "Wächter", "Stadion", "Neuronen", "Verfolger", "Himmel", "Dämon", "Happy", "Edel", "Basalt", "Hypnose", "Spirale", "Tiefe", "Rippen", "Laser", "Monolith"][clampi(st, 0, 39)]
 
 
 func _is_flat(i: int) -> bool:
@@ -2978,7 +2979,9 @@ func _tunnel_mesh(o0: float, o1: float, portal0: bool, portal1: bool, flat := fa
 		31: [Color(0.9, 0.5, 0.7), Color(1.0, 0.85, 0.3)], 32: [Color(0.02, 0.015, 0.02), Color(1.0, 0.8, 0.35)],
 		33: [Color(0.03, 0.03, 0.03), Color(1.0, 0.4, 0.1)],
 		34: [Color(0.05, 0.15, 0.95), Color(1.0, 0.85, 0.1)], 35: [Color(0.02, 0.0, 0.03), Color(1.0, 0.2, 0.8)],
-		36: [Color(0.0, 0.0, 0.0), Color(1.0, 0.0, 0.0)]}
+		36: [Color(0.0, 0.0, 0.0), Color(1.0, 0.0, 0.0)],
+		37: [Color(0.03, 0.04, 0.05), Color(0.15, 0.85, 1.0)], 38: [Color(0.01, 0.01, 0.01), Color(1.0, 0.1, 0.12)],
+		39: [Color(0.03, 0.03, 0.03), Color(1.0, 0.55, 0.2)]}
 	if tcol.has(sty):
 		m.albedo_texture = null
 		m.albedo_color = tcol[sty][0]
