@@ -13105,9 +13105,12 @@ func _lbl(txt: String, sz: int) -> Label:
 
 
 var photo_warned = false
-# tubeOut: Warnhinweis zu Lichtblitzen beim ersten Menü nach dem Start – Tippen oder 7 s, dann blendet er aus
+# tubeOut: Warnhinweis zu Lichtblitzen – nur beim allerersten Start, mit „I understand“ bestätigen, danach nie wieder
+# (gemerkt in cfg.pwarn). Auf jedem Ladebildschirm steht zusätzlich ein kleiner Hinweis
 func _photo_warn() -> void:
 	photo_warned = true
+	if int(cfg.get("pwarn", 0)) == 1 and _ev("WARNTEST") == "":
+		return
 	if (_ev("SHOTPATH") != "" or _ev("NOWARN") != "" or OS.get_cmdline_user_args().size() > 0) and _ev("WARNTEST") == "":
 		return
 	var cl = CanvasLayer.new()
@@ -13132,21 +13135,18 @@ func _photo_warn() -> void:
 	tx.custom_minimum_size = Vector2(620, 0)
 	tx.add_theme_color_override("font_color", Color(0.9, 0.92, 0.95))
 	vb.add_child(tx)
-	var tp = _lbl("Tap to continue", 26)
-	tp.modulate = Color(1, 1, 1, 0.55)
-	vb.add_child(tp)
-	var gone = [false]
-	var close = func():
-		if gone[0]:
-			return
-		gone[0] = true
+	var ok = _btn("I UNDERSTAND")
+	ok.add_theme_font_size_override("font_size", 32)
+	ok.custom_minimum_size = Vector2(420, 96)
+	ok.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	vb.add_child(ok)
+	ok.pressed.connect(func():
+		cfg.pwarn = 1
+		_save_cfg()
+		ok.disabled = true
 		var tw = create_tween()
-		tw.tween_property(bg, "modulate:a", 0.0, 0.5)
-		tw.tween_callback(cl.queue_free)
-	bg.gui_input.connect(func(ev):
-		if (ev is InputEventMouseButton or ev is InputEventScreenTouch) and ev.pressed:
-			close.call())
-	get_tree().create_timer(7.0).timeout.connect(close)
+		tw.tween_property(bg, "modulate:a", 0.0, 0.4)
+		tw.tween_callback(cl.queue_free))
 
 
 func _menu() -> void:
@@ -16830,6 +16830,21 @@ func _demon_bite(d: Dictionary, tg: Dictionary) -> void:
 
 # MEGA: jede Waffe hat ihre eigene, große Wirkung – stark, aber kein Sofortsieg (höchstens ~40 % Schaden je Gegner)
 # mehrere normale Raketen nebeneinander: Versatz zur eigenen Spur (absl = false) oder feste Spurlagen (absl = true)
+# Mega-Salve in tubeOut: fertig, sobald sie die Runde geschafft hat und etwa 10 m hinter dem Schützen ist (Sicherung: 60 s)
+func _flap_done(sh: Dictionary, dt: float) -> bool:
+	var own = null
+	for o in ships:
+		if int(o.idx) == int(sh.own):
+			own = o
+	sh.fl_d = float(sh.get("fl_d", 0.0)) + absf(float(sh.get("vs", 20.0))) * dt
+	if float(sh.t) > 60.0 or own == null:
+		return float(sh.t) > 60.0 or own == null
+	if float(sh.fl_d) < T.LAP * 0.5:
+		return false
+	var behind = fposmod(float(own.z) - float(sh.z), T.LAP)
+	return behind <= 10.0
+
+
 func _salvo(g: Dictionary, lats: Array, absl: bool) -> void:
 	for lt in lats:
 		_add_shot(g, false, false, 1.0, false)
@@ -16846,6 +16861,11 @@ func _fire_mega(g: Dictionary, w: String) -> void:
 		for j in range(5):
 			five.append(lerpf(-T.TW * 0.8, T.TW * 0.8, j / 4.0))
 		_salvo(g, five, true)
+		# tubeOut (John): die fünf fliegen die ganze Runde ab, bis etwa 10 m hinter dich – jede geht beim ersten Treffer hoch
+		for k in range(5):
+			var s5: Dictionary = shots[shots.size() - 1 - k]
+			s5.flap = true
+			s5.fl_d = 0.0
 		return
 	match w:
 		"rak", "lenk":
@@ -18754,11 +18774,14 @@ func _weapons(dt: float, racing: bool) -> void:
 					kc_pending = {"idx": hit.idx, "t0": rec_clk, "kind": "rocket", "sid": int(sh.get("id", 0))}
 				kc_pending.force = true
 			dead = true
+		elif sh.get("flap", false) and _flap_done(sh, dt):
+			_shot_boom(sh, sh.z, sh.lat, -1)
+			dead = true
 		elif hmk and sh.t > 5.0:
 			# Lenkrakete: nach 5 s ist der Sprit alle – sie verpufft ohne Schaden
 			_explode(sh.z, sh.lat, false, 0.45)
 			dead = true
-		elif (sh.t > 6.0 and not sh.get("mega", false) and not sh.get("lap1", false)) or (sh.get("mega", false) and sh.t > 40.0) or (sh.get("lap1", false) and absf(float(sh.z) - float(sh.z0)) > T.LAP) or (sh.cl and sh.t > 0.42 + float(sh.get("drp", 0.0))) or (state == "lab" and absf(sh.z - LZ) > 18.0):
+		elif (sh.t > 6.0 and not sh.get("mega", false) and not sh.get("lap1", false) and not sh.get("flap", false)) or (sh.get("mega", false) and sh.t > 40.0) or (sh.get("lap1", false) and absf(float(sh.z) - float(sh.z0)) > T.LAP) or (sh.cl and sh.t > 0.42 + float(sh.get("drp", 0.0))) or (state == "lab" and absf(sh.z - LZ) > 18.0):
 			if sh.get("mega", false):
 				_explode(sh.z, sh.lat, true, 2.2)   # Mega-Salve daneben: trotzdem ein großer Knall
 			else:
@@ -24131,6 +24154,8 @@ func _mc_start(sh: Dictionary) -> void:
 		hud.mcl.queue_free()
 	var lb = Label.new()
 	lb.text = "●  MISSILE CAM"
+	if T.TUBE:
+		lb.visible = false   # tubeOut: der Sucherkopf-Rahmen (_mc_seeker) zeigt das selbst
 	lb.add_theme_font_size_override("font_size", 26)
 	lb.add_theme_color_override("font_color", Color(1.0, 0.3, 0.3))
 	lb.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
@@ -24141,6 +24166,117 @@ func _mc_start(sh: Dictionary) -> void:
 	lb.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud.layer.add_child(lb)
 	hud.mcl = lb
+
+
+# tubeOut (John): Sucherkopf-Optik über dem Schwarz-Weiß-Bild der Raketenkamera – Eckklammern am Bildrand,
+# rot blinkend „TRACKING“ bzw. „TARGET LOCKED“ mit Gegnername, Meter-Zähler bis zum Ziel, Zeilen und Rauschen
+const SEEK_SH = """
+shader_type canvas_item;
+float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5);}
+void fragment(){
+	vec2 uv=UV;
+	float lines=.5+.5*sin(uv.y*900.);
+	float roll=smoothstep(.0,.02,abs(fract(uv.y-TIME*.18)-.5)-.47);
+	float n=h(floor(uv*vec2(320.,640.))+floor(TIME*24.));
+	float vig=smoothstep(.35,.85,length((uv-.5)*vec2(1.,.7)));
+	COLOR=vec4(vec3(0.),.10*lines+.07*n+.45*vig);
+	COLOR.rgb=mix(COLOR.rgb,vec3(1.),(1.-roll)*.05);
+	COLOR.a+=(1.-roll)*.05;
+}
+"""
+
+
+func _mc_seeker(sh: Dictionary) -> void:
+	if not T.TUBE:
+		return
+	if not mc.has("sk") or not is_instance_valid(mc.sk):
+		var root = Control.new()
+		root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		root.set_anchors_preset(Control.PRESET_FULL_RECT)
+		var fx_r = ColorRect.new()
+		fx_r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		fx_r.set_anchors_preset(Control.PRESET_FULL_RECT)
+		fx_r.material = _shader_mat(SEEK_SH)
+		root.add_child(fx_r)
+		var dr = Control.new()
+		dr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		dr.set_anchors_preset(Control.PRESET_FULL_RECT)
+		dr.draw.connect(_seek_draw.bind(dr))
+		root.add_child(dr)
+		hud.layer.add_child(root)
+		hud.layer.move_child(root, 0)   # unter Fadenkreuz und Zielkarte
+		mc.sk = root
+		mc.skd = dr
+	(mc.sk as Control).visible = not mc.has("ci")
+	var tg = sh.get("tg")
+	var dm = -1.0
+	if tg != null and not tg.out:
+		dm = fposmod(float(tg.z) - float(sh.z), T.LAP) if sh.get("mega", false) else absf(float(tg.z) - float(sh.z))
+	mc.skm = dm
+	mc.skn = String(NAMES[int(tg.idx)] if tg != null and int(tg.idx) < NAMES.size() else "").to_upper()
+	(mc.skd as Control).queue_redraw()
+
+
+func _seek_draw(c: Control) -> void:
+	if mc.is_empty():
+		return
+	var vs = c.size
+	var t = Time.get_ticks_msec() / 1000.0
+	var red = Color(1.0, 0.16, 0.12)
+	var wht = Color(1, 1, 1, 0.85)
+	var shd = Color(0, 0, 0, 0.7)
+	# Eckklammern
+	var m = 34.0
+	var L = minf(vs.x, vs.y) * 0.12
+	var top = vs.y * 0.225   # unter den oberen Anzeigen (Platz/Runde)
+	var bot = vs.y * 0.725   # über dem Waffenrad
+	for cr in [[Vector2(m, top), 1, 1], [Vector2(vs.x - m, top), -1, 1], [Vector2(m, bot), 1, -1], [Vector2(vs.x - m, bot), -1, -1]]:
+		var p: Vector2 = cr[0]
+		var sx = float(cr[1])
+		var sy = float(cr[2])
+		for k in [[6.0, shd], [3.0, wht]]:
+			c.draw_line(p, p + Vector2(L * sx, 0), k[1], k[0])
+			c.draw_line(p, p + Vector2(0, L * sy), k[1], k[0])
+	# Mitte: feine Skalen an den Seiten (wie im Sucher)
+	var cy = (top + bot) * 0.5
+	for i in range(-6, 7):
+		var y = cy + i * 22.0
+		var w = 18.0 if i % 3 == 0 else 9.0
+		c.draw_line(Vector2(m + 4, y), Vector2(m + 4 + w, y), Color(1, 1, 1, 0.45), 2.0)
+		c.draw_line(Vector2(vs.x - m - 4, y), Vector2(vs.x - m - 4 - w, y), Color(1, 1, 1, 0.45), 2.0)
+	var f = mc_font if mc_font != null else ThemeDB.fallback_font
+	if mc_font == null:
+		mc_font = SystemFont.new()
+		mc_font.font_names = PackedStringArray(["Droid Sans Mono", "Roboto Mono", "monospace", "DejaVu Sans Mono", "Courier New"])
+		f = mc_font
+	var locked = float(mc.get("rlk", 0.0)) >= 0.99
+	var blink = fmod(t, 0.7) < 0.42
+	var nm = str(mc.get("skn", ""))
+	var head = ("TARGET LOCKED" if locked else "TRACKING") + (("  ·  " + nm) if nm != "" else "")
+	var fs = 38
+	var tw = f.get_string_size(head, HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+	var hp = Vector2((vs.x - tw) * 0.5 + 14.0, top + 70.0)
+	if blink or locked:
+		var hc = red if (blink or not locked) else Color(1.0, 0.45, 0.3)
+		c.draw_string_outline(f, hp, head, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 8, shd)
+		c.draw_string(f, hp, head, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, hc)
+		c.draw_circle(hp + Vector2(-24, -13), 10.0, hc)
+	# REC-Zeile und Zähler
+	var rec = "REC  %02d:%05.2f" % [int(mc.t) / 60, fmod(float(mc.t), 60.0)]
+	c.draw_string_outline(f, Vector2(m + 14, top + 34), rec, HORIZONTAL_ALIGNMENT_LEFT, -1, 24, 6, shd)
+	c.draw_string(f, Vector2(m + 14, top + 34), rec, HORIZONTAL_ALIGNMENT_LEFT, -1, 24, wht)
+	var dm = float(mc.get("skm", -1.0))
+	if dm >= 0.0:
+		var ds = "DIST  %04d m" % int(round(dm))
+		var dw = f.get_string_size(ds, HORIZONTAL_ALIGNMENT_LEFT, -1, 38).x
+		var dp = Vector2((vs.x - dw) * 0.5, bot - 18.0)
+		c.draw_string_outline(f, dp, ds, HORIZONTAL_ALIGNMENT_LEFT, -1, 38, 8, shd)
+		c.draw_string(f, dp, ds, HORIZONTAL_ALIGNMENT_LEFT, -1, 38, red if dm < 60.0 and blink else wht)
+	else:
+		var ss = "SEARCHING …"
+		var sw = f.get_string_size(ss, HORIZONTAL_ALIGNMENT_LEFT, -1, 26).x
+		if blink:
+			c.draw_string(f, Vector2((vs.x - sw) * 0.5, bot - 18.0), ss, HORIZONTAL_ALIGNMENT_LEFT, -1, 26, red)
 
 
 # Testschalter: Mega-Lenkrakete gleich beim Start und 2 s nach jedem Abfeuern wieder – zum Ausprobieren
@@ -24289,6 +24425,8 @@ func _mc_end() -> void:
 		return
 	if mc.has("ret") and is_instance_valid(mc.ret):
 		(mc.ret as Node).queue_free()
+	if mc.has("sk") and is_instance_valid(mc.sk):
+		(mc.sk as Node).queue_free()
 	if mc.has("card") and is_instance_valid(mc.card):
 		(mc.card as Node).queue_free()
 	_mcl("ENDE state=%s kc=%s" % [str(state), str(not kc.is_empty())])
@@ -26394,6 +26532,8 @@ func _mc_cam(dt: float) -> bool:
 			(mc.mkl as CanvasItem).visible = false
 		if mc.has("ret") and is_instance_valid(mc.ret):
 			(mc.ret as CanvasItem).visible = false
+		if mc.has("sk") and is_instance_valid(mc.sk):
+			(mc.sk as CanvasItem).visible = false
 		if mc.has("card") and is_instance_valid(mc.card):
 			(mc.card as CanvasItem).visible = false
 		_heat_off()
@@ -26502,14 +26642,19 @@ func _mc_cam(dt: float) -> bool:
 			var fw: Vector3 = f.fw * float(sh.dir)
 			# Blick stur in Flugrichtung (Rakete wie mit Kamera auf dem Rücken), nur leicht mit der Seitenlage der Rakete
 			var f2 = T.sframe(float(sh.z) + 10.0 * float(sh.dir), float(sh.lat))
-			var look: Vector3 = f2.c + f2.uu * 0.3
-			var want = P - fw * 1.9 + f.uu * 0.55   # wie vorher   # etwas weiter hinten: Flamme und Rauch am Heck bleiben im Bild
+			var look: Vector3 = f2.c + f2.uu * (0.18 if T.TUBE else 0.3)
+			var want = P - fw * 1.9 + f.uu * 0.55   # wie vorher
+			if T.TUBE:
+				# tubeOut (John): im Tunnel tiefer – knapp über der Fahrbahn, nicht unter der Decke
+				var hp = (P - f.c).dot(f.uu)
+				want = P - fw * 1.9 + f.uu * (clampf(hp + 0.15, 0.3, 0.6) - hp)   # etwas weiter hinten: Flamme und Rauch am Heck bleiben im Bild
 			if float(sh.t) < float(sh.get("drp", 0.0)) + 0.15 and float(sh.get("drp", 0.0)) > 0.0:
 				# Ausklinken: schräg hinten seitlich, etwas tiefer – man sieht sie absacken und zünden
 				want = P - fw * 2.0 + f.rr * 1.35 + f.uu * 0.6
 				look = P + fw * 0.9
 			_mc_lock(sh)
 			_mc_mark(sh.get("tg"))
+			_mc_seeker(sh)
 			_heat_on(sh.get("tg"))
 			mc.p = want if mc.new else (mc.p as Vector3).lerp(want, 1.0 - exp(-dt * 20.0))
 			mc.l = look if mc.new else (mc.l as Vector3).lerp(look, 1.0 - exp(-dt * 14.0))
@@ -26523,6 +26668,8 @@ func _mc_cam(dt: float) -> bool:
 				(mc.mkl as CanvasItem).visible = false
 			if mc.has("ret") and is_instance_valid(mc.ret):
 				(mc.ret as CanvasItem).visible = false
+			if mc.has("sk") and is_instance_valid(mc.sk):
+				(mc.sk as CanvasItem).visible = false
 			_heat_off()
 			mc.l = mc.get("tp", mc.pm) if mc.has("ci") else mc.pm
 	else:
@@ -28951,6 +29098,18 @@ func _ld_show(p: float) -> void:
 	lb.anchor_bottom = 0.935
 	lb.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(lb)
+	if T.TUBE:
+		# Dauerhafter, kleiner Hinweis auf jedem Ladebildschirm – ohne Wegklicken
+		var wl = Label.new()
+		wl.text = "⚠ Contains flashing lights and optical illusions"
+		wl.add_theme_font_size_override("font_size", 17)
+		wl.add_theme_color_override("font_color", Color(1.0, 0.8, 0.45, 0.6))
+		wl.anchor_left = 0.05
+		wl.anchor_right = 0.95
+		wl.anchor_top = 0.965
+		wl.anchor_bottom = 0.965
+		wl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		box.add_child(wl)
 	ld.set_meta("fill", fill)
 	ld.set_meta("box", box)
 	get_tree().root.add_child(ld)
