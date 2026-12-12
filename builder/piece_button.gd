@@ -139,7 +139,11 @@ func _gui_input(e: InputEvent) -> void:
 			_down = true
 			_swiped = false
 			_down_pos = e.position
+			if _row() != null:
+				builder.fling_stop(_row())
 		else:
+			if _swiped and _row() != null:
+				builder.fling_release(_row())
 			if _down and not _swiped and e.position.distance_to(_down_pos) < 20.0 and Rect2(Vector2.ZERO, size).has_point(e.position):
 				builder.add_piece(piece_id)
 			_down = false
@@ -151,7 +155,7 @@ func _gui_input(e: InputEvent) -> void:
 			var dd: Vector2 = e.position - _down_pos
 			if _swiped or (absf(dd.x) > 12.0 and absf(dd.x) > absf(dd.y)):
 				_swiped = true
-				sc.scroll_horizontal -= int(e.relative.x)
+				builder.fling_move(sc, e.relative.x)
 
 
 func _get_drag_data(_at: Vector2) -> Variant:

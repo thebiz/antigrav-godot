@@ -601,15 +601,51 @@ func _plain_n(pid: String) -> int:
 # Knopf in einer Wisch-Reihe: seitlich wischen schiebt die Reihe (auch direkt auf dem Knopf), Tippen löst aus
 func _swipe_hook(b: Control, sc: ScrollContainer) -> void:
 	b.gui_input.connect(func(e: InputEvent) -> void:
-		if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT and e.pressed:
-			b.set_meta("swiped", false)
-			b.set_meta("dx", 0.0)
+		if e is InputEventMouseButton and e.button_index == MOUSE_BUTTON_LEFT:
+			if e.pressed:
+				b.set_meta("swiped", false)
+				b.set_meta("dx", 0.0)
+				fling_stop(sc)
+			elif b.get_meta("swiped", false):
+				fling_release(sc)
 		elif e is InputEventMouseMotion and (e.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
 			var dx: float = float(b.get_meta("dx", 0.0)) + e.relative.x
 			b.set_meta("dx", dx)
 			if b.get_meta("swiped", false) or absf(dx) > 12.0:
 				b.set_meta("swiped", true)
-				sc.scroll_horizontal -= int(e.relative.x))
+				fling_move(sc, e.relative.x))
+
+
+# Schwung beim Wischen (John: anstupsen und die Reihe rollt weiter – auch wenn der Finger auf einer Kachel startet):
+# beim Wischen wird das Tempo mitgemessen, beim Loslassen gleitet die Reihe weiter und bremst sanft ab
+func fling_stop(sc: ScrollContainer) -> void:
+	var tw = sc.get_meta("ftw", null)
+	if tw is Tween and (tw as Tween).is_valid():
+		(tw as Tween).kill()
+	sc.set_meta("fv", 0.0)
+	sc.set_meta("ft", Time.get_ticks_usec())
+
+
+func fling_move(sc: ScrollContainer, rel: float) -> void:
+	sc.scroll_horizontal -= int(rel)
+	var now := Time.get_ticks_usec()
+	var dt := maxf(0.004, float(now - int(sc.get_meta("ft", now))) / 1000000.0)
+	sc.set_meta("ft", now)
+	var v := -rel / dt
+	sc.set_meta("fv", lerpf(float(sc.get_meta("fv", 0.0)), v, 0.45))
+
+
+func fling_release(sc: ScrollContainer) -> void:
+	var v := float(sc.get_meta("fv", 0.0))
+	# Finger lag vorm Loslassen still → kein Schwung
+	if float(Time.get_ticks_usec() - int(sc.get_meta("ft", 0))) / 1000000.0 > 0.08 or absf(v) < 150.0:
+		return
+	v = clampf(v, -6000.0, 6000.0)
+	var dur := clampf(absf(v) / 2500.0, 0.35, 1.3)
+	var target := clampi(sc.scroll_horizontal + int(v * dur * 0.4), 0, 1000000)
+	var tw := sc.create_tween()
+	tw.tween_property(sc, "scroll_horizontal", target, dur).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	sc.set_meta("ftw", tw)
 
 
 # Tunnel-Favoriten (John: die guten markieren, später die anderen löschen): Kachel lange drücken = ★ an/aus,
