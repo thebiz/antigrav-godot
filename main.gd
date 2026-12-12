@@ -3238,7 +3238,7 @@ func _rset(p: StringName, v) -> void:
 	if mats.has("pipe") and String(p).begins_with("q"):
 		(mats.pipe as ShaderMaterial).set_shader_parameter(p, v)   # Bebenwelle auch in der Röhre
 	if T.TUBE and String(p).begins_with("q"):
-		for k in range(3, 34):   # tubeOut: der Tunnelboden ersetzt die Fahrbahn – die Bebenwelle muss auch dort laufen
+		for k in range(3, 37):   # tubeOut: der Tunnelboden ersetzt die Fahrbahn – die Bebenwelle muss auch dort laufen
 			if mats.has("tsty%d" % k):
 				(mats["tsty%d" % k] as ShaderMaterial).set_shader_parameter(p, v)
 	if road_wet != null and (String(p).begins_with("qz") or String(p).begins_with("qs")):
@@ -3402,7 +3402,11 @@ func _tsty_tick(dt: float) -> void:
 				fgap = minf(fgap, dz3)
 	var chasev = clampf(1.0 - bgap / 30.0, 0.0, 1.0)
 	var gapv = clampf(fgap / 60.0, 0.0, 1.0)
-	for k in range(8, 34):
+	if basalt_mat != null:
+		basalt_mat.set_shader_parameter("boost", bo)
+		basalt_mat.set_shader_parameter("kill", ts_kill)
+		basalt_mat.set_shader_parameter("pz", fposmod(float(o.z) - 20.0, T.LAP) + 20.0)
+	for k in range(8, 37):
 		var m: ShaderMaterial = mats.get("tsty%d" % k)
 		if m == null:
 			continue
@@ -3519,8 +3523,8 @@ void fragment(){
 		else if(sty==25)ac=mix(vec3(.2,1.,.5),vec3(1.,.15,.1),mood);else if(sty==26)ac=vec3(1.,.8,.2);
 		else if(sty==27)ac=vec3(.7,.4,1.);else if(sty==28)ac=mix(vec3(.2,1.,.5),vec3(1.,.15,.1),chase);
 		else if(sty==29)ac=vec3(1.,.9,.55);else if(sty==30)ac=vec3(1.,.08,.02);else if(sty==31)ac=.6+.4*cos(6.2832*(z*.01+vec3(0.,.33,.67)));
-		else if(sty==32)ac=vec3(1.,.78,.35);else if(sty==33)ac=vec3(.3,.85,1.);
-		if(sty==29){alb=vec3(.85,.9,1.);}
+		else if(sty==32)ac=vec3(1.,.78,.35);else if(sty==33)ac=vec3(1.,.35,.06);
+		else if(sty==34)ac=vec3(1.,.85,.1);else if(sty==35)ac=vec3(1.,.2,.8);else if(sty==36)ac=vec3(1.,.05,.05);
 		alb=(sty==3)?vec3(.8,.81,.83):vec3(.025,.027,.035);rg=.35;mt=.4;
 		float bar=ln(abs(fract(z/4.)-.5)*4.,.06);
 		float lane=max(ln(abs(abs(lt)-.5),.012),ln(abs(abs(lt)-.97),.02));
@@ -3718,15 +3722,22 @@ void fragment(){
 		alb=vec3(.006);rg=.5;
 		em=d*(vec3(1.,.12,.08)*back*(1.2+.8*sin(TIME*10.*chase))+vec3(.2,1.,.45)*fwd*(.3+scan)+vec3(.5,.8,1.)*me*.8+vec3(.03));
 	}else if(sty==29){
-		// Himmel: strahlend hell, Himmelblau bis Weiß, weiche Wolken, goldene Lichtstrahlen von oben, Funkeln.
-		// Das Bild liegt fast still (wandert nur langsam mit dir), damit man es auch bei Tempo klar erkennt
-		float zz=z-pz*.92;
-		vec3 sky=mix(vec3(.35,.62,1.),vec3(.95,.97,1.),smoothstep(.05,.9,v));
-		float cl=smoothstep(.45,.75,fbm(vec2(s*.35,zz*.06)+vec2(0.,TIME*.03)));
-		float rays=pow(max(0.,sin(zz*.18+s*.6)),12.)*(1.-v)*.9;
-		float spark=step(.995,h2(floor(vec2(s,zz)*4.)+floor(TIME*4.)));
-		alb=sky*.6;rg=.6;
-		em=mix(sky,vec3(1.),cl)*.85+vec3(1.,.85,.45)*rays+vec3(1.)*spark*1.5;
+		// Himmel: nachtblauer Himmel (dunkel, damit Säulen und Gegner gut sichtbar bleiben), darin goldene Lichtstrahlen,
+		// die längs der Röhre auf dich zuschießen, Heiligenschein-Ringe, die vorbeiziehen, und funkelnde Sterne
+		vec3 sky=mix(vec3(.015,.03,.10),vec3(.06,.10,.28),smoothstep(.0,.9,v));
+		float cl=fbm(vec2(s*.3,z*.05+TIME*.05));
+		sky+=vec3(.10,.14,.30)*smoothstep(.45,.8,cl)*.6;
+		// Strahlen: feste Bahnen rundherum (längs, also auch bei Tempo klar), Lichtpakete rasen darin entlang
+		float lane=pow(max(0.,sin(s*1.25+sin(z*.015)*.6)),28.);
+		float pk=fract((z+TIME*55.)/22.);
+		float pulse=smoothstep(.0,.08,pk)*exp(-pk*4.);
+		float rays=lane*(.12+1.6*pulse);
+		// Heiligenschein-Ringe: kommen dir entgegen, glühen golden
+		float rz=fract((z+TIME*18.)/28.);
+		float ring=ln(abs(rz-.5)*28.,.18)+.4*exp(-pow((rz-.5)*28./1.2,2.));
+		float star=pow(h2(floor(vec2(s,z)*3.)),60.)*(.5+.5*sin(TIME*6.+h2(floor(vec2(s,z)*3.)+3.)*30.));
+		alb=sky*.5;rg=.5;
+		em=sky+vec3(1.,.85,.45)*rays+vec3(1.,.8,.4)*ring*(.7+.3*sin(TIME*3.))+vec3(.9,.95,1.)*star*2.+vec3(1.,.9,.6)*boost*lane*.6;
 	}else if(sty==30){
 		// Dämonisch: fast schwarz, glühende Risse wie Adern, die im Herzschlag pulsieren, rote Augen in der
 		// Dunkelheit, die dich anstarren und blinzeln; Bild liegt fast still, damit man es erkennt
@@ -3757,52 +3768,80 @@ void fragment(){
 		alb=band*.5;rg=.4;
 		em=band*.55+dc*shape*1.1*(1.+.3*sin(TIME*3.+hh*6.));
 	}else if(sty==32){
-		// Edel: schwarzer Samt mit goldenem Art-déco-Filigran (Fächerbögen), Diamanten, die im Licht funkeln;
-		// Gold ist metallisch, die Linien leuchten warm – liegt fast still, damit man die Ornamente sieht
-		float zz=z-pz*.9;
-		vec2 c=floor(vec2(s,zz)/vec2(1.8,2.4));vec2 f=fract(vec2(s,zz)/vec2(1.8,2.4));
-		vec2 p=vec2((f.x-.5)*1.8,f.y*2.4);
-		float r=length(p);
-		float fan=0.;
-		for(int i=1;i<4;i++){fan=max(fan,ln(abs(r-float(i)*.55),.03));}
-		float ang=atan(p.x,p.y);
-		fan=max(fan,ln(abs(fract(ang*2.5/3.1416)-.5)*r*.8,.02)*step(r,1.65));
-		fan*=step(p.y,2.4);
-		float frame=max(ln(abs(f.x-.5)*1.8-.88,.02),ln(abs(f.y-.0)*2.4,.025));
-		vec2 dc=floor(vec2(s,zz)*2.5);
-		float gl=pow(h2(dc+floor(TIME*2.+h2(dc)*7.)),40.)*step(.85,h2(dc+9.));
-		float gold=max(fan,frame);
-		alb=mix(vec3(.01,.008,.012),vec3(1.,.75,.3),gold);mt=mix(.2,1.,gold);rg=mix(.6,.25,gold);
-		em=vec3(1.,.72,.3)*gold*.55+vec3(.8,.9,1.)*gl*4.+vec3(.03,.02,.04);
+		// Edel: schwarzer Samt, goldenes Rauten-Gitter (Art déco), in jeder Raute ein geschliffener Diamant.
+		// Ein Glanzlicht wandert über das Gold, die Diamanten blitzen mit Sternfunkeln und Regenbogen-Feuer
+		float zz=z-pz*.55;
+		vec2 q=vec2(s,zz)/vec2(2.2,4.4);
+		vec2 qr=vec2(q.x+q.y,q.x-q.y);                  // um 45° gedreht: Rauten
+		vec2 c=floor(qr);vec2 f=fract(qr)-.5;
+		float lat=max(ln(.5-abs(f.x),.035),ln(.5-abs(f.y),.035));
+		float lat2=max(ln(abs(.5-abs(f.x))-.09,.012),ln(abs(.5-abs(f.y))-.09,.012));
+		float dm=abs(f.x)+abs(f.y);
+		float dia=1.-smoothstep(.27,.29,dm);
+		float facet=dia*(.55+.45*sin(atan(f.y,f.x)*4.+TIME*1.5+h2(c)*6.));
+		vec3 fire=.6+.4*cos(6.2832*(h2(c)+TIME*.15+atan(f.y,f.x)*.16+vec3(0.,.33,.67)));
+		float tw=step(.82,h2(c+floor(TIME*2.5+h2(c+4.)*3.)));
+		float sp=tw*(ln(abs(f.x),.008)*smoothstep(.45,.0,abs(f.y))+ln(abs(f.y),.008)*smoothstep(.45,.0,abs(f.x))+exp(-dm*dm*90.)*2.);
+		float sweep=exp(-pow((fract((z-TIME*22.)/36.)-.5)*36./3.,2.));
+		float gold=max(lat,lat2*.8);
+		vec3 gc=vec3(1.,.74,.28);
+		alb=mix(vec3(.008,.006,.01),gc,gold);mt=mix(.1,1.,gold);rg=mix(.7,.22,gold);
+		em=gc*gold*(.35+1.2*sweep)+mix(vec3(.75,.85,1.),fire,.5)*facet*(.25+.5*sweep)+vec3(1.)*sp*2.2+vec3(.03,.02,.04);
 	}else if(sty==33){
-		// Quader: die ganze Röhre besteht aus langen Blöcken (in Fahrtrichtung gestreckt, damit man sie bei Tempo
-		// erkennt), versetzt wie Mauerwerk. Jeder atmet in seinem eigenen Rhythmus raus und rein – sichtbar an
-		// Licht und Schatten der Seitenflächen. Boost schickt eine Welle nach vorne, ein Abschuss lässt alle zucken
-		float cw=1.5;float cl=9.;
-		float row=floor(s/cw);
-		float zo=z+step(.5,fract(row*.5))*cl*.5;
-		vec2 c=vec2(row,floor(zo/cl));
-		vec2 f=vec2(fract(s/cw),fract(zo/cl));
-		vec2 p=(f-.5)*vec2(cw,cl);
-		float r1=h2(c);float r2=h2(c+5.3);
-		float h=.5+.5*sin(TIME*(.7+r1*1.6)+r2*6.2832);
-		float wz=pz+mod(TIME*45.,90.);
-		h=clamp(h+boost*1.2*exp(-pow((c.y*cl+cl*.5-wz)/9.,2.)),0.,1.);
-		h*=1.-kill*.85;
-		vec2 ex=vec2(cw,cl)*.5-abs(p);
-		float gap=.05;
-		float bw=.06+.3*h;
-		float bz=bw*3.;
-		vec3 base=mix(vec3(.05,.08,.16),vec3(.35,.8,1.),h);
-		vec3 col=base;
-		float face=1.;
-		if(ex.x<gap||ex.y<gap*3.){col=vec3(.0);face=0.;}
-		else if(ex.x<gap+bw){col=base*(p.x<0.?1.5:.25);face=.5;}
-		else if(ex.y<gap*3.+bz){col=base*(p.y<0.?1.9:.3);face=.5;}
-		// Kante der Stirnfläche leuchtet leicht – je weiter draußen, desto heller
-		float rim=face>.9?(1.-smoothstep(0.,.06,min(ex.x-gap-bw,(ex.y-gap*3.-bz)/3.))):0.;
-		alb=col*.4;rg=.35;mt=.3;
-		em=col*.75+vec3(.6,.95,1.)*rim*(.3+.9*h)+vec3(1.,.4,.2)*kill*face*.4;
+		// Basalt: hinter den echten 3D-Säulen (eigene Körper) – dunkler Stein, in den Fugen glüht Lava
+		float n=fbm(vec2(s*1.3,z*.5));
+		float crack=1.-smoothstep(.0,.05,abs(n-.5));
+		float puls=.6+.4*sin(TIME*1.7+z*.05);
+		alb=vec3(.02,.018,.02);rg=.8;
+		em=vec3(1.,.3,.04)*(crack*puls*.9+.12)+vec3(1.,.4,.1)*kill*.5;
+	}else if(sty==34){
+		// Hypnose: „rotierende Schlangen“ (Kitaoka) – Ringe aus Elementen in der Helligkeitsfolge
+		// Schwarz → Blau → Weiß → Gelb. Das Bild steht fast still, trotzdem scheinen die Ringe sich zu drehen,
+		// abwechselnd links- und rechtsherum (das Auge erzeugt die Bewegung selbst)
+		float zz=z-pz*.93;
+		float rh=1.25;
+		float row=floor(zz/rh);
+		float fy=fract(zz/rh)-.5;
+		float u=s/2.6+row*.37;
+		float dir=mod(row,2.)<1.?1.:-1.;
+		float el=u*4.;
+		float idx=mod(floor(el),4.);
+		if(dir<0.)idx=3.-idx;
+		vec3 c0=vec3(0.);
+		if(idx<.5)c0=vec3(.0,.0,.0);else if(idx<1.5)c0=vec3(.05,.15,.95);else if(idx<2.5)c0=vec3(1.);else c0=vec3(1.,.85,.05);
+		// jedes Element ein abgerundeter Baustein, dazwischen grünliche Fuge
+		float ex=abs(fract(el)-.5);
+		float shp=1.-smoothstep(.40,.46,length(vec2(ex,fy*.9)));
+		vec3 bgc=vec3(.05,.45,.15);
+		vec3 col=mix(bgc*.5,c0,shp);
+		alb=col*.4;rg=.6;
+		em=col*(.85+.25*boost);
+	}else if(sty==35){
+		// Spirale: leuchtende Schraubenbänder winden sich um dich und drehen sich – die Röhre scheint zu rotieren
+		// und zieht dich hinein; bei Boost dreht sie schneller
+		float rot=TIME*(2.2+3.*boost);
+		float ph=s*1.1+z*.22-rot;
+		float b1=.5+.5*sin(ph);
+		float band=smoothstep(.72,.97,b1);
+		float edge=ln(abs(b1-.75),.04);
+		float ph2=s*1.1-z*.11+rot*.6;
+		float b2=smoothstep(.85,.98,.5+.5*sin(ph2*2.));
+		vec3 ca=vec3(1.,.15,.75);vec3 cb=vec3(.1,.9,1.);
+		alb=vec3(.01);rg=.5;
+		em=ca*band*.6+vec3(1.,.7,.95)*edge*1.1+cb*b2*.55;
+	}else if(sty==36){
+		// Tiefe: reines Rot und Blau auf Schwarz – das Auge sieht sie auf verschiedenen Ebenen schweben
+		// (Rot springt nach vorn, Blau liegt dahinter); große rote Ringe und blaue Punkte, die sanft pulsieren
+		float zz=z-pz*.6;
+		vec2 c=floor(vec2(s,zz)/vec2(1.6,2.4));vec2 f=(fract(vec2(s,zz)/vec2(1.6,2.4))-.5)*vec2(1.6,2.4);
+		float chk=mod(c.x+c.y,2.);
+		float r=length(f);
+		float pul=.5+.5*sin(TIME*2.+h2(c)*6.2832);
+		float red=chk<1.?(ln(abs(r-.52),.07)+(1.-smoothstep(.16,.2,r))*.9):0.;
+		float blu=chk>=1.?(1.-smoothstep(.3+.08*pul,.34+.08*pul,r)):0.;
+		float bl2=ln(abs(r-.62),.02)*step(1.,chk);
+		alb=vec3(0.);rg=.6;
+		em=vec3(1.,.0,.0)*red*(.8+.4*pul)+vec3(.0,.12,1.)*(blu*.9+bl2*.6);
 	}else if(sty==18){
 		// LED 2: große runde LEDs in Bernstein bis Pink; von Punkten vor dir laufen Kreiswellen über die Röhre,
 		// die Farbe wandert mit; dazu ein heller Lauf-Schriftbalken oben
@@ -3955,6 +3994,122 @@ func _neo(k: float) -> Color:
 # ---------------------------------------------------------------- Geometrie-Helfer (alles in einer Runde, z 20…720)
 var sts = {}
 var st_z = 20.0   # Streckenstelle des gerade gebauten Teils
+# tubeOut-Tunnel „Basalt“: echte 3D-Säulen (quadratisch, dunkel), die einzeln aus der Wand fahren und zurück
+var basalt_pts = {}   # Abschnitt → [[Transform3D, Custom-Farbe], …]
+var basalt_mat: ShaderMaterial
+const BAS_SP = 0.72   # Raster der Säulen (m)
+const BAS_W = 0.6     # Kantenlänge einer Säule
+const BAS_D = 1.6     # Länge (steckt zum größten Teil in der Wand)
+
+
+func _basalt_collect(tu: Array, am0: float) -> void:
+	var rng = RandomNumberGenerator.new()
+	rng.seed = int(tu[0] * 13.0) + 7
+	var z: float = float(tu[0]) + 0.4
+	while z < float(tu[1]) - 0.3:
+		var f = T.frame(z)
+		var R = T.TW + 0.25
+		var am = am0
+		if T.C:
+			R = T.TW * T.cwidth(z) + 0.25
+			am = acos(maxf(-1.0, -0.56 / R))
+		var amax = am * 0.86   # unten an der Fahrbahn frei lassen – die Säulen kommen dir nicht in die Spur
+		var n_a = int(floor(2.0 * amax * R / BAS_SP))
+		var row = int(round(z / BAS_SP))
+		var ci = clampi(int(floor((z - 20.0) / CHUNK)), 0, int(T.LAP / CHUNK) - 1)
+		if not basalt_pts.has(ci):
+			basalt_pts[ci] = []
+		for k in range(n_a):
+			var ph = -amax + (k + 0.5 + 0.5 * float(row % 2)) * (2.0 * amax / float(n_a))
+			if ph > amax:
+				continue
+			var out: Vector3 = f.rr * sin(ph) + f.uu * cos(ph)
+			var p: Vector3 = f.c + f.uu * 0.4 + out * R
+			var yy: Vector3 = -out
+			var zz: Vector3 = (f.fw - yy * f.fw.dot(yy)).normalized()
+			var xx: Vector3 = yy.cross(zz)
+			var xf = Transform3D(Basis(xx, yy, zz), p - yy * (BAS_D * 0.5 + 0.02))
+			basalt_pts[ci].append([xf, Color(rng.randf(), rng.randf(), z, absf(ph) / am)])
+		z += BAS_SP
+
+
+func _basalt_make(n: Node3D) -> void:
+	if basalt_pts.is_empty():
+		return
+	if basalt_mat == null:
+		basalt_mat = _shader_mat(BASALT_SH)
+	var bm = BoxMesh.new()
+	bm.size = Vector3(BAS_W, BAS_D, BAS_W)
+	for ci in basalt_pts.keys():
+		var arr: Array = basalt_pts[ci]
+		if arr.is_empty():
+			continue
+		var mm = MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_custom_data = true
+		mm.mesh = bm
+		mm.instance_count = arr.size()
+		for k in range(arr.size()):
+			mm.set_instance_transform(k, arr[k][0])
+			mm.set_instance_custom_data(k, arr[k][1])
+		var mi = MultiMeshInstance3D.new()
+		mi.multimesh = mm
+		mi.material_override = basalt_mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.extra_cull_margin = 1.0
+		n.add_child(mi)
+	basalt_pts = {}
+
+
+const BASALT_SH = """
+shader_type spatial;
+render_mode cull_back;
+uniform float boost = 0.;uniform float kill = 0.;uniform float pz = 0.;
+varying vec3 lp;
+varying float ext;
+varying float hh;
+void vertex(){
+	lp=VERTEX;
+	float r1=INSTANCE_CUSTOM.r;float r2=INSTANCE_CUSTOM.g;float zc=INSTANCE_CUSTOM.b;
+	// jede Säule atmet in eigenem Takt; Boost schickt eine Welle vor dir her nach draußen, ein Abschuss lässt alle zurückzucken
+	float h=.5+.5*sin(TIME*(.55+r1*1.5)+r2*6.2832);
+	h=h*h*(3.-2.*h);
+	float wz=pz+mod(TIME*40.,80.);
+	h=clamp(h+boost*1.3*exp(-pow((zc-wz)/7.,2.)),0.,1.);
+	h*=1.-kill*.9;
+	hh=h;
+	ext=.04+.62*h;
+	VERTEX.y+=ext;
+}
+float hs(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5);}
+void fragment(){
+	float half_d=.8;
+	float half_w=.3;
+	float wall=half_d-ext;                       // ab hier (lokal) steckt die Säule in der Wand
+	float top=step(half_d-.002,lp.y);
+	vec3 lava=vec3(1.,.32,.05);
+	float n=hs(floor(lp.xz*40.)+floor(lp.y*40.));
+	vec3 alb=vec3(.035,.033,.037)*(.8+.4*n);
+	vec3 em=vec3(0.);
+	if(top>.5){
+		// Stirnfläche: dunkler Stein, die Kante glüht – je weiter die Säule draußen ist, desto heißer
+		float e=max(abs(lp.x),abs(lp.z));
+		float rim=smoothstep(half_w-.06,half_w-.01,e);
+		em=mix(lava,vec3(1.,.75,.35),hh)*rim*(.25+1.6*hh*hh)+lava*.04*hh;
+	}else{
+		// Seitenflächen: am Fuß glüht die Lava aus der Fuge, nach oben dunkler
+		float up=clamp((lp.y-wall)/max(.001,ext),0.,1.);
+		em=lava*exp(-up*5.)*(.35+.8*hh)+lava*.6*kill*(1.-up);
+	}
+	// weit hinten nur noch weich glühen, sonst flimmern die feinen Kanten
+	float dist=length(VERTEX);
+	em*=mix(.35,1.,smoothstep(45.,12.,dist));
+	ALBEDO=alb;ROUGHNESS=.8;METALLIC=0.;SPECULAR=.2;
+	EMISSION=em;
+}
+"""
+
+
 const CHUNK = 50.0   # Runde in Abschnitte zerlegt: gezeichnet wird nur, was die Kamera sieht
 
 
@@ -4646,13 +4801,14 @@ void fragment(){
 			continue   # in der Röhre keine Ringe
 		_ring("ringC" if int(floor(zr / 150.0)) % 2 == 0 else "ringM", float(zr), TW + 0.55, 0.95, 0.065)
 	# Tunnel: Röhre innen, leuchtende Ringe, Deckenband
+	basalt_pts = {}
 	for tu in T.tuns():   # Dschungel: ein dunkler Erdtunnel in der Steilkurve
 		var tsty = int(tu[2]) if (T.C and tu.size() > 2) else 0
 		if tsty == 1:
 			_flat_tunnel(tu)   # eigene Strecke: Flachtunnel
 			continue
 		var tmat = "tdark" if tsty == 2 else "tube"   # Dunkeltunnel: lichtschluckendes Schwarz
-		if tsty >= 3 and tsty <= 33:
+		if tsty >= 3 and tsty <= 36:
 			tmat = "tsty%d" % tsty   # tubeOut-Themen: Labor, Puls, Industrie, Waben, Raster (Muster im Shader)
 		var R = TW + 0.25
 		var am = acos(maxf(-1.0, -0.56 / R))
@@ -4695,6 +4851,8 @@ void fragment(){
 		if tsty == 2:
 			_graffiti(tu, R, am)
 			continue
+		if tsty == 33:
+			_basalt_collect(tu, am)
 		if tsty >= 3:
 			continue   # Themen-Tunnel bringen ihr Licht im Shader mit – keine Ringe und Leisten
 		var zt: float = tu[0] + 1.0 if not _jungle() else 9999.0   # Erdtunnel: keine Leuchtringe
@@ -4820,7 +4978,7 @@ void fragment(){
 	td.metallic_specular = 0.0
 	td.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mats["tdark"] = td
-	for ks in range(3, 34):
+	for ks in range(3, 37):
 		var tsm = _shader_mat(TSTY_SH)
 		tsm.set_shader_parameter("sty", ks)
 		mats["tsty%d" % ks] = tsm
@@ -4923,6 +5081,8 @@ void fragment(){vec3 c=texture(tx,vec2(UV.y*2.,UV.x)).rgb;ALBEDO=mix(c,vec3(dot(
 				orb.position = om.position
 				n.add_child(orb)
 			lights_nodes.append(om)
+		if i == 0:
+			_basalt_make(n)
 		add_child(n)
 		# Lichtsäulen über den Waffenfeldern (schon von Weitem zu sehen)
 		if beam_mat == null:
@@ -8449,12 +8609,20 @@ func _collide(dt: float) -> void:
 			if ox / COL_W < oz / COL_L:
 				# Seite an Seite
 				var push = ox * 0.5 + 0.01
-				a.lat = clampf(a.lat - sl * push, -T.TW + 0.25, T.TW - 0.25)
-				b.lat = clampf(b.lat + sl * push, -T.TW + 0.25, T.TW - 0.25)
-				a.vpsi -= sl * 0.06
-				b.vpsi += sl * 0.06
-				a.spd *= exp(-0.35 * dt)
-				b.spd *= exp(-0.35 * dt)
+				var fa = 0.5   # Anteil, um den a ausweicht (b weicht um den Rest aus)
+				if T.TUBE:
+					# tubeOut (John): wer stärker in den anderen hineinlenkt, drückt ihn weg und bleibt selbst in seiner Spur
+					var wa = maxf(0.0, sl * float(a.vpsi))
+					var wb = maxf(0.0, -sl * float(b.vpsi))
+					fa = clampf(0.5 + (wb - wa) * 6.0, 0.1, 0.9)
+				a.lat = clampf(a.lat - sl * push * 2.0 * fa, -T.TW + 0.25, T.TW - 0.25)
+				b.lat = clampf(b.lat + sl * push * 2.0 * (1.0 - fa), -T.TW + 0.25, T.TW - 0.25)
+				a.vpsi -= sl * 0.12 * fa
+				b.vpsi += sl * 0.12 * (1.0 - fa)
+				if not (T.TUBE and a.idx == 0):
+					a.spd *= exp(-0.35 * dt)
+				if not (T.TUBE and b.idx == 0):
+					b.spd *= exp(-0.35 * dt)
 				kind = "scrape"
 				rel = absf(a.spd * sin(a.vpsi) - b.spd * sin(b.vpsi))
 			else:
@@ -8465,7 +8633,8 @@ func _collide(dt: float) -> void:
 				rel = back.spd - front.spd
 				back.z = front.z - COL_L + 0.01
 				if rel > 0.0:
-					back.spd = front.spd - rel * 0.25
+					if not (T.TUBE and back.idx == 0):   # tubeOut: dich bremst nichts – auch nicht das Auffahren
+						back.spd = front.spd - rel * 0.25
 					front.spd += rel * 0.3
 				back.lat = clampf(back.lat - sl * 0.05 * (1.0 if a_back else -1.0), -T.TW + 0.25, T.TW - 0.25)
 				kind = "bump"
@@ -12935,8 +13104,55 @@ func _lbl(txt: String, sz: int) -> Label:
 	return l
 
 
+var photo_warned = false
+# tubeOut: Warnhinweis zu Lichtblitzen beim ersten Menü nach dem Start – Tippen oder 7 s, dann blendet er aus
+func _photo_warn() -> void:
+	photo_warned = true
+	if (_ev("SHOTPATH") != "" or _ev("NOWARN") != "" or OS.get_cmdline_user_args().size() > 0) and _ev("WARNTEST") == "":
+		return
+	var cl = CanvasLayer.new()
+	cl.layer = 60
+	add_child(cl)
+	var bg = ColorRect.new()
+	bg.color = Color(0.0, 0.0, 0.0, 0.985)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_STOP
+	cl.add_child(bg)
+	var vb = VBoxContainer.new()
+	vb.set_anchors_preset(Control.PRESET_FULL_RECT)
+	vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.add_theme_constant_override("separation", 28)
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bg.add_child(vb)
+	var h = _lbl("⚠  PHOTOSENSITIVITY WARNING", 40)
+	h.add_theme_color_override("font_color", Color(1.0, 0.75, 0.3))
+	vb.add_child(h)
+	var tx = _lbl("tubeOut contains flashing lights, fast moving patterns\nand optical illusions.\n\nA very small number of people may experience\nseizures when exposed to such effects – even without\nany history of epilepsy.\n\nIf you or anyone in your family has epilepsy,\nconsult a doctor before playing.\nStop playing immediately if you feel dizzy,\nnotice twitching or altered vision.", 26)
+	tx.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tx.custom_minimum_size = Vector2(620, 0)
+	tx.add_theme_color_override("font_color", Color(0.9, 0.92, 0.95))
+	vb.add_child(tx)
+	var tp = _lbl("Tap to continue", 26)
+	tp.modulate = Color(1, 1, 1, 0.55)
+	vb.add_child(tp)
+	var gone = [false]
+	var close = func():
+		if gone[0]:
+			return
+		gone[0] = true
+		var tw = create_tween()
+		tw.tween_property(bg, "modulate:a", 0.0, 0.5)
+		tw.tween_callback(cl.queue_free)
+	bg.gui_input.connect(func(ev):
+		if (ev is InputEventMouseButton or ev is InputEventScreenTouch) and ev.pressed:
+			close.call())
+	get_tree().create_timer(7.0).timeout.connect(close)
+
+
 func _menu() -> void:
 	_skip_clear()
+	if T.TUBE and not photo_warned:
+		_photo_warn()
 	var cl = CanvasLayer.new()
 	cl.layer = 5
 	add_child(cl)
@@ -13395,6 +13611,16 @@ func _menu() -> void:
 			_save_cfg()
 			bem.text = "EMP weapon: " + ("On" if int(cfg.emp) == 1 else "Off"))
 		sp.add_child(bem)
+		for opt in [["vtg", "Boost vertigo zoom"], ["shep", "Boost rising tone"]]:
+			var ok: String = opt[0]
+			var on: String = opt[1]
+			var bo = _btn(on + ": " + ("On" if int(cfg.get(ok, 1)) == 1 else "Off"))
+			bo.add_theme_font_size_override("font_size", 30)
+			bo.pressed.connect(func():
+				cfg[ok] = 1 - int(cfg.get(ok, 1))
+				_save_cfg()
+				bo.text = on + ": " + ("On" if int(cfg[ok]) == 1 else "Off"))
+			sp.add_child(bo)
 	var btm = _btn("Test: Mega homing always: " + ("On" if int(cfg.get("tmega", 0)) == 1 else "Off"))
 	btm.add_theme_font_size_override("font_size", 30)
 	btm.pressed.connect(func():
@@ -15446,6 +15672,15 @@ func _impact(o: Dictionary, lx: float, lz: float, ly: float, fl: float, ff: floa
 	if o.shield > 0.0:
 		kp *= 0.3   # Schild fängt das meiste ab, keine Wunde
 		wound = false
+	if T.TUBE and o.idx == 0:
+		# tubeOut (John): dich wirft ein Treffer nicht aus der Spur – kein Seitenstoß, kein Verreißen, nur das Bild zittert kurz
+		shake = maxf(shake, clampf(0.35 * kp, 0.2, 0.6))
+		if wound and float(fx.rak.get("wound", 1.0)) > 0.01:
+			_wound(o, lx, lz, ly, k)
+			_hit_shards(o, lx, lz, ly, k)
+			if int(o.get("chips", 0)) < 3 and (kp >= 1.0 or randf() < 0.45):
+				_hull_chip(o, lx, lz, ly, k)
+		return
 	# Seitenstoß (m/s): versetzt das Schiff, klingt in einer halben Sekunde ab
 	o.kl = clampf(float(o.get("kl", 0.0)) + (fn.x * 9.0 + signf(-lx + 0.001) * 3.0) * kp, -14.0, 14.0)
 	# kurz kaum steuerbar: das Schiff wird wirklich aus der Bahn geworfen
@@ -21997,10 +22232,67 @@ func _lap_pos(z: float) -> void:
 			laps[i].position = p
 
 
+# tubeOut: Shepard-Ton beim Boost – ein Klang, der scheinbar endlos steigt (mehrere Oktaven gleichzeitig, oben blendet
+# einer aus, unten kommt leise einer dazu). Liegt leise unter der Musik, nur solange Boost/Turbo läuft
+var shep_p: AudioStreamPlayer
+var shep_v = 0.0
+# Vertigo beim Boost-Start: Sichtfeld reißt auf, die Kamera rückt gleichzeitig nach, das Schiff bleibt gleich groß –
+# die Röhre dahinter scheint sich zu dehnen
+var vtg_t = -1.0
+var vtg_prev = 0.0
+
+
+func _shep_tick(dt: float) -> void:
+	var g = ships[0] if not ships.is_empty() else null
+	var want = 0.0
+	if T.TUBE and state == "race" and g != null and not g.out and int(cfg.get("shep", 1)) == 1:
+		want = clampf(float(g.boost), 0.0, 1.0)
+		if float(g.get("turbo", 0.0)) > 0.0:
+			want = 1.0
+	shep_v = move_toward(shep_v, want, dt * (2.5 if want > shep_v else 1.2))
+	if shep_v <= 0.001:
+		if shep_p != null and shep_p.playing:
+			shep_p.stop()
+		return
+	if shep_p == null:
+		var st = load("res://sfx/shepard.wav")
+		if st == null:
+			return
+		st = st.duplicate()
+		(st as AudioStreamWAV).loop_mode = AudioStreamWAV.LOOP_FORWARD
+		(st as AudioStreamWAV).loop_begin = 0
+		(st as AudioStreamWAV).loop_end = int(round((st as AudioStreamWAV).get_length() * (st as AudioStreamWAV).mix_rate))
+		shep_p = AudioStreamPlayer.new()
+		shep_p.stream = st
+		shep_p.bus = "Game"
+		add_child(shep_p)
+	if not shep_p.playing:
+		shep_p.play()
+	shep_p.volume_db = linear_to_db(shep_v * 0.5)
+
+
+func _vertigo(g: Dictionary, dt: float) -> float:
+	if not T.TUBE or state != "race" or not mc.is_empty() or not kc.is_empty():
+		vtg_t = -1.0
+		return 0.0
+	var bnow = float(g.boost) + (1.0 if float(g.get("turbo", 0.0)) > 0.0 else 0.0)
+	if bnow > vtg_prev + 0.3 and vtg_t < 0.0:
+		vtg_t = 0.0
+	vtg_prev = bnow
+	if vtg_t < 0.0:
+		return 0.0
+	vtg_t += dt
+	if vtg_t > 1.9:
+		vtg_t = -1.0
+		return 0.0
+	return smoothstep(0.0, 0.22, vtg_t) * (1.0 - smoothstep(0.55, 1.9, vtg_t))
+
+
 func _process(delta: float) -> void:
 	var dt = minf(delta, 0.05)
 	if T.TUBE:
 		_tsty_tick(dt)
+		_shep_tick(dt)
 	# Blitz und Explosions-Helligkeit klingen in JEDEM Zustand ab (vorher nur in einzelnen Kameras –
 	# beim Rennende blieb das Bild sonst überstrahlt hängen, bis in die Siegerfeier)
 	_flash_fade(dt * 2.2)
@@ -27081,6 +27373,15 @@ func _camera_main(dt: float) -> void:
 	cam.look_at(ta, uc)
 	# Sichtfeld weitet sich mit dem Tempo: Stand 52°, normale Fahrt ~57°, Boost bis ~74°
 	cam.fov = 52.0 * minf(1.42, 1.0 + 0.1 * minf(1.5, g.boost) + 0.3 * post_spd)
+	var vk = _vertigo(g, dt) * float(cfg.get("vtg", 1))
+	if vk > 0.001:
+		# Dolly-Zoom: Sichtfeld weiter, Kamera im gleichen Verhältnis näher ans Schiff – das Schiff bleibt gleich groß
+		var f0 = cam.fov
+		var f1 = minf(f0 * (1.0 + 0.38 * vk), 112.0)
+		var ratio = tan(deg_to_rad(f0) * 0.5) / tan(deg_to_rad(f1) * 0.5)
+		cam.global_position = S0 + (ro - S0) * ratio
+		cam.look_at(ta, uc)
+		cam.fov = f1
 	# Einfedern: kurzer Ruck im Sichtfeld (zieht sich zusammen, als würde man in den Sitz gedrückt)
 	cam_fk = maxf(0.0, cam_fk - dt * 0.5)
 	cam.fov *= 1.0 - cam_fk
@@ -31217,7 +31518,7 @@ func _cust_dust(dust: float, city: bool) -> void:
 
 # Bebenwelle auf eigenen Strecken: Fahrbahn-Shader nehmen die Streckenstelle aus UV2 statt aus der Welt-Position
 func _cust_quake_on() -> void:
-	for m in [mats.get("road"), mats.get("pipe"), road_wet] + range(3, 34).map(func(k): return mats.get("tsty%d" % k)):
+	for m in [mats.get("road"), mats.get("pipe"), road_wet] + range(3, 37).map(func(k): return mats.get("tsty%d" % k)):
 		if m is ShaderMaterial:
 			(m as ShaderMaterial).set_shader_parameter("cq", 1.0)
 	if _ev("CQUAKE") != "":
