@@ -2425,6 +2425,25 @@ func _start_race() -> void:
 	if not bad.is_empty():
 		_say("Erst die rot markierten Überschneidungen lösen")
 		return
+	# Ladeanzeige (John: man tippte und sah nichts) – erst zeichnen lassen, dann speichern und wechseln
+	var cl := CanvasLayer.new()
+	cl.layer = 100
+	add_child(cl)
+	var bg := ColorRect.new()
+	bg.color = Color(0, 0, 0, 0.92)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_STOP
+	cl.add_child(bg)
+	var lb := Label.new()
+	lb.text = "LOADING RACE …"
+	lb.add_theme_font_size_override("font_size", 40)
+	lb.add_theme_color_override("font_color", Color(1, 1, 1, 0.8))
+	lb.set_anchors_preset(Control.PRESET_FULL_RECT)
+	lb.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lb.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	cl.add_child(lb)
+	await get_tree().process_frame
+	await get_tree().process_frame
 	if _save_timer != null:
 		_save_timer.stop()
 	_save_now()

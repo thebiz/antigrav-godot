@@ -14090,7 +14090,7 @@ func _menu() -> void:
 		var hs = HSlider.new()
 		hs.min_value = it[1]
 		hs.max_value = it[2]
-		hs.step = 0.05
+		hs.step = 0.01 if k in ["glow", "neon"] else 0.05   # John: Glow fein einstellen (zwischen 50 und 55)
 		hs.value = float(cfg[k])
 		hs.custom_minimum_size = Vector2(0, 64)
 		hs.add_theme_icon_override("grabber", _dot(40))
