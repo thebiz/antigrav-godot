@@ -3747,7 +3747,7 @@ func _tsty_kill(nm: String) -> void:
 	lb.text = nm.to_upper() + "  ELIMINATED"
 	lb.font_size = 160
 	lb.pixel_size = 0.012
-	lb.modulate = Color(0.3, 1.0, 0.5)
+	lb.modulate = Color(0.75, 0.4, 1.0)
 	lb.outline_size = 0
 	lb.shaded = false
 	lb.double_sided = true
@@ -3827,7 +3827,7 @@ void fragment(){
 		float lt=v-2.;
 		vec3 ac=vec3(.2,1.,.9);
 		if(sty==3)ac=vec3(.1);else if(sty==5)ac=vec3(1.,.75,.1);else if(sty==6)ac=vec3(1.,.5,.12);else if(sty==7||sty==13)ac=vec3(.85,.3,1.);
-		else if(sty==8)ac=vec3(.2,1.,.45);else if(sty==9)ac=vec3(.5,.7,1.);else if(sty==10)ac=vec3(.9);else if(sty==11)ac=vec3(.1,.9,1.);
+		else if(sty==8)ac=vec3(.7,.3,1.);else if(sty==9)ac=vec3(.5,.7,1.);else if(sty==10)ac=vec3(.9);else if(sty==11)ac=vec3(.1,.9,1.);
 		else if(sty==12)ac=vec3(1.,.15,.2);else if(sty==14)ac=vec3(1.,.75,.25);
 		else if(sty==15)ac=vec3(.95);else if(sty==16)ac=vec3(.6,.9,1.);else if(sty==17)ac=vec3(.3,1.,.6);
 		else if(sty==18)ac=vec3(1.,.45,.15);else if(sty==19)ac=vec3(.35,.5,1.);
@@ -3853,16 +3853,16 @@ void fragment(){
 		em+=vec3(1.,.1,.1)*kill*.6;
 		em+=qc*qg*clamp(abs(qh)*1.6,0.,3.);   // Bebenkamm glüht
 	}else if(sty==8){
-		// Datenstrom: Zeichenkolonnen in Grün; das Muster liegt auf zz = z - flow (das Spiel lässt es mal stehen, mal mitfahren)
+		// Datenstrom: Zeichenkolonnen in Lila (John: Grün gefiel nicht); das Muster liegt auf zz = z - flow (das Spiel lässt es mal stehen, mal mitfahren)
 		float zz=z-flow;
 		vec2 cs=vec2(.42,.55);vec2 c=floor(vec2(s,zz)/cs);vec2 f=fract(vec2(s,zz)/cs);
 		float col=h2(vec2(c.x,7.));
 		float head=fract(col*3.7-zz*(.02+col*.03)-TIME*(.25+col*.5));
 		float tr=pow(head,6.);
 		float gl=glyph(c+floor(TIME*(2.+col*6.)*step(.85,h2(c))),f)*step(.08,f.x)*step(.08,f.y)*step(f.x,.92)*step(f.y,.92);
-		alb=vec3(.01,.02,.012);rg=.4;
-		em=vec3(.15,1.,.4)*gl*(.12+1.6*tr)*(1.+1.5*boost)+vec3(.85,1.,.9)*gl*step(.985,head)*2.;
-		em+=vec3(.1,.6,.25)*ln(abs(fract(z/8.)-.5)*8.,.03)*.8;   // feste Fugen fürs Tempo
+		alb=vec3(.015,.008,.02);rg=.4;
+		em=vec3(.7,.25,1.)*gl*(.12+1.6*tr)*(1.+1.5*boost)+vec3(.95,.85,1.)*gl*step(.985,head)*2.;
+		em+=vec3(.45,.15,.7)*ln(abs(fract(z/8.)-.5)*8.,.03)*.8;   // feste Fugen fürs Tempo
 		em=mix(em,vec3(1.,.15,.1)*max(gl,.2)*1.8,kill*.7);
 	}else if(sty==9){
 		// Hyperraum: Lichtstreifen, die mit dem Tempo länger werden
@@ -4466,7 +4466,7 @@ void fragment(){
 # tubeOut (John): Tunnel-Wechsler im Pausenmenü – alle Thementunnel der Strecke sofort auf einen Stil umschalten,
 # lange drücken = Favorit (dieselben ★ wie im Streckeneditor). Bleibt beim Neustart erhalten, „Original“ = wie gebaut
 const TUN_SW = [[3, "Labor", Color(0.95, 0.95, 0.95)], [4, "Puls", Color(0.2, 1.0, 0.9)], [5, "Industrie", Color(1.0, 0.75, 0.1)],
-	[6, "Waben", Color(1.0, 0.55, 0.15)], [7, "Raster", Color(0.75, 0.3, 1.0)], [8, "Datenstrom", Color(0.3, 1.0, 0.5)],
+	[6, "Waben", Color(1.0, 0.55, 0.15)], [7, "Raster", Color(0.75, 0.3, 1.0)], [8, "Datenstrom", Color(0.7, 0.3, 1.0)],
 	[9, "Hyperraum", Color(0.55, 0.7, 1.0)], [10, "Zeichen", Color(0.95, 0.95, 0.95)], [11, "LED 1", Color(0.2, 0.9, 1.0)],
 	[12, "Scanner", Color(1.0, 0.25, 0.3)], [13, "Synthwave", Color(1.0, 0.35, 0.85)], [14, "Platine", Color(1.0, 0.75, 0.3)],
 	[15, "Glitch", Color(0.95, 0.95, 0.95)], [16, "Hologramm", Color(0.6, 0.9, 1.0)], [17, "Equalizer", Color(0.3, 1.0, 0.6)],
@@ -25044,7 +25044,7 @@ func _seek_draw(c: Control) -> void:
 	if dm >= 0.0:
 		var ds = "DIST  %04d m" % int(round(dm))
 		var dw = f.get_string_size(ds, HORIZONTAL_ALIGNMENT_LEFT, -1, 38).x
-		var dp = Vector2((vs.x - dw) * 0.5, bot - 18.0)
+		var dp = Vector2((vs.x - dw) * 0.5, lerpf(top, bot, 0.9))   # John: mittiger, nicht am unteren Rand
 		c.draw_string_outline(f, dp, ds, HORIZONTAL_ALIGNMENT_LEFT, -1, 38, 8, shd)
 		c.draw_string(f, dp, ds, HORIZONTAL_ALIGNMENT_LEFT, -1, 38, red if dm < 60.0 and blink else wht)
 	else:
