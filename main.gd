@@ -3699,6 +3699,8 @@ func _tsty_tick(dt: float) -> void:
 				fgap = minf(fgap, dz3)
 	var chasev = clampf(1.0 - bgap / 30.0, 0.0, 1.0)
 	var gapv = clampf(fgap / 60.0, 0.0, 1.0)
+	if tun_ovr >= 3 and (trk_povr != tun_ovr or (mats.has("tsty3") and int((mats.tsty3 as ShaderMaterial).get_shader_parameter("sty")) != tun_ovr)):
+		_tun_apply()   # nach Neustart/Neubau: Test-Stil wieder anlegen
 	var tlv = float(cfg.neon) / 0.8   # Neon-Regler: 80 % = wie gebaut
 	if basalt_mat != null:
 		basalt_mat.set_shader_parameter("tl", tlv)
@@ -4407,6 +4409,7 @@ func _basalt_make(n: Node3D) -> void:
 		var mi = MultiMeshInstance3D.new()
 		mi.multimesh = mm
 		mi.material_override = basalt_mat
+		mi.set_meta("tprop", true)
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.extra_cull_margin = 1.0
 		n.add_child(mi)
@@ -4460,6 +4463,143 @@ void fragment(){
 	EMISSION=em*tl;
 }
 """
+
+
+# tubeOut (John): Tunnel-Wechsler im Pausenmenü – alle Thementunnel der Strecke sofort auf einen Stil umschalten,
+# lange drücken = Favorit (dieselben ★ wie im Streckeneditor). Bleibt beim Neustart erhalten, „Original“ = wie gebaut
+const TUN_SW = [[3, "Labor", Color(0.95, 0.95, 0.95)], [4, "Puls", Color(0.2, 1.0, 0.9)], [5, "Industrie", Color(1.0, 0.75, 0.1)],
+	[6, "Waben", Color(1.0, 0.55, 0.15)], [7, "Raster", Color(0.75, 0.3, 1.0)], [8, "Datenstrom", Color(0.3, 1.0, 0.5)],
+	[9, "Hyperraum", Color(0.55, 0.7, 1.0)], [10, "Zeichen", Color(0.95, 0.95, 0.95)], [11, "LED 1", Color(0.2, 0.9, 1.0)],
+	[12, "Scanner", Color(1.0, 0.25, 0.3)], [13, "Synthwave", Color(1.0, 0.35, 0.85)], [14, "Platine", Color(1.0, 0.75, 0.3)],
+	[15, "Glitch", Color(0.95, 0.95, 0.95)], [16, "Hologramm", Color(0.6, 0.9, 1.0)], [17, "Equalizer", Color(0.3, 1.0, 0.6)],
+	[18, "LED 2", Color(1.0, 0.45, 0.4)], [19, "LED 3", Color(0.4, 0.6, 1.0)], [20, "Lebendig", Color(0.3, 1.0, 0.5)],
+	[21, "Fake-3D", Color(0.2, 0.9, 1.0)], [22, "Atmend", Color(0.6, 0.45, 1.0)], [23, "Herzschlag", Color(1.0, 0.25, 0.4)],
+	[24, "Spiegel", Color(0.4, 0.9, 1.0)], [25, "Wächter", Color(0.3, 1.0, 0.5)], [26, "Stadion", Color(1.0, 0.8, 0.25)],
+	[27, "Neuronen", Color(0.75, 0.45, 1.0)], [28, "Verfolger", Color(1.0, 0.35, 0.3)], [29, "Himmel", Color(0.6, 0.85, 1.0)],
+	[30, "Dämon", Color(1.0, 0.2, 0.1)], [31, "Happy", Color(1.0, 0.6, 0.9)], [32, "Edel", Color(1.0, 0.8, 0.35)],
+	[33, "Basalt", Color(1.0, 0.4, 0.1)], [34, "Hypnose", Color(1.0, 0.85, 0.1)], [35, "Spirale", Color(1.0, 0.2, 0.8)],
+	[36, "Tiefe", Color(1.0, 0.05, 0.1)], [37, "Rippen", Color(0.15, 0.85, 1.0)], [38, "Laser", Color(1.0, 0.1, 0.12)],
+	[39, "Monolith", Color(1.0, 0.55, 0.2)]]
+const TUN_FAV_PATH = "user://builder/tun_fav.json"
+var tun_ovr = -1
+var trk_n0: Node3D
+var trk_povr = -2   # für welchen Stil die 3D-Teile von trk_n0 gerade gebaut sind
+
+
+func _tun_favs() -> Dictionary:
+	if FileAccess.file_exists(TUN_FAV_PATH):
+		var j = JSON.parse_string(FileAccess.get_file_as_string(TUN_FAV_PATH))
+		if j is Dictionary:
+			return j
+	return {}
+
+
+func _tun_fav_toggle(sty: int) -> void:
+	var fv = _tun_favs()
+	var key = str(sty + 1)   # Streckeneditor zählt Stil + 1
+	if fv.has(key):
+		fv.erase(key)
+	else:
+		fv[key] = true
+	DirAccess.make_dir_recursive_absolute("user://builder")
+	var f = FileAccess.open(TUN_FAV_PATH, FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify(fv))
+		f.close()
+
+
+# Shader-Stil aller Tunnel-Materialien setzen; 3D-Teile (Basalt, Rippen, Laser, Monolith) passend neu bauen
+func _tun_apply() -> void:
+	for k in range(3, 40):
+		var m: ShaderMaterial = mats.get("tsty%d" % k)
+		if m != null:
+			m.set_shader_parameter("sty", tun_ovr if tun_ovr >= 3 else k)
+	if trk_n0 == null or not is_instance_valid(trk_n0) or trk_povr == tun_ovr:
+		return
+	trk_povr = tun_ovr
+	for c in trk_n0.get_children():
+		if c.has_meta("tprop"):
+			c.queue_free()
+	basalt_pts = {}
+	prop_pts = {}
+	for tu in T.tuns():
+		var st = int(tu[2]) if tu.size() > 2 else 0
+		if st < 3:
+			continue
+		if tun_ovr >= 3:
+			st = tun_ovr
+		var am = acos(maxf(-1.0, -0.56 / (T.TW + 0.25)))
+		match st:
+			33: _basalt_collect(tu, am)
+			37: _rib_collect(tu, am)
+			38: _laser_collect(tu, am)
+			39: _mono_collect(tu, am)
+	_basalt_make(trk_n0)
+	_tprops_make(trk_n0)
+
+
+func _tun_sw_ui(bx: VBoxContainer) -> void:
+	var hl = _lbl("TUNNEL TEST", 26)
+	hl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hl.modulate = Color(1, 1, 1, 0.7)
+	bx.add_child(hl)
+	var sc = ScrollContainer.new()
+	sc.custom_minimum_size = Vector2(0, 112)
+	sc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	bx.add_child(sc)
+	var row = HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	sc.add_child(row)
+	var fill = func(): pass
+	fill = func():
+		for c in row.get_children():
+			c.queue_free()
+		var fv = _tun_favs()
+		var lst = [[-1, "Original", Color(0.7, 0.7, 0.75)]]
+		var favs = []
+		var rest = []
+		for t in TUN_SW:
+			if fv.has(str(int(t[0]) + 1)):
+				favs.append(t)
+			else:
+				rest.append(t)
+		lst.append_array(favs)
+		lst.append_array(rest)
+		for t in lst:
+			var sty = int(t[0])
+			var isf = fv.has(str(sty + 1))
+			var b = Button.new()
+			b.text = ("★ " if isf else "") + str(t[1])
+			b.custom_minimum_size = Vector2(150, 96)
+			b.add_theme_font_size_override("font_size", 22)
+			b.mouse_filter = Control.MOUSE_FILTER_PASS
+			var sb = StyleBoxFlat.new()
+			var col: Color = t[2]
+			sb.bg_color = Color(col.r * 0.18, col.g * 0.18, col.b * 0.18, 0.95)
+			sb.border_color = Color(1.0, 0.82, 0.3) if sty == tun_ovr else (Color(1.0, 0.8, 0.3, 0.8) if isf else col)
+			sb.set_border_width_all(6 if sty == tun_ovr else 2)
+			sb.set_corner_radius_all(8)
+			for st in ["normal", "hover", "pressed", "focus"]:
+				b.add_theme_stylebox_override(st, sb)
+			b.add_theme_color_override("font_color", col.lightened(0.3))
+			b.button_down.connect(func():
+				b.set_meta("t0", Time.get_ticks_msec())
+				b.set_meta("s0", sc.scroll_horizontal))
+			b.button_up.connect(func():
+				if absi(sc.scroll_horizontal - int(b.get_meta("s0", sc.scroll_horizontal))) > 14:
+					return   # war ein Wischen
+				var keep = sc.scroll_horizontal
+				if Time.get_ticks_msec() - int(b.get_meta("t0", 0)) > 600:
+					if sty >= 3:
+						_tun_fav_toggle(sty)
+				else:
+					tun_ovr = sty
+					_tun_apply()
+				fill.call()
+				sc.set_deferred("scroll_horizontal", keep))
+			row.add_child(b)
+	fill.call()
 
 
 # tubeOut-Tunnel mit echten 3D-Teilen (wie Basalt): Rippen (Spanten), Monolith (Schuppen-Platten), Laser (Strahlen)
@@ -4573,6 +4713,7 @@ func _tprops_make(n: Node3D) -> void:
 			var mi = MultiMeshInstance3D.new()
 			mi.multimesh = mm
 			mi.material_override = prop_mats[kind]
+			mi.set_meta("tprop", true)
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			mi.extra_cull_margin = 6.0 if kind == "laser" else 1.0
 			n.add_child(mi)
@@ -5645,6 +5786,8 @@ void fragment(){vec3 c=texture(tx,vec2(UV.y*2.,UV.x)).rgb;ALBEDO=mix(c,vec3(dot(
 		if i == 0:
 			_basalt_make(n)
 			_tprops_make(n)
+			trk_n0 = n
+			trk_povr = -1   # gebaut wie in der Strecke gespeichert
 		add_child(n)
 		# Lichtsäulen über den Waffenfeldern (schon von Weitem zu sehen)
 		if beam_mat == null:
@@ -22853,6 +22996,15 @@ func _process(delta: float) -> void:
 		if _ev("CHILLNOW") != "" and state == "race" and race_t > float(_ev("CHILLNOW")) and not chill:
 			state = "done"   # nur zum Testen: Rennen sofort beenden und in den Neon Cruise
 			_chill_begin()
+		if _ev("TUNOVR") != "" and state == "race" and race_t > 1.0 and tun_ovr != int(_ev("TUNOVR")):
+			tun_ovr = int(_ev("TUNOVR"))   # nur zum Testen: Tunnel-Wechsler wie im Pausenmenü
+			_tun_apply()
+		if _ev("PAUSESHOT") != "" and state == "race" and race_t > float(_ev("PAUSESHOT")) and not get_tree().paused:
+			_pause(true)
+			var tmr = get_tree().create_timer(1.0, true)
+			tmr.timeout.connect(func():
+				get_viewport().get_texture().get_image().save_png(_ev("PAUSESHOT_P"))
+				get_tree().quit())
 		if _ev("CHILLSHOT") != "" and chill and chill_t > float(_ev("CHILLSHOT")):
 			get_viewport().get_texture().get_image().save_png(_ev("CHILLSHOT_P"))
 			get_tree().quit()
@@ -30784,8 +30936,8 @@ func _pause(on: bool) -> void:
 	bx.anchor_bottom = 0.5
 	bx.offset_left = -240
 	bx.offset_right = 240
-	bx.offset_top = -420
-	bx.offset_bottom = 420
+	bx.offset_top = -540 if T.TUBE else -420
+	bx.offset_bottom = 540 if T.TUBE else 420
 	bx.add_theme_constant_override("separation", 20)
 	bx.alignment = BoxContainer.ALIGNMENT_CENTER
 	cl.add_child(bx)
@@ -30795,6 +30947,8 @@ func _pause(on: bool) -> void:
 	var b1 = _btn("RESUME", true)
 	b1.pressed.connect(func(): _pause(false))
 	bx.add_child(b1)
+	if T.TUBE and state in ["race", "count"]:
+		_tun_sw_ui(bx)
 	if state in ["race", "count"]:
 		var bpp = _btn("FAHRPHYSIK")
 		bpp.pressed.connect(func():
