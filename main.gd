@@ -3699,8 +3699,6 @@ func _tsty_tick(dt: float) -> void:
 				fgap = minf(fgap, dz3)
 	var chasev = clampf(1.0 - bgap / 30.0, 0.0, 1.0)
 	var gapv = clampf(fgap / 60.0, 0.0, 1.0)
-	if tun_ovr >= 3 and (trk_povr != tun_ovr or (mats.has("tsty3") and int((mats.tsty3 as ShaderMaterial).get_shader_parameter("sty")) != tun_ovr)):
-		_tun_apply()   # nach Neustart/Neubau: Test-Stil wieder anlegen
 	var tlv = float(cfg.neon) / 0.8   # Neon-Regler: 80 % = wie gebaut
 	if basalt_mat != null:
 		basalt_mat.set_shader_parameter("tl", tlv)
@@ -4577,27 +4575,46 @@ func _tun_sw_ui(bx: VBoxContainer) -> void:
 			var sb = StyleBoxFlat.new()
 			var col: Color = t[2]
 			sb.bg_color = Color(col.r * 0.18, col.g * 0.18, col.b * 0.18, 0.95)
-			sb.border_color = Color(1.0, 0.82, 0.3) if sty == tun_ovr else (Color(1.0, 0.8, 0.3, 0.8) if isf else col)
-			sb.set_border_width_all(6 if sty == tun_ovr else 2)
+			sb.border_color = Color(1.0, 0.82, 0.3) if sty == T.TUN_OVR else (Color(1.0, 0.8, 0.3, 0.8) if isf else col)
+			sb.set_border_width_all(6 if sty == T.TUN_OVR else 2)
 			sb.set_corner_radius_all(8)
 			for st in ["normal", "hover", "pressed", "focus"]:
 				b.add_theme_stylebox_override(st, sb)
 			b.add_theme_color_override("font_color", col.lightened(0.3))
+			# lange drücken = Favorit: nur wenn der Finger wirklich 0,6 s auf der Kachel bleibt (Zeitgeber, der beim
+			# Loslassen verfällt) – vorher zählte die Zeitspanne zwischen Drücken und Loslassen, und ein Ruckler beim
+			# Umbauen der Strecke machte aus einem kurzen Tipp einen Favoriten (John)
 			b.button_down.connect(func():
-				b.set_meta("t0", Time.get_ticks_msec())
-				b.set_meta("s0", sc.scroll_horizontal))
+				b.set_meta("s0", sc.scroll_horizontal)
+				b.set_meta("lp", false)
+				var tok = randi()
+				b.set_meta("tok", tok)
+				get_tree().create_timer(0.6, true, false, true).timeout.connect(func():
+					if not is_instance_valid(b) or int(b.get_meta("tok", -1)) != tok or not b.button_pressed:
+						return
+					if absi(sc.scroll_horizontal - int(b.get_meta("s0", 0))) > 14 or sty < 3:
+						return
+					b.set_meta("lp", true)
+					_tun_fav_toggle(sty)
+					hl.text = ("★ %s ist Favorit" if _tun_favs().has(str(sty + 1)) else "%s kein Favorit mehr") % str(t[1])
+					var keep0 = sc.scroll_horizontal
+					fill.call()
+					sc.set_deferred("scroll_horizontal", keep0)))
 			b.button_up.connect(func():
+				b.set_meta("tok", -1)
+				if b.get_meta("lp", false):
+					return
 				if absi(sc.scroll_horizontal - int(b.get_meta("s0", sc.scroll_horizontal))) > 14:
 					return   # war ein Wischen
-				var keep = sc.scroll_horizontal
-				if Time.get_ticks_msec() - int(b.get_meta("t0", 0)) > 600:
-					if sty >= 3:
-						_tun_fav_toggle(sty)
-				else:
-					tun_ovr = sty
-					_tun_apply()
-				fill.call()
-				sc.set_deferred("scroll_horizontal", keep))
+				# John: wechselte bei Normal-/Flach-/Dunkel-Tunneln nicht – jetzt wird die Strecke mit dem gewählten
+				# Tunnel neu gebaut und das Rennen startet neu (so stimmen auch Boden, Form und 3D-Teile)
+				T.TUN_OVR = sty
+				hl.text = "LOADING …"
+				_pause(false)
+				restart = true
+				_reload())
+			b.toggle_mode = false
+			b.action_mode = BaseButton.ACTION_MODE_BUTTON_RELEASE
 			row.add_child(b)
 	fill.call()
 
@@ -22996,9 +23013,6 @@ func _process(delta: float) -> void:
 		if _ev("CHILLNOW") != "" and state == "race" and race_t > float(_ev("CHILLNOW")) and not chill:
 			state = "done"   # nur zum Testen: Rennen sofort beenden und in den Neon Cruise
 			_chill_begin()
-		if _ev("TUNOVR") != "" and state == "race" and race_t > 1.0 and tun_ovr != int(_ev("TUNOVR")):
-			tun_ovr = int(_ev("TUNOVR"))   # nur zum Testen: Tunnel-Wechsler wie im Pausenmenü
-			_tun_apply()
 		if _ev("PAUSESHOT") != "" and state == "race" and race_t > float(_ev("PAUSESHOT")) and not get_tree().paused:
 			_pause(true)
 			var tmr = get_tree().create_timer(1.0, true)
@@ -32008,6 +32022,14 @@ func _custom_load(starter := false) -> bool:
 	T.CB = d.cb
 	T.CW = d.cw
 	T.CTUN = d.tun
+	if _ev("TUNOVR") != "":
+		T.TUN_OVR = int(_ev("TUNOVR"))
+	if T.TUBE and T.TUN_OVR >= 0:
+		# Tunneltest (Pausenmenü): jeder Tunnel der Strecke in diesem Stil – auch Normal/Flach/Dunkel
+		var tl2 = []
+		for tu in T.CTUN:
+			tl2.append([tu[0], tu[1], T.TUN_OVR])
+		T.CTUN = tl2
 	T.CWAT = d.get("wat", [])
 	if _ev("CWATZ") != "":
 		T.CWAT = [float(_ev("CWATZ").split(",")[0]), float(_ev("CWATZ").split(",")[1])]   # Test: Wasser hier

@@ -46,6 +46,7 @@ static var CK := PackedFloat32Array()   # Krümmung (+ = nach links, wie d2px)
 static var CB := PackedFloat32Array()   # Neigung
 static var CW := PackedFloat32Array()   # Breite (1 = normal)
 static var CTUN: Array = []
+static var TUN_OVR := -1   # tubeOut-Tunneltest aus dem Pausenmenü: alle Tunnel der eigenen Strecke in diesem Stil (-1 = wie gebaut)
 const CS := 0.5
 const KCAP := 0.08
 # Neu verlegt (John: „zu langweilig“): große Steilkurve um die Antenne, Beschleunigungstunnel, Sturz über die
