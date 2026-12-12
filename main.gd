@@ -96,6 +96,9 @@ var hp_beep_t = 0.0
 var hp_k = 0.0
 var heal_t = 0.0
 var plus_fx = []       # grüne Plus-Zeichen: [Position, Alter, Größe]
+var regen_t = 0.0      # tubeOut: Heilung, solange du eine Waffe hältst – Zeit bis zum nächsten Heil-Tick
+var regen_g = 0.0      # tubeOut: Energiefeld glüht beim Heil-Tick kurz grün (ohne Bildschirmrand)
+var regen_fx = []      # tubeOut: aufsteigende „+5 %“ am Herz: [Alter, Prozent]
 const FLARE_C = Vector2(782.0, 1318.0)   # Flare-Knopf im unteren Rahmen (Bildpunkte im Rahmenbild)
 const FLARE_R = 58.0
 const STEAM_SH = """
@@ -198,6 +201,7 @@ func _hp_fx(g: Dictionary, racing: bool, dt: float) -> void:
 	else:
 		hp_beep_t = 0.0
 	heal_t = maxf(0.0, heal_t - rdt * 1.4)
+	_regen(g, live, dt, rdt)
 	var lv: ColorRect = hud.lowv
 	lv.visible = hp_k > 0.01 or heal_t > 0.0
 	if lv.visible:
@@ -226,6 +230,82 @@ func _hp_fx(g: Dictionary, racing: bool, dt: float) -> void:
 		pc.draw.connect(_plus_draw)
 
 
+# tubeOut: wer eine Waffe hält, heilt sich – auch unter Beschuss, ohne Pause (John):
+# normale Waffe 5 % alle 3 s · Super 4 % alle 2 s · Mega 5 % alle 2 s (+10 % je Waffenfeld wie gehabt).
+# Feuerst du, ist die Heilung weg – Angriff bringt dafür Energie über Treffer. Nur für dich, die Gegner bleiben wie sie sind
+func _regen_tier(g: Dictionary) -> Array:
+	if str(g.wpn) == "":
+		return []
+	if g.get("mega", false):
+		return [0.05, 2.0, 2.4]   # Menge, Abstand (s), Herzschlag pro Sekunde
+	if g.get("sup", false):
+		return [0.04, 2.0, 1.8]
+	return [0.05, 3.0, 1.2]
+
+
+func _regen(g: Dictionary, live: bool, dt: float, rdt: float) -> void:
+	regen_g = maxf(0.0, regen_g - rdt * 1.6)
+	for e in regen_fx.duplicate():
+		e[0] = float(e[0]) + rdt
+		if float(e[0]) > 1.3:
+			regen_fx.erase(e)
+	if not T.TUBE:
+		return
+	var tr = _regen_tier(g)
+	if not live or tr.is_empty():
+		regen_t = 0.0
+		return
+	regen_t += dt
+	if regen_t < float(tr[1]):
+		return
+	regen_t -= float(tr[1])
+	if float(g.en) >= 1.0:
+		return
+	var before = float(g.en)
+	g.en = minf(1.0, before + float(tr[0]))
+	var pc = int(round((float(g.en) - before) * 100.0))
+	regen_fx.append([0.0, pc])
+	regen_g = 1.0   # nur das Energiefeld glüht kurz grün – der Bildschirmrand bleibt ruhig
+	_snd("heal", -14.0, 1.25)
+	var vs = get_viewport().get_visible_rect().size
+	var kk = vs.x / GA_W
+	for i in range(2):
+		var fx0 = Vector2(randf_range(660.0, 850.0), randf_range(1460.0, 1490.0))
+		plus_fx.append([Vector2(fx0.x * kk, vs.y - (GA_H - fx0.y) * kk), -i * 0.08, randf_range(0.5, 0.75)])
+
+
+# Herz neben ENERGY: grün und pulsierend, solange du heilst (schneller bei Super/Mega), grau ohne Waffe
+func _regen_heart(c: Control, g: Dictionary, t: float) -> void:
+	if not T.TUBE or not state in ["race", "count"]:
+		return
+	var tr = _regen_tier(g)
+	var on = not tr.is_empty() and not g.out
+	var hc = Vector2(772, 1460)
+	var k = 1.0
+	var col = Color(0.5, 0.5, 0.52, 0.7)
+	if on:
+		var ph = fmod(t * float(tr[2]), 1.0)
+		k = 1.0 + 0.28 * exp(-ph * 9.0) + 0.14 * exp(-maxf(0.0, ph - 0.18) * 11.0) * float(ph > 0.18)
+		col = Color(1.0, 0.25, 0.4) if g.get("mega", false) else (Color(1.0, 0.8, 0.3) if g.get("sup", false) else Color(0.35, 1.0, 0.5))
+		for rr in range(3):
+			_heart_poly(c, hc, 14.0 * k * (1.35 + rr * 0.3), Color(col.r, col.g, col.b, 0.12 * (k - 0.9) * (1.0 - rr * 0.3)))
+	_heart_poly(c, hc, 14.0 * k, col)
+	for e in regen_fx:
+		var a = float(e[0])
+		var al = clampf(1.0 - (a - 0.7) / 0.6, 0.0, 1.0)
+		_ga_txt(c, hc + Vector2(0, -30 - a * 70.0), "+%d %%" % int(e[1]), 26, Color(0.4, 1.0, 0.55, al), 1, 4)
+
+
+func _heart_poly(c: Control, p: Vector2, r: float, col: Color) -> void:
+	var pts = PackedVector2Array()
+	for i in range(28):
+		var a = TAU * i / 28.0
+		var x = 16.0 * pow(sin(a), 3.0)
+		var y = 13.0 * cos(a) - 5.0 * cos(2.0 * a) - 2.0 * cos(3.0 * a) - cos(4.0 * a)
+		pts.append(p + Vector2(x, -y - 2.0) * (r / 16.0))
+	c.draw_colored_polygon(pts, col)
+
+
 # jedes Bild: Flares fliegen weiter; außerhalb des Rennens verschwinden Warnrand und Dampf
 func _hp_tick(dt: float) -> void:
 	_flare_update(clampf(dt / maxf(0.03, Engine.time_scale), 0.0, 0.1))
@@ -233,6 +313,8 @@ func _hp_tick(dt: float) -> void:
 		hp_k = 0.0
 		(hud.lowv as Control).visible = false
 		(hud.steam as Control).visible = false
+		regen_fx.clear()
+		regen_t = 0.0
 		if not plus_fx.is_empty():
 			plus_fx.clear()
 			(hud.plus as Control).queue_redraw()
@@ -29214,10 +29296,11 @@ func _ga_draw(c: Control) -> void:
 	# Energie: zehn schräge Segmente
 	var en = clampf(g.en, 0.0, 1.0)
 	var low = en <= 0.25 and not g.out
-	if heal_t > 0.0 and state in ["race", "count"]:
+	if (heal_t > 0.0 or regen_g > 0.0) and state in ["race", "count"]:
 		# Heilen: Energiefeld glüht kurz grün
+		var hk = maxf(heal_t, regen_g * 0.6)
 		for rr in range(4):
-			c.draw_rect(Rect2(600 - rr * 10, 1446 - rr * 8, 300 + rr * 20, 80 + rr * 16), Color(0.2, 1.0, 0.4, (0.32 * heal_t) * (1.0 - rr * 0.22)))
+			c.draw_rect(Rect2(600 - rr * 10, 1446 - rr * 8, 300 + rr * 20, 80 + rr * 16), Color(0.2, 1.0, 0.4, (0.32 * hk) * (1.0 - rr * 0.22)))
 	elif low and state in ["race", "count"]:
 		# wenig Energie: das ganze Energiefeld glüht rot und pulsiert, schneller je leerer
 		var lk = clampf((0.25 - en) / 0.22, 0.0, 1.0)
@@ -29229,6 +29312,7 @@ func _ga_draw(c: Control) -> void:
 	var ec = OR2 if en > 0.5 else (Color(1.0, 0.85, 0.25) if en > 0.25 else Color(1.0, 0.2, 0.15))
 	_ga_txt(c, Vector2(628, 1469), "ENERGY", 20, ec)
 	_ga_txt(c, Vector2(872, 1469), "%d %%" % int(round(en * 100.0)), 20, TXT, 2)
+	_regen_heart(c, g, t)
 	for i in range(10):
 		var x0 = 630.0 + i * 24.0
 		var fl = clampf(en * 10.0 - i, 0.0, 1.0)
