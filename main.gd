@@ -3156,7 +3156,7 @@ func _rset(p: StringName, v) -> void:
 	if mats.has("pipe") and String(p).begins_with("q"):
 		(mats.pipe as ShaderMaterial).set_shader_parameter(p, v)   # Bebenwelle auch in der Röhre
 	if T.TUBE and String(p).begins_with("q"):
-		for k in range(3, 25):   # tubeOut: der Tunnelboden ersetzt die Fahrbahn – die Bebenwelle muss auch dort laufen
+		for k in range(3, 29):   # tubeOut: der Tunnelboden ersetzt die Fahrbahn – die Bebenwelle muss auch dort laufen
 			if mats.has("tsty%d" % k):
 				(mats["tsty%d" % k] as ShaderMaterial).set_shader_parameter(p, v)
 	if road_wet != null and (String(p).begins_with("qz") or String(p).begins_with("qs")):
@@ -3308,7 +3308,19 @@ func _tsty_tick(dt: float) -> void:
 	var bpm = float(gl[0]) if gl.size() > 0 and float(gl[0]) > 40.0 else 125.0
 	var mpos = music_p.get_playback_position() if music_p != null and music_p.playing else ts_t
 	var beatv = fposmod((mpos - (float(gl[1]) if gl.size() > 1 else 0.0)) * bpm / 60.0, 1.0)
-	for k in range(8, 25):
+	# Verfolger-Nähe und Luft nach vorn (für die Rückmelde-Tunnel)
+	var bgap = 99.0
+	var fgap = 99.0
+	for o3 in ships:
+		if o3 != o and not o3.out:
+			var dz3 = float(o3.z) - float(o.z)
+			if dz3 < 0.0:
+				bgap = minf(bgap, -dz3)
+			else:
+				fgap = minf(fgap, dz3)
+	var chasev = clampf(1.0 - bgap / 30.0, 0.0, 1.0)
+	var gapv = clampf(fgap / 60.0, 0.0, 1.0)
+	for k in range(8, 29):
 		var m: ShaderMaterial = mats.get("tsty%d" % k)
 		if m == null:
 			continue
@@ -3322,6 +3334,9 @@ func _tsty_tick(dt: float) -> void:
 			m.set_shader_parameter("beat", beatv)
 			m.set_shader_parameter("plat", clampf(float(o.lat) / maxf(1.0, T.lim(float(o.z))), -1.0, 1.0))
 			m.set_shader_parameter("pcol", Vector3(0.2, 0.9, 1.0))
+			m.set_shader_parameter("place", float(place))
+			m.set_shader_parameter("chase", chasev)
+			m.set_shader_parameter("gapf", gapv)
 
 
 # Abschuss im Themen-Tunnel: Wand blitzt rot auf, und im Datenstrom läuft der Name des Ausgeschalteten über die Wand
@@ -3369,6 +3384,8 @@ uniform int sty = 3;
 uniform float spd = 0.;uniform float flow = 0.;uniform float boost = 0.;uniform float kill = 0.;uniform float pz = 0.;
 // Stimmung (0 ruhig/vorn … 1 eng/hinten), Takt-Phase der Musik 0..1, Spieler-Querlage (-1..1), Spielerfarbe
 uniform float mood = 0.;uniform float beat = 0.;uniform float plat = 0.;uniform vec3 pcol = vec3(.2,.9,1.);
+// Platz im Rennen, Nähe des nächsten Verfolgers (0 weit … 1 dicht dran), Abstand zum Vordermann (0 dicht … 1 weit)
+uniform float place = 1.;uniform float chase = 0.;uniform float gapf = 1.;
 // Bebenwelle wie auf der Fahrbahn – nur der Tunnelboden (UV.y > 1.5) hebt sich und glüht
 uniform float qz=-1000.;uniform float qs=0.;uniform float qz2=-1000.;uniform float qs2=0.;uniform vec3 qc=vec3(1.,.42,.08);uniform float qg=1.;uniform float cq=0.;
 float qw(float d,float s){return s*(1.6*exp(-pow(abs(d/2.6),2.))-.5*exp(-pow(abs((d+6.)/2.6),2.))+.22*exp(-pow(abs((d+12.)/2.4),2.)));}
@@ -3377,6 +3394,21 @@ varying vec3 wp;
 varying float qh;
 void vertex(){wp=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;qh=0.;if(UV.y>1.5){float wz=cq>.5?UV2.x:wp.z;qh=quake(wz);VERTEX+=NORMAL*qh;}
 	else if(sty==22){float zz=abs(UV.x);VERTEX+=NORMAL*(.35+.45*boost)*(.5+.5*sin(TIME*2.2-zz*.08))*smoothstep(.95,.6,UV.y);}}
+// 7-Segment-Ziffer (für die Platzanzeige an der Wand): p in 0..1 × 0..1
+float seg7(int dg,vec2 p){
+	int m=0;
+	if(dg==0)m=119;else if(dg==1)m=36;else if(dg==2)m=93;else if(dg==3)m=109;else if(dg==4)m=46;
+	else if(dg==5)m=107;else if(dg==6)m=123;else if(dg==7)m=37;else if(dg==8)m=127;else m=111;
+	float r=0.;float w=.14;
+	if((m&1)!=0)r=max(r,step(abs(p.y-.92),w*.5)*step(abs(p.x-.5),.32));
+	if((m&2)!=0)r=max(r,step(abs(p.x-.12),w*.5)*step(abs(p.y-.72),.2));
+	if((m&4)!=0)r=max(r,step(abs(p.x-.88),w*.5)*step(abs(p.y-.72),.2));
+	if((m&8)!=0)r=max(r,step(abs(p.y-.5),w*.5)*step(abs(p.x-.5),.32));
+	if((m&16)!=0)r=max(r,step(abs(p.x-.12),w*.5)*step(abs(p.y-.28),.2));
+	if((m&32)!=0)r=max(r,step(abs(p.x-.88),w*.5)*step(abs(p.y-.28),.2));
+	if((m&64)!=0)r=max(r,step(abs(p.y-.08),w*.5)*step(abs(p.x-.5),.32));
+	return r;
+}
 // LED-Punkt wie bei LED 1: weiche runde Diode im Raster
 float led(vec2 p,float cell){vec2 g=fract(p/cell)-.5;return 1.-smoothstep(.18,.27,length(g));}
 float h2(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
@@ -3399,6 +3431,8 @@ void fragment(){
 		else if(sty==18)ac=vec3(1.,.45,.15);else if(sty==19)ac=vec3(.35,.5,1.);
 		else if(sty==20)ac=mix(vec3(.2,1.,.5),vec3(1.,.15,.1),mood);else if(sty==21)ac=vec3(.1,.9,1.);
 		else if(sty==22)ac=vec3(.6,.4,1.);else if(sty==23)ac=vec3(1.,.2,.35);else if(sty==24)ac=pcol;
+		else if(sty==25)ac=mix(vec3(.2,1.,.5),vec3(1.,.15,.1),mood);else if(sty==26)ac=vec3(1.,.8,.2);
+		else if(sty==27)ac=vec3(.7,.4,1.);else if(sty==28)ac=mix(vec3(.2,1.,.5),vec3(1.,.15,.1),chase);
 		alb=(sty==3)?vec3(.8,.81,.83):vec3(.025,.027,.035);rg=.35;mt=.4;
 		float bar=ln(abs(fract(z/4.)-.5)*4.,.06);
 		float lane=max(ln(abs(abs(lt)-.5),.012),ln(abs(abs(lt)-.97),.02));
@@ -3540,6 +3574,61 @@ void fragment(){
 		float bg=step(.992,h2(c+floor(TIME*3.)));
 		alb=vec3(.005);rg=.5;
 		em=d*(pcol*shp*1.6+vec3(1.,.7,.3)*glow*(1.2+boost*2.)+vec3(.08)*bg+vec3(.02,.04,.05));
+	}else if(sty==25){
+		// Wächter: LED-Haut voller kleiner Augen, die sich öffnen, wenn du kommst, und dir alle nachschauen
+		float d=led(vec2(s,z),.22);
+		vec2 c=floor(vec2(s,z)/vec2(1.5,3.));vec2 f=fract(vec2(s,z)/vec2(1.5,3.))-.5;
+		float has=step(.45,h2(c));
+		float dz=(c.y*3.+1.5)-pz;
+		float open=smoothstep(30.,8.,dz)*smoothstep(-25.,-5.,dz);   // öffnen sich vor dir, schließen sich hinter dir
+		float blink=step(.97,fract(TIME*.4+h2(c+2.)));
+		vec2 ef=f*vec2(1.5,3.)/vec2(.65,.38*max(.05,open*(1.-blink)));
+		float lidm=step(length(ef),1.);
+		vec2 look=vec2(plat*.25,clamp(-dz*.02,-.5,.5));
+		float pup=1.-smoothstep(.13,.19,length(f*vec2(1.5,3.)-look*vec2(.65,.38)));
+		vec3 col=mix(vec3(.15,1.,.45),vec3(1.,.12,.08),mood);
+		alb=vec3(.006);rg=.5;
+		em=d*(col*.06+has*lidm*(vec3(.85)*(1.-pup)+col*pup*2.4)*open);
+		em*=1.+kill*2.;
+	}else if(sty==26){
+		// Stadion: die LED-Wand ist das Publikum – eine La-Ola-Welle läuft mit dir, deine Platzierung steht groß
+		// an den Wänden, bei Abschüssen und im Boost tobt die Menge (Lichtgewitter)
+		float d=led(vec2(s,z),.2);
+		vec2 c=floor(vec2(s,z)/.2);
+		float wave=exp(-pow((z-pz-6.)/7.,2.));
+		float crowd=step(.6,h2(c))*(.15+.35*h2(c+floor(TIME*2.)));
+		float storm=step(.9-.4*max(kill,boost),h2(c+floor(TIME*12.)))*max(kill,boost*.7);
+		vec3 cc=mix(vec3(1.,.75,.2),vec3(1.,1.,1.),h2(c+5.));
+		float pl=0.;
+		float dz=fract((z+18.)/50.)*50.;
+		vec2 dp=vec2(dz-5.,s-2.);
+		int pv=int(clamp(place,1.,99.));
+		if(dp.x>0.&&dp.x<6.&&dp.y>0.&&dp.y<3.5){pl=seg7(pv>9?pv/10:pv,vec2(dp.x/3.,dp.y/3.5)*vec2(1.,1.));}
+		if(pv>9&&dp.x>3.2&&dp.x<6.2&&dp.y>0.&&dp.y<3.5){pl=max(pl,seg7(pv-(pv/10)*10,vec2((dp.x-3.2)/3.,dp.y/3.5)));}
+		alb=vec3(.006);rg=.5;
+		em=d*(cc*crowd*(.4+2.2*wave)+vec3(1.)*storm*2.+mix(vec3(.2,1.,.5),vec3(1.,.3,.2),clamp((place-1.)/5.,0.,1.))*pl*2.5);
+	}else if(sty==27){
+		// Neuronen: dunkles Netz aus Leitungen, über das Impulse auf dich zufeuern – je enger das Rennen, desto mehr
+		float d=led(vec2(s,z),.2);
+		vec2 g=vec2(s*1.3,z*.25);
+		float n1=abs(sin(g.x+sin(g.y*1.7)*1.4+h2(floor(g/4.))*6.));
+		float n2=abs(sin(g.x*.7-g.y*1.3+sin(g.x*.5)*2.));
+		float line=max(1.-smoothstep(.0,.12,n1),1.-smoothstep(.0,.1,n2));
+		float rate=1.+mood*3.+boost*2.;
+		float fire=exp(-pow(fract((z-pz)*.02+TIME*.35*rate+h2(floor(g/3.)))*8.-4.,2.));
+		alb=vec3(.006);rg=.5;
+		em=d*(vec3(.25,.15,.5)*line*.35+mix(vec3(.7,.4,1.),vec3(1.,.9,1.),fire)*line*fire*2.5)+vec3(1.,.2,.3)*d*kill*.8;
+	}else if(sty==28){
+		// Verfolger: die Wand zeigt das Rennen um dich – hinter dir glüht sie rot, je dichter einer dran ist,
+		// vor dir grün, je mehr Luft du nach vorn hast; dazwischen läuft ein Lichtband mit dir
+		float d=led(vec2(s,z),.22);
+		float dz=z-pz;
+		float back=smoothstep(2.,-30.,dz)*step(dz,2.)*chase;
+		float fwd=smoothstep(-2.,40.,dz)*step(-2.,dz)*smoothstep(80.,40.,dz)*(1.-gapf*.0)*(.25+.75*gapf);
+		float scan=exp(-pow(fract((dz+TIME*30.)/12.)*12.-6.,2.)/1.5);
+		float me=exp(-dz*dz/6.);
+		alb=vec3(.006);rg=.5;
+		em=d*(vec3(1.,.12,.08)*back*(1.2+.8*sin(TIME*10.*chase))+vec3(.2,1.,.45)*fwd*(.3+scan)+vec3(.5,.8,1.)*me*.8+vec3(.03));
 	}else if(sty==18){
 		// LED 2: große runde LEDs in Bernstein bis Pink; von Punkten vor dir laufen Kreiswellen über die Röhre,
 		// die Farbe wandert mit; dazu ein heller Lauf-Schriftbalken oben
@@ -4389,7 +4478,7 @@ void fragment(){
 			_flat_tunnel(tu)   # eigene Strecke: Flachtunnel
 			continue
 		var tmat = "tdark" if tsty == 2 else "tube"   # Dunkeltunnel: lichtschluckendes Schwarz
-		if tsty >= 3 and tsty <= 24:
+		if tsty >= 3 and tsty <= 28:
 			tmat = "tsty%d" % tsty   # tubeOut-Themen: Labor, Puls, Industrie, Waben, Raster (Muster im Shader)
 		var R = TW + 0.25
 		var am = acos(maxf(-1.0, -0.56 / R))
@@ -4557,7 +4646,7 @@ void fragment(){
 	td.metallic_specular = 0.0
 	td.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mats["tdark"] = td
-	for ks in range(3, 25):
+	for ks in range(3, 29):
 		var tsm = _shader_mat(TSTY_SH)
 		tsm.set_shader_parameter("sty", ks)
 		mats["tsty%d" % ks] = tsm
@@ -30952,7 +31041,7 @@ func _cust_dust(dust: float, city: bool) -> void:
 
 # Bebenwelle auf eigenen Strecken: Fahrbahn-Shader nehmen die Streckenstelle aus UV2 statt aus der Welt-Position
 func _cust_quake_on() -> void:
-	for m in [mats.get("road"), mats.get("pipe"), road_wet] + range(3, 25).map(func(k): return mats.get("tsty%d" % k)):
+	for m in [mats.get("road"), mats.get("pipe"), road_wet] + range(3, 29).map(func(k): return mats.get("tsty%d" % k)):
 		if m is ShaderMaterial:
 			(m as ShaderMaterial).set_shader_parameter("cq", 1.0)
 	if _ev("CQUAKE") != "":
