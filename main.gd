@@ -3699,7 +3699,15 @@ func _tsty_tick(dt: float) -> void:
 				fgap = minf(fgap, dz3)
 	var chasev = clampf(1.0 - bgap / 30.0, 0.0, 1.0)
 	var gapv = clampf(fgap / 60.0, 0.0, 1.0)
+	var tlv = float(cfg.neon) / 0.8   # Neon-Regler: 80 % = wie gebaut
+	if basalt_mat != null:
+		basalt_mat.set_shader_parameter("tl", tlv)
+	for k2 in range(3, 40):
+		var m2: ShaderMaterial = mats.get("tsty%d" % k2)
+		if m2 != null:
+			m2.set_shader_parameter("tl", tlv)
 	for pm in prop_mats.values():
+		(pm as ShaderMaterial).set_shader_parameter("tl", tlv)
 		(pm as ShaderMaterial).set_shader_parameter("boost", bo)
 		(pm as ShaderMaterial).set_shader_parameter("kill", ts_kill)
 		(pm as ShaderMaterial).set_shader_parameter("pz", fposmod(float(o.z) - 20.0, T.LAP) + 20.0)
@@ -3775,6 +3783,7 @@ uniform float mood = 0.;uniform float beat = 0.;uniform float plat = 0.;uniform 
 uniform float place = 1.;uniform float chase = 0.;uniform float gapf = 1.;
 // Neon Cruise: Wände werden zur LED-Leinwand (Bild aus dem Spiel, grob gerastert)
 uniform float cru = 0.;uniform sampler2D led_t : filter_nearest;
+uniform float tl = 1.;   // Tunnel-Licht (Neon-Regler in den Einstellungen)
 // Bebenwelle wie auf der Fahrbahn – nur der Tunnelboden (UV.y > 1.5) hebt sich und glüht
 uniform float qz=-1000.;uniform float qs=0.;uniform float qz2=-1000.;uniform float qs2=0.;uniform vec3 qc=vec3(1.,.42,.08);uniform float qg=1.;uniform float cq=0.;
 float qw(float d,float s){return s*(1.6*exp(-pow(abs(d/2.6),2.))-.5*exp(-pow(abs((d+6.)/2.6),2.))+.22*exp(-pow(abs((d+12.)/2.4),2.)));}
@@ -3782,7 +3791,8 @@ float quake(float z){return qw(z-qz,qs)+qw(qz2-z,qs2);}
 varying vec3 wp;
 varying float qh;
 void vertex(){wp=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;qh=0.;if(UV.y>1.5){float wz=cq>.5?UV2.x:wp.z;qh=quake(wz);VERTEX+=NORMAL*qh;}
-	else if(sty==22){float zz=abs(UV.x);VERTEX+=NORMAL*(.35+.45*boost)*(.5+.5*sin(TIME*2.2-zz*.08))*smoothstep(.95,.6,UV.y);}}
+	else if(sty==22){float zz=abs(UV.x);VERTEX+=NORMAL*(.35+.45*boost)*(.5+.5*sin(TIME*2.2-zz*.08))*smoothstep(.95,.6,UV.y);}
+	else if(sty==37){float zz=abs(UV.x);float b=sin(3.14159*fract(zz/3.));VERTEX+=NORMAL*.34*pow(b,.6)*smoothstep(.97,.75,UV.y);}}
 // 7-Segment-Ziffer (für die Platzanzeige an der Wand): p in 0..1 × 0..1
 float seg7(int dg,vec2 p){
 	int m=0;
@@ -4151,8 +4161,10 @@ void fragment(){
 		float g=max(ln(abs(fract(z/1.5)-.5)*1.5,.015),ln(abs(fract(s/1.)-.5),.015));
 		float wz=pz+mod(TIME*55.,110.);
 		float wave=exp(-pow((z-wz)/5.,2.));
-		alb=vec3(.03,.034,.04);mt=.7;rg=.35;
-		em=vec3(.15,.85,1.)*(g*(.05+.6*wave)+wave*.08);
+		// Michelin-Polster: zwischen den Spanten wölbt sich die Wand nach innen (Vertex), hier die Schattierung dazu
+		float pb=sin(3.14159*fract(z/3.));
+		alb=vec3(.03,.034,.04)*mix(.35,1.4,pb);mt=.7;rg=.35;
+		em=vec3(.15,.85,1.)*(g*(.05+.6*wave)*pb+wave*.08*pb+.03*pow(pb,6.));
 	}else if(sty==38){
 		// Laser: fast schwarze Röhre, feines Raster, rote Glut wo die Strahlen die Wand treffen würden (oben)
 		float g=max(ln(abs(fract(z/2.)-.5)*2.,.012),ln(abs(fract(s/.9)-.5)*.9,.012));
@@ -4259,6 +4271,7 @@ void fragment(){
 		alb=vec3(.01);rg=.3;
 		em=mix(vec3(.75,.3,1.),vec3(.1,.9,1.),step(.5,fract(z/40.)))*g*1.8;
 	}
+	if(v<1.5)em*=tl;
 	if(cru>.001&&v<1.5){
 		// LED-Leinwand an beiden Seiten: wandert mit dir mit (48 m pro Bild), von innen lesbar
 		float uu=UV.x-sign(UV.x)*(pz-16.);
@@ -4403,7 +4416,7 @@ func _basalt_make(n: Node3D) -> void:
 const BASALT_SH = """
 shader_type spatial;
 render_mode cull_back;
-uniform float boost = 0.;uniform float kill = 0.;uniform float pz = 0.;
+uniform float boost = 0.;uniform float tl = 1.;uniform float kill = 0.;uniform float pz = 0.;
 varying vec3 lp;
 varying float ext;
 varying float hh;
@@ -4444,7 +4457,7 @@ void fragment(){
 	float dist=length(VERTEX);
 	em*=mix(.35,1.,smoothstep(45.,12.,dist));
 	ALBEDO=alb;ROUGHNESS=.8;METALLIC=0.;SPECULAR=.2;
-	EMISSION=em;
+	EMISSION=em*tl;
 }
 """
 
@@ -4474,7 +4487,7 @@ func _tube_ra(z: float, am0: float) -> Array:
 
 # Rippen: alle 3 m ein Spant rund um die Röhre (aus Segmenten), steht 0,3 m nach innen
 func _rib_collect(tu: Array, am0: float) -> void:
-	var z: float = float(tu[0]) + 1.5
+	var z: float = ceil((float(tu[0]) + 1.0) / 3.0) * 3.0   # Spanten auf vollen 3 m – dort liegen die Kerben zwischen den Polstern
 	while z < float(tu[1]) - 0.5:
 		var f = T.frame(z)
 		var ra = _tube_ra(z, am0)
@@ -4569,7 +4582,7 @@ func _tprops_make(n: Node3D) -> void:
 const RIB_SH = """
 shader_type spatial;
 render_mode cull_back;
-uniform float boost = 0.;uniform float kill = 0.;uniform float pz = 0.;
+uniform float boost = 0.;uniform float tl = 1.;uniform float kill = 0.;uniform float pz = 0.;
 varying vec3 lp;varying float zc;varying float k;
 void vertex(){lp=VERTEX;zc=INSTANCE_CUSTOM.b;k=INSTANCE_CUSTOM.r;}
 void fragment(){
@@ -4582,7 +4595,7 @@ void fragment(){
 	vec3 cy=vec3(.15,.85,1.);vec3 wh=vec3(.9,.97,1.);
 	float g=.08+1.6*wave*(1.+boost)+1.1*near;
 	vec3 em=mix(cy,wh,wave)*(edge*g+fr*g*.35)+vec3(1.,.2,.15)*kill*edge;
-	ALBEDO=vec3(.04,.045,.055);METALLIC=.7;ROUGHNESS=.35;EMISSION=em;
+	ALBEDO=vec3(.04,.045,.055);METALLIC=.7;ROUGHNESS=.35;EMISSION=em*tl;
 }
 """
 
@@ -4590,7 +4603,7 @@ void fragment(){
 const MONO_SH = """
 shader_type spatial;
 render_mode cull_disabled;
-uniform float boost = 0.;uniform float kill = 0.;uniform float pz = 0.;
+uniform float boost = 0.;uniform float tl = 1.;uniform float kill = 0.;uniform float pz = 0.;
 varying vec3 lp;varying float hh;
 void vertex(){
 	lp=VERTEX;
@@ -4621,7 +4634,7 @@ void fragment(){
 	float e=max(abs(lp.x)/.725,abs(lp.z)/1.275);
 	em+=lc*smoothstep(.95,.99,e)*inner*(.12+.9*hh);
 	em+=vec3(1.,.2,.1)*kill*.5;
-	ALBEDO=vec3(.03,.03,.034);METALLIC=0.;ROUGHNESS=.7;SPECULAR=.2;EMISSION=em;
+	ALBEDO=vec3(.03,.03,.034);METALLIC=0.;ROUGHNESS=.7;SPECULAR=.2;EMISSION=em*tl;
 }
 """
 
@@ -4629,7 +4642,7 @@ void fragment(){
 const LASER_SH = """
 shader_type spatial;
 render_mode unshaded,cull_disabled,blend_add,depth_draw_never,shadows_disabled,fog_disabled;
-uniform float boost = 0.;uniform float kill = 0.;
+uniform float boost = 0.;uniform float tl = 1.;uniform float kill = 0.;
 varying float al;varying vec3 col;
 void vertex(){
 	float r1=INSTANCE_CUSTOM.r;float r2=INSTANCE_CUSTOM.g;float R=INSTANCE_CUSTOM.a;
@@ -4645,7 +4658,7 @@ void vertex(){
 	col=mix(vec3(1.,.08,.1),vec3(.1,1.,.3),step(.65,r1));
 }
 void fragment(){
-	ALBEDO=col*al*1.5+vec3(1.)*kill;   // unbeleuchtet: Farbe direkt (Emission zählt hier nicht)
+	ALBEDO=col*al*1.5*tl+vec3(1.)*kill;   // unbeleuchtet: Farbe direkt (Emission zählt hier nicht)
 }
 """
 
@@ -5356,6 +5369,7 @@ void fragment(){
 		var na = 22
 		var pr = []
 		var z2: float = tu[0]
+		var zst = 0.5 if tsty == 37 else 1.0   # Rippen: feinere Ringe, damit die Polster rund werden
 		while z2 <= tu[1] + 0.001:
 			st_z = z2 - 0.5
 			var f = T.frame(z2)
@@ -5371,7 +5385,7 @@ void fragment(){
 					# Texturkoordinaten: längs der Röhre (z) und rundherum (Bogenlänge)
 					var v0 = R * (-am + 2.0 * am * i / na)
 					var v1 = R * (-am + 2.0 * am * (i + 1) / na)
-					var ua = z2 - 1.0
+					var ua = z2 - zst
 					var ub = z2
 					if not _jungle():
 						# v: 0 an der Decke, 1 unten an der Fahrbahn; u von innen gesehen ungespiegelt
@@ -5388,7 +5402,7 @@ void fragment(){
 						continue
 					_quad(_st(tmat), pr[i][0], ring[i][0], ring[i + 1][0], pr[i + 1][0], ring[i][1], Vector2(ua, v0), Vector2(ub, v0), Vector2(ub, v1), Vector2(ua, v1))
 			pr = ring
-			z2 += 1.0
+			z2 += zst
 		if tsty == 2:
 			_graffiti(tu, R, am)
 			continue
@@ -11436,6 +11450,11 @@ func _dof_race() -> void:
 		race_ca.dof_blur_far_transition = 45.0 if outside else 60.0
 		race_ca.dof_blur_amount = 0.045 if ici else (0.068 if outside else 0.05)
 	var cur = cam.attributes
+	if not mc.is_empty() and mc.get("foc", false):
+		return   # Raketenkamera zieht gerade selbst die Schärfe (_mc_focus)
+	if cur != null and cur == mc_ca:
+		cam.attributes = race_ca if want else null
+		return
 	if want and cur != race_ca:
 		cam.attributes = race_ca
 	elif not want and cur == race_ca:
@@ -27280,8 +27299,33 @@ func _mc_cam(dt: float) -> bool:
 # tubeOut (John): ca. 1 s vor dem Einschlag Schnitt – die Kamera steht vor dem Zielschiff, Blick zurück, und man sieht
 # in Zeitlupe die Rakete von hinten anfliegen. Beim Einschlag sofort wieder Normaltempo: die Kamera schwenkt in 1,5 s
 # rechts am Schiff vorbei bis schräg dahinter (Orbit), dann geht das Rennen weiter. Im Tunnel bleibt sie innerhalb der Wände.
-const MC_ORBIT_T = 1.5
+const MC_ORBIT_T = 1.9
 const MC_SLO = 0.3
+var mc_ca: CameraAttributesPractical
+
+
+# Schärfe ziehen wie ein echtes Objektiv: Schärfeebene schwingt erst um das Ziel und rastet dann ein
+func _mc_focus(TP: Vector3, t: float) -> void:
+	if int(cfg.get("fblur", 1)) != 1:
+		return
+	if mc_ca == null:
+		mc_ca = CameraAttributesPractical.new()
+		mc_ca.dof_blur_far_enabled = true
+		mc_ca.dof_blur_near_enabled = true
+	var dist = maxf(1.0, TP.distance_to(mc.p as Vector3))
+	var hunt = exp(-t * 2.4) * sin(t * 13.0 + 0.6)
+	var fd = maxf(0.8, dist * (1.0 + 0.85 * hunt))
+	mc_ca.dof_blur_far_distance = fd + 1.0
+	mc_ca.dof_blur_far_transition = 3.0
+	mc_ca.dof_blur_near_distance = maxf(0.2, fd - 1.4)
+	mc_ca.dof_blur_near_transition = 1.0
+	mc_ca.dof_blur_amount = 0.14
+	mc.foc = true
+	cam.attributes = mc_ca
+	if _ev("FOCDBG") != "":
+		print("FOCUS t=", snappedf(t, 0.01), " race_t=", snappedf(race_t, 0.01), " fd=", snappedf(fd, 0.1), " dist=", snappedf(dist, 0.1))
+
+
 func _mc_orbit(dt: float, sh: Dictionary) -> bool:
 	var rdt = dt / maxf(0.05, Engine.time_scale)   # echte Sekunden
 	mc.ci = float(mc.ci) + rdt
@@ -27316,21 +27360,25 @@ func _mc_orbit(dt: float, sh: Dictionary) -> bool:
 		_pss(1.0)
 		mc.hold -= rdt
 		mc.oa = float(mc.get("oa", 0.0)) + rdt
-		var u = smoothstep(0.0, 1.0, clampf(float(mc.oa) / MC_ORBIT_T, 0.0, 1.0))
-		var a = lerpf(0.2, 2.55, u)   # vorn → rechts an der Seite vorbei → schräg hinten
-		var inner = T.pipe_k(float(ct.z)) > 0.05 or T.in_tun(T.lz(float(ct.z)), 3.0)
-		# mehr Abstand (John: Gleiter ganz und mittig im Bild, vorne und hinten etwas Luft); im Tunnel seitlich
-		# nur bis kurz vor die Wand – den Rest gleicht der Bildwinkel unten aus
-		var rf = 8.0 if inner else 8.5
-		var rl = 7.0
-		var la = float(ct.lat) + sin(a) * rl
-		if inner:
-			var lw = T.lim(float(ct.z)) * 0.85
-			la = clampf(la, -lw, lw)
-		var sfo = T.sframe(float(ct.z) + cos(a) * rf, la)
-		var want3: Vector3 = sfo.c + sfo.uu * (1.5 if inner else 2.0)
-		mc.p = (mc.p as Vector3).lerp(want3, 1.0 - exp(-rdt * 14.0))
-		mc.l = (mc.l as Vector3).lerp(TP, 1.0 - exp(-rdt * 16.0))
+		# John: statt Orbit – Schnitt hinter den Gegner, das Objektiv sucht kurz die Schärfe (pumpt), dann steht er
+		# scharf da und der Hintergrund verschwimmt
+		# erst einen Moment den Einschlag von vorn stehen lassen (hinter dem Gegner hängt sonst der Rauch vor der Linse),
+		# dann harter Schnitt nach hinten
+		var CUT = 0.35
+		if float(mc.oa) < CUT:
+			mc.l = (mc.l as Vector3).lerp(TP, 1.0 - exp(-rdt * 10.0))
+		else:
+			var u = clampf((float(mc.oa) - CUT) / (MC_ORBIT_T - CUT), 0.0, 1.0)
+			# nah genug dahinter, dass der Qualm (bleibt am Einschlagort zurück) schon hinter der Kamera liegt
+			var sfb = T.sframe(float(ct.z) - lerpf(4.8, 3.9, smoothstep(0.0, 1.0, u)), float(ct.lat) + 0.6)
+			var want3: Vector3 = sfb.c + sfb.uu * 1.05
+			if not mc.get("fcut", false):
+				mc.fcut = true
+				mc.p = want3
+				mc.l = TP
+			mc.p = (mc.p as Vector3).lerp(want3, 1.0 - exp(-rdt * 10.0))
+			mc.l = (mc.l as Vector3).lerp(TP, 1.0 - exp(-rdt * 16.0))
+			_mc_focus(TP, float(mc.oa) - CUT)
 		if mc.hold <= 0.0:
 			_mc_end()
 			return false
@@ -27341,6 +27389,8 @@ func _mc_orbit(dt: float, sh: Dictionary) -> bool:
 		cam.look_at(mc.l, mc.up)
 	cam.fov = 62.0
 	if mc.hold >= 0.0:
+		cam.fov = 52.0
+	if false:
 		# Bildwinkel so, dass der ganze Gleiter mit etwas Luft ins (hochkante) Bild passt
 		var vd: Vector3 = (TP - (mc.p as Vector3))
 		var dist = maxf(1.0, vd.length())
