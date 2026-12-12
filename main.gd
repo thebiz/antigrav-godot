@@ -24930,12 +24930,14 @@ func _tube_cam_clamp(p: Vector3, zref: float) -> Vector3:
 	var rad: Vector3 = d - f.fw * along
 	# höchstens knapp über der Röhrenmitte (≈ 1 m über der Fahrbahn) …
 	var up: float = rad.dot(f.uu)
-	if up > 0.55:
-		rad -= f.uu * (up - 0.55)
-	# … und mindestens 0,9 m von der Röhrenwand weg
+	if up > 0.35:
+		rad -= f.uu * (up - 0.35)
+	# … und nah an der Röhrenachse: in Steilkurven klettert die Fahrbahn die Wand hoch – eine Kamera „über der
+	# Fahrbahn“ hing dort fast an der Decke (John). Höchstens gut halber Radius von der Mitte weg
 	var rl = rad.length()
-	if rl > R - 0.9:
-		rad *= (R - 0.9) / rl
+	var rmax = minf(R - 0.9, R * 0.6)
+	if rl > rmax:
+		rad *= rmax / rl
 	return ctr + f.fw * along + rad
 
 
@@ -27415,6 +27417,11 @@ func _mc_cam(dt: float) -> bool:
 			# Blick stur in Flugrichtung (Rakete wie mit Kamera auf dem Rücken), nur leicht mit der Seitenlage der Rakete
 			var f2 = T.sframe(float(sh.z) + 10.0 * float(sh.dir), float(sh.lat))
 			var look: Vector3 = f2.c + f2.uu * (0.18 if T.TUBE else 0.3)
+			if T.TUBE:
+				# tubeOut: in Steilkurven lag der Punkt 10 m voraus schräg oben an der Wand – der Blick ging zur Decke (John).
+				# Näher voraus und auf der eigenen Flughöhe der Rakete
+				var f2b = T.sframe(float(sh.z) + 6.0 * float(sh.dir), float(sh.lat))
+				look = f2b.c + f2b.uu * clampf((P - f.c).dot(f.uu), 0.15, 0.5)
 			var want = P - fw * 1.9 + f.uu * 0.55   # wie vorher
 			if T.TUBE:
 				# tubeOut (John): im Tunnel tiefer – knapp über der Fahrbahn, nicht unter der Decke
