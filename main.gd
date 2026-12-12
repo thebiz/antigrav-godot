@@ -4549,8 +4549,9 @@ func _tun_sw_ui(bx: VBoxContainer) -> void:
 	var row = HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
 	sc.add_child(row)
-	var fill = func(): pass
-	fill = func():
+	# Halter: ein Lambda sieht sich selbst nicht – über das Array ruft die Kachel die neue Reihe auf (Stern sofort sichtbar)
+	var fh = [null]
+	var fill = func():
 		for c in row.get_children():
 			c.queue_free()
 		var fv = _tun_favs()
@@ -4598,7 +4599,7 @@ func _tun_sw_ui(bx: VBoxContainer) -> void:
 					_tun_fav_toggle(sty)
 					hl.text = ("★ %s ist Favorit" if _tun_favs().has(str(sty + 1)) else "%s kein Favorit mehr") % str(t[1])
 					var keep0 = sc.scroll_horizontal
-					fill.call()
+					fh[0].call()
 					sc.set_deferred("scroll_horizontal", keep0)))
 			b.button_up.connect(func():
 				b.set_meta("tok", -1)
@@ -4616,6 +4617,7 @@ func _tun_sw_ui(bx: VBoxContainer) -> void:
 			b.toggle_mode = false
 			b.action_mode = BaseButton.ACTION_MODE_BUTTON_RELEASE
 			row.add_child(b)
+	fh[0] = fill
 	fill.call()
 
 
@@ -24930,8 +24932,8 @@ func _tube_cam_clamp(p: Vector3, zref: float) -> Vector3:
 	var rad: Vector3 = d - f.fw * along
 	# höchstens knapp über der Röhrenmitte (≈ 1 m über der Fahrbahn) …
 	var up: float = rad.dot(f.uu)
-	if up > 0.35:
-		rad -= f.uu * (up - 0.35)
+	if up > 0.5:
+		rad -= f.uu * (up - 0.5)
 	# … und nah an der Röhrenachse: in Steilkurven klettert die Fahrbahn die Wand hoch – eine Kamera „über der
 	# Fahrbahn“ hing dort fast an der Decke (John). Höchstens gut halber Radius von der Mitte weg
 	var rl = rad.length()
@@ -27426,7 +27428,7 @@ func _mc_cam(dt: float) -> bool:
 			if T.TUBE:
 				# tubeOut (John): im Tunnel tiefer – knapp über der Fahrbahn, nicht unter der Decke
 				var hp = (P - f.c).dot(f.uu)
-				want = P - fw * 1.9 + f.uu * (clampf(hp + 0.15, 0.3, 0.6) - hp)   # etwas weiter hinten: Flamme und Rauch am Heck bleiben im Bild
+				want = P - fw * 1.9 + f.uu * (clampf(hp + 0.3, 0.45, 0.8) - hp)   # etwas weiter hinten: Flamme und Rauch am Heck bleiben im Bild
 			if float(sh.t) < float(sh.get("drp", 0.0)) + 0.15 and float(sh.get("drp", 0.0)) > 0.0:
 				# Ausklinken: schräg hinten seitlich, etwas tiefer – man sieht sie absacken und zünden
 				want = P - fw * 2.0 + f.rr * 1.35 + f.uu * 0.6
