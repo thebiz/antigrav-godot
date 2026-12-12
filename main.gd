@@ -24724,6 +24724,36 @@ func _mc_start(sh: Dictionary) -> void:
 	hud.mcl = lb
 
 
+# tubeOut (John): die Raketenkamera darf im Tunnel nicht unter die Decke rutschen – auch nicht in Steilkurven
+# oder seitlich versetzt (dort ist die Röhre niedriger). Sie bleibt in der unteren Hälfte und mit Abstand zur Wand
+func _tube_cam_clamp(p: Vector3, zref: float) -> Vector3:
+	if not T.TUBE:
+		return p
+	var z = zref
+	for i in range(2):
+		var f0 = T.frame(z)
+		z += (p - (f0.c as Vector3)).dot(f0.fw)
+	if not T.in_tun(T.lz(z), 2.0):
+		return p
+	var f = T.frame(z)
+	var R = T.TW + 0.25
+	if T.C:
+		R = T.TW * T.cwidth(z) + 0.25
+	var ctr: Vector3 = f.c + f.uu * 0.4
+	var d: Vector3 = p - ctr
+	var along: float = d.dot(f.fw)
+	var rad: Vector3 = d - f.fw * along
+	# höchstens knapp über der Röhrenmitte (≈ 1 m über der Fahrbahn) …
+	var up: float = rad.dot(f.uu)
+	if up > 0.55:
+		rad -= f.uu * (up - 0.55)
+	# … und mindestens 0,9 m von der Röhrenwand weg
+	var rl = rad.length()
+	if rl > R - 0.9:
+		rad *= (R - 0.9) / rl
+	return ctr + f.fw * along + rad
+
+
 # tubeOut (John): Sucherkopf-Optik über dem Schwarz-Weiß-Bild der Raketenkamera – Eckklammern am Bildrand,
 # rot blinkend „TRACKING“ bzw. „TARGET LOCKED“ mit Gegnername, Meter-Zähler bis zum Ziel, Zeilen und Rauschen
 const SEEK_SH = """
@@ -27186,6 +27216,7 @@ func _mc_cam(dt: float) -> bool:
 				_mc_end()
 				return false
 		mc.up = f3.uu
+		mc.p = _tube_cam_clamp(mc.p, float((mc.sh as Dictionary).get("z", 0.0)))
 		cam.global_position = mc.p
 		cam.look_at(mc.l, mc.up)
 		cam.fov = 60.0
@@ -27237,6 +27268,7 @@ func _mc_cam(dt: float) -> bool:
 		if mc.hold <= 0.0:
 			_mc_end()
 			return false
+	mc.p = _tube_cam_clamp(mc.p, float((mc.sh as Dictionary).get("z", 0.0)))
 	cam.global_position = mc.p
 	if ((mc.l as Vector3) - (mc.p as Vector3)).length() > 0.01:
 		cam.look_at(mc.l, mc.up)
@@ -27303,6 +27335,7 @@ func _mc_orbit(dt: float, sh: Dictionary) -> bool:
 			_mc_end()
 			return false
 	mc.up = f3.uu
+	mc.p = _tube_cam_clamp(mc.p, float((mc.sh as Dictionary).get("z", 0.0)))
 	cam.global_position = mc.p
 	if ((mc.l as Vector3) - (mc.p as Vector3)).length() > 0.01:
 		cam.look_at(mc.l, mc.up)
