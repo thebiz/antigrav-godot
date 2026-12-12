@@ -3156,7 +3156,7 @@ func _rset(p: StringName, v) -> void:
 	if mats.has("pipe") and String(p).begins_with("q"):
 		(mats.pipe as ShaderMaterial).set_shader_parameter(p, v)   # Bebenwelle auch in der Röhre
 	if T.TUBE and String(p).begins_with("q"):
-		for k in range(3, 29):   # tubeOut: der Tunnelboden ersetzt die Fahrbahn – die Bebenwelle muss auch dort laufen
+		for k in range(3, 33):   # tubeOut: der Tunnelboden ersetzt die Fahrbahn – die Bebenwelle muss auch dort laufen
 			if mats.has("tsty%d" % k):
 				(mats["tsty%d" % k] as ShaderMaterial).set_shader_parameter(p, v)
 	if road_wet != null and (String(p).begins_with("qz") or String(p).begins_with("qs")):
@@ -3320,7 +3320,7 @@ func _tsty_tick(dt: float) -> void:
 				fgap = minf(fgap, dz3)
 	var chasev = clampf(1.0 - bgap / 30.0, 0.0, 1.0)
 	var gapv = clampf(fgap / 60.0, 0.0, 1.0)
-	for k in range(8, 29):
+	for k in range(8, 33):
 		var m: ShaderMaterial = mats.get("tsty%d" % k)
 		if m == null:
 			continue
@@ -3413,6 +3413,9 @@ float seg7(int dg,vec2 p){
 float led(vec2 p,float cell){vec2 g=fract(p/cell)-.5;return 1.-smoothstep(.18,.27,length(g));}
 float h2(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float glyph(vec2 c,vec2 f){vec2 g=floor(f*vec2(3.,4.));return step(.45,h2(c*7.31+g));}
+float vn(vec2 p){vec2 i=floor(p);vec2 f=fract(p);f=f*f*(3.-2.*f);
+	return mix(mix(h2(i),h2(i+vec2(1.,0.)),f.x),mix(h2(i+vec2(0.,1.)),h2(i+vec2(1.,1.)),f.x),f.y);}
+float fbm(vec2 p){return vn(p)*.55+vn(p*2.1)*.28+vn(p*4.3)*.17;}
 float ln(float d,float w){float f=fwidth(d)+.0005;return 1.-smoothstep(w,w+f*1.5,d);}
 vec4 hexc(vec2 uv){vec2 r=vec2(1.,1.732);vec2 h=r*.5;vec2 a=mod(uv,r)-h;vec2 b=mod(uv-h,r)-h;vec2 g=dot(a,a)<dot(b,b)?a:b;return vec4(g,uv-g);}
 float hexd(vec2 p){p=abs(p);return max(dot(p,normalize(vec2(1.,1.732))),p.x);}
@@ -3433,6 +3436,9 @@ void fragment(){
 		else if(sty==22)ac=vec3(.6,.4,1.);else if(sty==23)ac=vec3(1.,.2,.35);else if(sty==24)ac=pcol;
 		else if(sty==25)ac=mix(vec3(.2,1.,.5),vec3(1.,.15,.1),mood);else if(sty==26)ac=vec3(1.,.8,.2);
 		else if(sty==27)ac=vec3(.7,.4,1.);else if(sty==28)ac=mix(vec3(.2,1.,.5),vec3(1.,.15,.1),chase);
+		else if(sty==29)ac=vec3(1.,.9,.55);else if(sty==30)ac=vec3(1.,.08,.02);else if(sty==31)ac=.6+.4*cos(6.2832*(z*.01+vec3(0.,.33,.67)));
+		else if(sty==32)ac=vec3(1.,.78,.35);
+		if(sty==29){alb=vec3(.85,.9,1.);}
 		alb=(sty==3)?vec3(.8,.81,.83):vec3(.025,.027,.035);rg=.35;mt=.4;
 		float bar=ln(abs(fract(z/4.)-.5)*4.,.06);
 		float lane=max(ln(abs(abs(lt)-.5),.012),ln(abs(abs(lt)-.97),.02));
@@ -3629,6 +3635,63 @@ void fragment(){
 		float me=exp(-dz*dz/6.);
 		alb=vec3(.006);rg=.5;
 		em=d*(vec3(1.,.12,.08)*back*(1.2+.8*sin(TIME*10.*chase))+vec3(.2,1.,.45)*fwd*(.3+scan)+vec3(.5,.8,1.)*me*.8+vec3(.03));
+	}else if(sty==29){
+		// Himmel: strahlend hell, Himmelblau bis Weiß, weiche Wolken, goldene Lichtstrahlen von oben, Funkeln.
+		// Das Bild liegt fast still (wandert nur langsam mit dir), damit man es auch bei Tempo klar erkennt
+		float zz=z-pz*.92;
+		vec3 sky=mix(vec3(.35,.62,1.),vec3(.95,.97,1.),smoothstep(.05,.9,v));
+		float cl=smoothstep(.45,.75,fbm(vec2(s*.35,zz*.06)+vec2(0.,TIME*.03)));
+		float rays=pow(max(0.,sin(zz*.18+s*.6)),12.)*(1.-v)*.9;
+		float spark=step(.995,h2(floor(vec2(s,zz)*4.)+floor(TIME*4.)));
+		alb=sky*.6;rg=.6;
+		em=mix(sky,vec3(1.),cl)*.85+vec3(1.,.85,.45)*rays+vec3(1.)*spark*1.5;
+	}else if(sty==30){
+		// Dämonisch: fast schwarz, glühende Risse wie Adern, die im Herzschlag pulsieren, rote Augen in der
+		// Dunkelheit, die dich anstarren und blinzeln; Bild liegt fast still, damit man es erkennt
+		float zz=z-pz*.9;
+		float n=fbm(vec2(s*.5,zz*.12));
+		float crack=1.-smoothstep(.0,.035,abs(n-.5));
+		float puls=.55+.45*pow(abs(sin(TIME*2.6)),6.);
+		vec2 ec=floor(vec2(s,zz)/vec2(2.2,7.));vec2 ef=(fract(vec2(s,zz)/vec2(2.2,7.))-.5)*vec2(2.2,7.);
+		float eh=step(.7,h2(ec));
+		float bl=step(.9,fract(TIME*.25+h2(ec+1.)));
+		float eye=0.;
+		for(int i=-1;i<2;i+=2){vec2 q=ef-vec2(float(i)*.35,0.);eye=max(eye,1.-smoothstep(.1,.16,length(q*vec2(1.,2.6+bl*20.))));}
+		float smoke=fbm(vec2(s*.8,zz*.2-TIME*.4))*.12;
+		alb=vec3(.02,.005,.005);rg=.9;
+		em=vec3(1.,.12,.02)*crack*puls*1.8+vec3(1.,.05,.0)*eye*eh*3.+vec3(.25,.02,.02)*smoke+vec3(1.,.1,.05)*kill*.8;
+	}else if(sty==31){
+		// Happy: kräftige, harmonische Regenbogenbänder, dazu große Punkte und Herzchen, alles fröhlich bunt;
+		// liegt fast still, die Farben wandern sanft
+		float zz=z-pz*.9;
+		vec3 band=.55+.45*cos(6.2832*(s*.09+zz*.004+TIME*.05+vec3(0.,.33,.67)));
+		vec2 c=floor(vec2(s,zz)/vec2(1.5,2.2));vec2 f=(fract(vec2(s,zz)/vec2(1.5,2.2))-.5);
+		vec3 dc=.6+.4*cos(6.2832*(h2(c)+vec3(0.,.33,.67)));
+		float hh=h2(c+3.);
+		vec2 hp=f*vec2(1.5,2.2)*2.2;hp.y=-hp.y+.25;
+		float heart=step(pow(hp.x*hp.x+hp.y*hp.y-.5,3.)-hp.x*hp.x*hp.y*hp.y*hp.y,0.);
+		float dotm=1.-smoothstep(.28,.32,length(f*vec2(1.5,2.2)));
+		float shape=hh>.75?heart:(hh>.4?dotm:0.);
+		alb=band*.5;rg=.4;
+		em=band*.55+dc*shape*1.1*(1.+.3*sin(TIME*3.+hh*6.));
+	}else if(sty==32){
+		// Edel: schwarzer Samt mit goldenem Art-déco-Filigran (Fächerbögen), Diamanten, die im Licht funkeln;
+		// Gold ist metallisch, die Linien leuchten warm – liegt fast still, damit man die Ornamente sieht
+		float zz=z-pz*.9;
+		vec2 c=floor(vec2(s,zz)/vec2(1.8,2.4));vec2 f=fract(vec2(s,zz)/vec2(1.8,2.4));
+		vec2 p=vec2((f.x-.5)*1.8,f.y*2.4);
+		float r=length(p);
+		float fan=0.;
+		for(int i=1;i<4;i++){fan=max(fan,ln(abs(r-float(i)*.55),.03));}
+		float ang=atan(p.x,p.y);
+		fan=max(fan,ln(abs(fract(ang*2.5/3.1416)-.5)*r*.8,.02)*step(r,1.65));
+		fan*=step(p.y,2.4);
+		float frame=max(ln(abs(f.x-.5)*1.8-.88,.02),ln(abs(f.y-.0)*2.4,.025));
+		vec2 dc=floor(vec2(s,zz)*2.5);
+		float gl=pow(h2(dc+floor(TIME*2.+h2(dc)*7.)),40.)*step(.85,h2(dc+9.));
+		float gold=max(fan,frame);
+		alb=mix(vec3(.01,.008,.012),vec3(1.,.75,.3),gold);mt=mix(.2,1.,gold);rg=mix(.6,.25,gold);
+		em=vec3(1.,.72,.3)*gold*.55+vec3(.8,.9,1.)*gl*4.+vec3(.03,.02,.04);
 	}else if(sty==18){
 		// LED 2: große runde LEDs in Bernstein bis Pink; von Punkten vor dir laufen Kreiswellen über die Röhre,
 		// die Farbe wandert mit; dazu ein heller Lauf-Schriftbalken oben
@@ -4478,7 +4541,7 @@ void fragment(){
 			_flat_tunnel(tu)   # eigene Strecke: Flachtunnel
 			continue
 		var tmat = "tdark" if tsty == 2 else "tube"   # Dunkeltunnel: lichtschluckendes Schwarz
-		if tsty >= 3 and tsty <= 28:
+		if tsty >= 3 and tsty <= 32:
 			tmat = "tsty%d" % tsty   # tubeOut-Themen: Labor, Puls, Industrie, Waben, Raster (Muster im Shader)
 		var R = TW + 0.25
 		var am = acos(maxf(-1.0, -0.56 / R))
@@ -4646,7 +4709,7 @@ void fragment(){
 	td.metallic_specular = 0.0
 	td.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mats["tdark"] = td
-	for ks in range(3, 29):
+	for ks in range(3, 33):
 		var tsm = _shader_mat(TSTY_SH)
 		tsm.set_shader_parameter("sty", ks)
 		mats["tsty%d" % ks] = tsm
@@ -31041,7 +31104,7 @@ func _cust_dust(dust: float, city: bool) -> void:
 
 # Bebenwelle auf eigenen Strecken: Fahrbahn-Shader nehmen die Streckenstelle aus UV2 statt aus der Welt-Position
 func _cust_quake_on() -> void:
-	for m in [mats.get("road"), mats.get("pipe"), road_wet] + range(3, 29).map(func(k): return mats.get("tsty%d" % k)):
+	for m in [mats.get("road"), mats.get("pipe"), road_wet] + range(3, 33).map(func(k): return mats.get("tsty%d" % k)):
 		if m is ShaderMaterial:
 			(m as ShaderMaterial).set_shader_parameter("cq", 1.0)
 	if _ev("CQUAKE") != "":
