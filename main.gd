@@ -14880,9 +14880,18 @@ func _show_ui(on: bool) -> void:
 		return
 	var box: Control = ui.main
 	var row = box.get_child(0)
+	# nur zurückholen, was der Schauraum selbst versteckt hat (sonst tauchte z. B. der Update-Knopf auf,
+	# obwohl kein Update da war – „Build 497 (you have 497)“)
 	for c in box.get_children():
-		if c != row and (c as Control).visible == on:
-			(c as Control).visible = not on
+		if c == row:
+			continue
+		var cc := c as Control
+		if on and cc.visible:
+			cc.visible = false
+			cc.set_meta("sh_hid", true)
+		elif not on and cc.get_meta("sh_hid", false):
+			cc.visible = true
+			cc.remove_meta("sh_hid")
 	if not ui.has("showblk") or not is_instance_valid(ui.showblk):
 		var blk = Control.new()
 		blk.set_anchors_preset(Control.PRESET_FULL_RECT)
