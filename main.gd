@@ -13087,6 +13087,7 @@ func _rel_xf(top: Node3D, n: Node) -> Transform3D:
 
 # Pixel-Zerfall: ~160 leuchtende Würfel in der Lackfarbe fliegen mit dem Schwung des Schiffs auseinander und verglühen
 var pix_bursts = []
+var pix_clear = []   # Stellen, an denen gerade ein Schiff zerfällt: dort entsteht ~1,5 s lang kein Rauch
 
 
 func _pixel_burst(o: Dictionary) -> void:
@@ -13101,7 +13102,7 @@ func _pixel_burst(o: Dictionary) -> void:
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
 	var bm = BoxMesh.new()
-	bm.size = Vector3(0.13, 0.13, 0.13)
+	bm.size = Vector3(0.16, 0.16, 0.16)
 	mm.mesh = bm
 	mm.instance_count = N
 	var mat = StandardMaterial3D.new()
@@ -13125,14 +13126,29 @@ func _pixel_burst(o: Dictionary) -> void:
 		var v: Vector3 = fw * sp * randf_range(0.35, 0.75) + Vector3(randf_range(-1, 1), randf_range(-0.3, 1), randf_range(-1, 1)).normalized() * randf_range(1.5, 5.0)
 		parts.append([p, v, randf() * TAU, randf_range(0.8, 1.3)])
 	pix_bursts.append({"mi": mi, "mm": mm, "p": parts, "t": 0.0, "col": col})
+	# John: der Zerfall ging im Explosionsrauch unter – um die Stelle herum keinen Rauch (auch nicht vom Treffer selbst)
+	pix_clear.append({"p": xf.origin, "t": 0.0})
+	for e in smk:
+		if (e.p as Vector3).distance_to(xf.origin) < 9.0:
+			e.life = minf(float(e.life), maxf(float(e.t), 0.0) + 0.25)
+	for e in fbs:   # auch Feuerbälle des Treffers schnell verglühen lassen
+		if is_instance_valid(e.n) and (e.n as Node3D).global_position.distance_to(xf.origin) < 9.0:
+			e.dur = minf(float(e.dur), maxf(float(e.t), 0.0) + (0.15 if e.get("smk", false) else 0.4))
 	if _ev("PIXTEST") != "":
 		print("PIXBURST n=", N, " at ", xf.origin, " cam ", cam.global_position)
+		for ts in [0.3, 0.9, 1.6]:
+			var tsv = ts
+			_later(ts, func(): get_viewport().get_texture().get_image().save_png("/tmp/pix_%d.png" % int(tsv * 10)))
 
 
 func _pix_tick(dt: float) -> void:
+	for c in pix_clear.duplicate():
+		c.t = float(c.t) + dt
+		if float(c.t) > 1.5:
+			pix_clear.erase(c)
 	for b in pix_bursts.duplicate():
 		b.t = float(b.t) + dt
-		var life = 2.4
+		var life = 3.2
 		if float(b.t) > life or not is_instance_valid(b.mi):
 			if is_instance_valid(b.mi):
 				(b.mi as Node).queue_free()
@@ -15905,6 +15921,12 @@ func _fb_quad(key: String, pos: Vector3, size: float) -> MeshInstance3D:
 
 func _fb_boom(pos: Vector3, k: float, hu := 0.0) -> void:
 	var kl = state == "kill"
+	for c in pix_clear:   # dort zerfällt gerade ein Schiff (tubeOut): nur ein kurzer, kleiner Blitz, kein Qualm
+		if (c.p as Vector3).distance_to(pos) < 9.0:
+			var m1 = _fb_quad("boom0", pos, k * 1.6)
+			m1.set_instance_shader_parameter("em", 1.0)
+			fbs.append({"n": m1, "t": 0.0, "dur": 0.45, "n0": 25.0, "g": 0.2 * k})
+			return
 	var keys = ["boom0", "boom1", "boom2"]
 	keys.shuffle()
 	var nl = 2 if k < 1.4 else 3
@@ -15921,6 +15943,9 @@ func _fb_boom(pos: Vector3, k: float, hu := 0.0) -> void:
 
 
 func _smoke_cloud(sf: Dictionary, pos: Vector3, k: float, amt: float, life: float) -> void:
+	for c in pix_clear:
+		if (c.p as Vector3).distance_to(pos) < 9.0:
+			return
 	var lod = _fx_lod(pos, k * 3.0)
 	if lod <= 0.0:
 		return
@@ -16696,7 +16721,7 @@ func _dmg(o: Dictionary, a: float, src := -1, kind := "", sup := false) -> void:
 			kc_pending = {"idx": o.idx, "t0": rec_clk, "kind": kind}
 		o.out = true
 		o.outT = race_t
-		_explode(o.z, o.lat, not T.TUBE)   # tubeOut: kleiner Knall, damit man den Pixel-Zerfall sieht
+		_explode(o.z, o.lat, not T.TUBE, 0.6 if T.TUBE else 1.0)   # tubeOut: kleiner Knall, damit man den Pixel-Zerfall sieht
 		if T.TUBE:
 			_pixel_burst(o)   # tubeOut (John): kein Schleudersitz in der Röhre – das Schiff zerfällt in leuchtende Pixel
 		else:
@@ -23683,7 +23708,7 @@ func _process(delta: float) -> void:
 	if racing and T.TUBE and (g.out or (kc_pending.is_empty() and _all_out())):
 		if lms_t < 0.0:
 			lms_t = race_t
-		hold_end = race_t - lms_t < 2.5
+		hold_end = race_t - lms_t < 3.5
 	if hold_end:
 		pass
 	elif racing and g.out:
