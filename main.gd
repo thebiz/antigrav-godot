@@ -3706,6 +3706,7 @@ func _tsty_tick(dt: float) -> void:
 	var gapv = clampf(fgap / 60.0, 0.0, 1.0)
 	var tlv = float(cfg.neon) / 0.8   # Neon-Regler: 80 % = wie gebaut
 	_pix_tick(dt)
+	_wcube_tick(dt)
 	_tun_toast(dt, float(o.z))
 	if basalt_mat != null:
 		basalt_mat.set_shader_parameter("tl", tlv)
@@ -5531,7 +5532,8 @@ void fragment(){
 		if zw < 25.0 or zw > T.LAP + 15.0 or T.gap(zw + 1.0) or not _pad_ok(zw):
 			continue
 		var wx = _wpx(wk)
-		_strip("wpad", zw - 0.25, zw + 2.25, wx - PAD_HW, wx + PAD_HW, 0.009 + _jrh(wx - PAD_HW), 0.009 + _jrh(wx + PAD_HW))
+		if not _wcube_on():   # tubeOut: Waffenwürfel statt Felder
+			_strip("wpad", zw - 0.25, zw + 2.25, wx - PAD_HW, wx + PAD_HW, 0.009 + _jrh(wx - PAD_HW), 0.009 + _jrh(wx + PAD_HW))
 		wpads.append([zw + 1.0, wx])
 	# Tore mit Lampen (nicht im Tunnel), Werbetafeln, Stützen
 	var gk = 1
@@ -5890,7 +5892,9 @@ void fragment(){
 				bsh.code = beam_mat.shader.code
 				beam_mat.shader = bsh
 				beam_mat.shader.code = beam_mat.shader.code.replace("vec3 c=.5+.5*cos(6.2832*(UV.x+TIME*.3+vec3(0.,.33,.67)));", "vec3 c=vec3(1.,.36,.03);")
-		for wp in wpads:
+		if _wcube_on():
+			_wcube_build(n, i)
+		for wp in ([] if _wcube_on() else wpads):
 			var bm = _pillar_node()
 			var f = T.sframe(wp[0], wp[1])
 			var wsc = 1.0 + 0.8 * T.pipe_k(wp[0])   # in der Röhre breiter, passend zur größeren Trefferbreite
@@ -15265,6 +15269,9 @@ func _input(ev: InputEvent) -> void:
 				ckh.vt = 0.0
 				ckh.gl = 0.9   # kurze Bildstörung beim Umschalten
 				return
+			if state == "race" and _store_hit(ev.position):
+				store_req = true
+				return
 			if state == "race" and _flare_hit(ev.position):
 				flare_req = true
 				return
@@ -15283,6 +15290,8 @@ func _input(ev: InputEvent) -> void:
 		fire_req = true
 	elif ev is InputEventKey and ev.pressed and ev.keycode == KEY_F:
 		flare_req = true
+	elif ev is InputEventKey and ev.pressed and ev.keycode == KEY_S:
+		store_req = true
 
 
 func _steer_input() -> int:
@@ -17471,6 +17480,9 @@ func _ai_weapons(o: Dictionary, dt: float, racing: bool) -> void:
 	if wz < 0.0 or not _pad_ok(_wzp(wk)):
 		wz = 9.0
 	var wwin = maxf(2.8, o.spd * dt * 1.3) / 35.0
+	if _wcube_on():
+		_wcube_ai(o)
+		wz = 9.0   # alte Felder gibt es nicht
 	if _wslot(wk) and wz < wwin and wk != o.wpK and o.wpn != "" and not o.get("sup", false):
 		o.wpK = wk
 		if randf() < 0.4:   # Gegner: Superwaffe nur mit etwas Glück
@@ -18265,7 +18277,10 @@ func _tips_check(g: Dictionary, racing: bool, dt: float) -> void:
 		for k in [w0, w0 + 1, w0 + 2]:
 			var wz = _wzp(k)
 			if _wslot(k) and _pad_ok(wz) and wz - g.z > 4.0 and wz - g.z < 32.0 and t_state > 6.0:
-				_tip("wpad", "Ahead! Fly through the ring to pick up a weapon.")
+				if _wcube_on():
+					_tip("wcube", "Ahead! Pick a cube – each one is a different weapon. Same weapon twice = SUPER.")
+				else:
+					_tip("wpad", "Ahead! Fly through the ring to pick up a weapon.")
 		if WN.has(g.wpn) and not tip_w.has(g.wpn):
 			tip_w[g.wpn] = true
 			_tip("w_" + g.wpn, "%s Tap the FIRE button to use it." % WD.get(g.wpn, ""))
@@ -19554,7 +19569,13 @@ func _weapons(dt: float, racing: bool) -> void:
 	if wz < 0.0 or not _pad_ok(_wzp(wk)):
 		wz = 9.0
 	# Magnet: kurz vor einer Waffensäule zieht sie dich sanft auf ihre Spur (danebenzielen wird verziehen, hinsteuern musst du trotzdem)
-	var can_pick = g.wpn == "" or not g.get("mega", false)
+	var can_pick = (g.wpn == "" or not g.get("mega", false)) and not _wcube_on()
+	if _wcube_on():
+		_wcube_player(g, racing)
+		if store_req:
+			store_req = false
+			if racing:
+				_store_swap(g)
 	if racing and can_pick and not g.air:
 		for kk in [wk, wk + 1]:
 			if not _wslot(kk) or kk == g.wpK or not _pad_ok(_wzp(kk)):
@@ -19566,7 +19587,9 @@ func _weapons(dt: float, racing: bool) -> void:
 				var pull = (1.0 - clampf(dz / 16.0, 0.0, 1.0)) * (3.2 + 2.0 * T.pipe_k(zz))
 				g.lat = float(g.lat) + dl * clampf(pull * dt, 0.0, 0.5)
 	var hitw = float(fx.pillar.get("hitw", 0.5)) * (1.0 + 0.8 * T.pipe_k(zz))   # in der Röhre breiter
-	if racing and _wslot(wk) and wz < maxf(1.75, g.spd * dt * 1.3) / 35.0 and not g.air and absf(g.lat - _wpx(wk)) < hitw and wk != g.wpK and g.wpn != "" and g.get("mega", false):
+	if _wcube_on():
+		pass
+	elif racing and _wslot(wk) and wz < maxf(1.75, g.spd * dt * 1.3) / 35.0 and not g.air and absf(g.lat - _wpx(wk)) < hitw and wk != g.wpK and g.wpn != "" and g.get("mega", false):
 		# Waffe schon MEGA: die Säule heilt stattdessen 10 % Energie (John)
 		g.wpK = wk
 		_heal(g, 0.10)
@@ -31133,6 +31156,7 @@ func _ga_draw(c: Control) -> void:
 	c.draw_colored_polygon(PackedVector2Array([fp + Vector2(-4, -32), fp + Vector2(0, -40), fp + Vector2(4, -32)]), sw)
 	_ga_txt(c, fp + Vector2(0, 30), "FIRE", 20, sw, 1, 4)
 	_flare_draw(c, g, t)
+	_store_draw(c, g, t)
 	c.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
@@ -32988,3 +33012,328 @@ func _cust_quake_on() -> void:
 			(m as ShaderMaterial).set_shader_parameter("cq", 1.0)
 	if _ev("CQUAKE") != "":
 		print("CQ road=", mats.road.get_shader_parameter("cq"), " wet=", road_wet != null)
+
+
+# ---------------------------------------------------------------- tubeOut: Waffenwürfel (John)
+# Statt der Waffenfelder: Reihen schwebender Hologramm-Würfel quer über die Fahrbahn, lückenlos so breit wie das Schiff –
+# wer durchfährt, bekommt immer eine Waffe, aber man wählt welche. Jede Reihe zufällig gemischt; ein genommener Würfel
+# zerplatzt und kommt nach ein paar Sekunden mit einer neuen Waffe wieder. Gleiche Waffe nochmal = SUPER, dann MEGA.
+# Dazu ein Lager links unten: neue Würfel ersetzen immer die obere (aktive) Waffe, ein Tipp tauscht oben und Lager.
+const WCUBE_N = 5          # Würfel je Reihe
+const WCUBE_BACK = 4.0     # Sekunden bis ein genommener Würfel wiederkommt
+const STORE_C = Vector2(158.0, 1318.0)   # Lager-Knopf: spiegelbildlich zum Flare-Knopf
+var wcubes = []            # je Würfel: {"zr", "lat", "w", "t" (bis wann weg), "pop", "nodes": [[box, sprite], …]}
+var wcube_rows = []        # lap-lokale z der Reihen (sortiert)
+var wcube_mat: ShaderMaterial = null
+var wicon_tex = {}
+var store_req = false
+
+
+func _wcube_on() -> bool:
+	return T.TUBE
+
+
+func _wcube_icon(w: String) -> Texture2D:
+	if wicon_tex.has(w):
+		return wicon_tex[w]
+	var vp = SubViewport.new()
+	vp.size = Vector2i(128, 128)
+	vp.transparent_bg = true
+	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var ctl = Control.new()
+	ctl.size = Vector2(128, 128)
+	ctl.draw.connect(func(): _wicon(ctl, Vector2(64, 64), 40.0, w, Color(1, 1, 1, 1)))
+	vp.add_child(ctl)
+	add_child(vp)
+	wicon_tex[w] = vp.get_texture()
+	return wicon_tex[w]
+
+
+func _wcube_pick_row() -> Array:
+	# ohne Doppelte (solange genug Waffen da sind), gewichtet wie bisher
+	var out = []
+	for _i in range(WCUBE_N):
+		var w = _pick_w()
+		for _t in range(8):
+			if not out.has(w):
+				break
+			w = _pick_w()
+		out.append(w)
+	return out
+
+
+func _wcube_lat(i: int) -> float:
+	var cw = 2.0 * T.TW / WCUBE_N
+	return -T.TW + cw * (i + 0.5)
+
+
+func _wcube_build(n: Node3D, copy: int) -> void:
+	if wcube_mat == null:
+		wcube_mat = _shader_mat("""
+shader_type spatial;
+render_mode unshaded,blend_add,cull_disabled,depth_draw_never,shadows_disabled,fog_disabled;
+instance uniform vec3 col=vec3(1.);
+instance uniform float al=1.;
+instance uniform float ph=0.;
+varying vec3 lp;
+void vertex(){
+	lp=VERTEX/.62;
+	float a=TIME*.9+ph;
+	mat2 r=mat2(vec2(cos(a),sin(a)),vec2(-sin(a),cos(a)));
+	VERTEX.xz=r*VERTEX.xz;
+	VERTEX.y+=sin(TIME*2.+ph)*.06;
+}
+void fragment(){
+	vec3 a=abs(lp)*2.;
+	float mx=max(a.x,max(a.y,a.z));
+	float mn=min(a.x,min(a.y,a.z));
+	float mid=a.x+a.y+a.z-mx-mn;
+	float edge=smoothstep(.86,.97,mid);
+	float pu=.8+.2*sin(TIME*5.+ph*3.);
+	ALBEDO=col*(edge*1.7*pu+.12)*al;
+}""")
+		var rows = {}
+		for wp in wpads:
+			var zr = fposmod(float(wp[0]) - 20.0, T.LAP) + 20.0
+			rows[snappedf(zr, 0.01)] = true
+		wcube_rows = rows.keys()
+		wcube_rows.sort()
+		if _ev("WCDBG") != "":
+			print("WCROWS ", wcube_rows, " LAP=", T.LAP)
+		for zr in wcube_rows:
+			var ws = _wcube_pick_row()
+			for i in range(WCUBE_N):
+				wcubes.append({"zr": float(zr), "lat": _wcube_lat(i), "w": ws[i], "t": -1.0, "pop": -1.0, "nodes": []})
+	var bm = BoxMesh.new()
+	bm.size = Vector3(0.62, 0.62, 0.62)
+	for c in wcubes:
+		var f = T.sframe(float(c.zr) + float(copy) * 0.0, float(c.lat))
+		var root = Node3D.new()
+		root.transform = Transform3D(Basis(f.rr, f.uu, f.fw), f.c + f.uu * 0.55)
+		var box = MeshInstance3D.new()
+		box.mesh = bm
+		box.material_override = wcube_mat
+		box.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		box.set_instance_shader_parameter("col", _v3(WC.get(c.w, Color(1, 1, 1))))
+		box.set_instance_shader_parameter("ph", randf() * TAU)
+		root.add_child(box)
+		var sp = Sprite3D.new()
+		sp.texture = _wcube_icon(c.w)
+		sp.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		sp.shaded = false
+		sp.pixel_size = 0.0044
+		sp.modulate = WC.get(c.w, Color(1, 1, 1)) * Color(1.6, 1.6, 1.6, 1.0)
+		sp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		sp.no_depth_test = false
+		root.add_child(sp)
+		n.add_child(root)
+		c.nodes.append([root, box, sp])
+
+
+func _wcube_set_w(c: Dictionary, w: String) -> void:
+	c.w = w
+	for nd in c.nodes:
+		if is_instance_valid(nd[1]):
+			(nd[1] as MeshInstance3D).set_instance_shader_parameter("col", _v3(WC.get(w, Color(1, 1, 1))))
+		if is_instance_valid(nd[2]):
+			(nd[2] as Sprite3D).texture = _wcube_icon(w)
+			(nd[2] as Sprite3D).modulate = WC.get(w, Color(1, 1, 1)) * Color(1.6, 1.6, 1.6, 1.0)
+
+
+func _wcube_tick(dt: float) -> void:
+	if wcubes.is_empty():
+		return
+	for c in wcubes:
+		var vis = true
+		var sc = 1.0
+		var a = 1.0
+		if float(c.pop) >= 0.0:
+			c.pop = float(c.pop) + dt
+			var u = float(c.pop) / 0.28
+			if u >= 1.0:
+				c.pop = -1.0
+				vis = false
+			else:
+				sc = 1.0 + 1.1 * u
+				a = (1.0 - u) * 2.0
+		elif float(c.t) > race_t:
+			vis = false
+		elif float(c.t) >= 0.0:
+			# wiederkommen: neue Waffe, kurz einblenden
+			if c.get("back", false) == false:
+				c.back = true
+				var nw = _pick_w()
+				_wcube_set_w(c, nw)
+			var u2 = clampf((race_t - float(c.t)) / 0.35, 0.0, 1.0)
+			sc = 0.3 + 0.7 * u2
+			a = u2
+			if u2 >= 1.0:
+				c.t = -1.0
+				c.back = false
+		for nd in c.nodes:
+			if not is_instance_valid(nd[0]):
+				continue
+			var r: Node3D = nd[0]
+			r.visible = vis
+			if vis:
+				(nd[1] as Node3D).scale = Vector3.ONE * sc
+				(nd[1] as MeshInstance3D).set_instance_shader_parameter("al", a)
+				(nd[2] as Sprite3D).modulate.a = clampf(a, 0.0, 1.0)
+
+
+# Fährt das Schiff gerade durch eine Würfelreihe? Gibt die Waffe zurück (oder ""). take=false: nur nachsehen.
+func _wcube_cross(s: Dictionary) -> Dictionary:
+	var zl = fposmod(float(s.z) - 20.0, T.LAP) + 20.0
+	var prev = float(s.get("cq", zl))
+	s.cq = zl
+	if wcube_rows.is_empty() or s.air or absf(zl - prev) > 30.0:
+		return {}
+	var hit = -1.0
+	for zr in wcube_rows:
+		var z = float(zr)
+		if z > prev and z <= zl:
+			hit = z
+			break
+	if hit < 0.0:
+		return {}
+	var lat = float(s.lat)
+	if absf(lat) > T.TW + 0.2:
+		return {}
+	var i = clampi(int(floor((lat + T.TW) / (2.0 * T.TW / WCUBE_N))), 0, WCUBE_N - 1)
+	for c in wcubes:
+		if absf(float(c.zr) - hit) < 0.02 and absf(float(c.lat) - _wcube_lat(i)) < 0.01:
+			if float(c.t) > race_t or float(c.pop) >= 0.0:
+				return {}   # gerade weg
+			return c
+	return {}
+
+
+func _wcube_take(c: Dictionary) -> void:
+	c.pop = 0.0
+	c.t = race_t + WCUBE_BACK
+	c.back = false
+
+
+# Spieler fährt durch einen Würfel
+func _wcube_player(g: Dictionary, racing: bool) -> void:
+	if _ev("TSTORE") != "" and str(g.get("wpn2", "")) == "":
+		g.wpn2 = _ev("TSTORE")
+	if not racing:
+		g.cq = fposmod(float(g.z) - 20.0, T.LAP) + 20.0
+		return
+	var c = _wcube_cross(g)
+	if c.is_empty():
+		return
+	var w: String = c.w
+	_wcube_take(c)
+	if _ev("WCDBG") != "":
+		print("WCPICK ", w, " have=", g.wpn, " store=", g.get("wpn2", ""))
+	_snd("load_weapon", 0.0)
+	if g.wpn == w and g.get("mega", false):
+		_heal(g, 0.10)   # schon MEGA: heilt stattdessen
+		_msg("+10 % ENERGY", Color(0.45, 1.0, 0.55))
+		return
+	if g.wpn == w:
+		# gleiche Waffe nochmal: SUPER, dann MEGA
+		if g.get("sup", false):
+			g.mega = true
+			g.wpc = 4
+			_tip("mega", "Every weapon has its own huge effect – fire it!")
+			_snd("pick", 0.0, 1.6)
+			_snd("vo_mega", 3.0)
+			_flash(Color(1.0, 0.35, 0.9), 0.45)
+			_msg("MEGA " + WN.get(w, ""), Color(1.0, 0.45, 0.95))
+		else:
+			g.sup = true
+			g.wpc = 3
+			_tip("sup1", "Same weapon again = SUPER. Once more = MEGA.")
+			_snd("pick", -2.0, 1.35)
+			_snd("vo_super", 3.0)
+			_flash(Color(1.0, 0.8, 0.3), 0.35)
+			_msg("SUPER " + WN.get(w, ""), Color(1.0, 0.82, 0.35))
+		return
+	g.wpn = w
+	g.wpc = 1
+	g.sup = false
+	g.mega = false
+	var wv = "vo_" + w
+	get_tree().create_timer(0.3).timeout.connect(func(): _snd(wv, 3.0))
+	if w == "orbs" and g.orbs > 0.0:
+		g.sup = true
+	if str(g.get("wpn2", "")) == "":
+		_tip("store", "Tap STORE (bottom left) to swap your weapon into storage – new cubes only replace the top one.")
+
+
+# Lager: oben und unten tauschen
+func _store_swap(g: Dictionary) -> void:
+	var a = [g.wpn, int(g.get("wpc", 1)), bool(g.get("sup", false)), bool(g.get("mega", false))]
+	var b = [str(g.get("wpn2", "")), int(g.get("wpc2", 1)), bool(g.get("sup2", false)), bool(g.get("mega2", false))]
+	if a[0] == "" and b[0] == "":
+		return
+	g.wpn = b[0]
+	g.wpc = b[1]
+	g.sup = b[2]
+	g.mega = b[3]
+	g.wpn2 = a[0]
+	g.wpc2 = a[1]
+	g.sup2 = a[2]
+	g.mega2 = a[3]
+	g.st_anim = 1.0
+	_snd("click", 0.0, 1.1)
+
+
+func _store_hit(pos: Vector2) -> bool:
+	if not _wcube_on() or int(cfg.get("hud", 2)) != 2 or ships.is_empty():
+		return false
+	var vp = get_viewport().get_visible_rect().size
+	var k = vp.x / GA_W
+	var cpos = Vector2(STORE_C.x * k, vp.y - (GA_H - STORE_C.y) * k)
+	return pos.distance_to(cpos) < FLARE_R * 1.35 * k
+
+
+func _store_draw(c: Control, g: Dictionary, t: float) -> void:
+	if not _wcube_on() or not state in ["race", "count"]:
+		return
+	var p = STORE_C
+	var w2 = str(g.get("wpn2", ""))
+	var an = float(g.get("st_anim", 0.0))
+	c.draw_circle(p, FLARE_R, Color(0.03, 0.04, 0.08, 0.8))
+	if w2 != "":
+		var wc: Color = WC.get(w2, Color(1, 1, 1))
+		if g.get("sup2", false):
+			wc = Color(1.0, 0.78, 0.2)
+		c.draw_circle(p, FLARE_R - 4.0, Color(wc, 0.16 + 0.3 * an))
+		c.draw_arc(p, FLARE_R, 0.0, TAU, 48, Color(wc, 0.85), 4.0, true)
+		_wicon(c, p + Vector2(0, -4), 22.0 * (1.0 + 0.25 * an), w2, Color(1, 1, 1, 0.95))
+	else:
+		c.draw_arc(p, FLARE_R, 0.0, TAU, 48, Color(1, 1, 1, 0.22), 3.0, true)
+		# zwei Pfeile: tauschen
+		var ic = Color(1, 1, 1, 0.35)
+		c.draw_arc(p, 18.0, PI * 1.1, PI * 1.9, 12, ic, 3.0, true)
+		c.draw_arc(p, 18.0, PI * 0.1, PI * 0.9, 12, ic, 3.0, true)
+	_ga_txt(c, p + Vector2(0, 36), ("MEGA" if g.get("mega2", false) else ("SUPER" if g.get("sup2", false) else "STORE")) if w2 != "" else "STORE", 15, Color(1, 1, 1, 0.9 if w2 != "" else 0.35), 1, 3)
+	if an > 0.0:
+		g.st_anim = maxf(0.0, an - get_process_delta_time() * 4.0)
+
+
+# Gegner: nur ein Platz – nehmen, was sie benutzen können; gleiche Waffe nochmal macht sie manchmal SUPER
+func _wcube_ai(o: Dictionary) -> void:
+	var c = _wcube_cross(o)
+	if c.is_empty():
+		return
+	var w: String = c.w
+	var usable = false
+	for x in WP_AI:
+		if x[0] == w:
+			usable = true
+	if not usable:
+		return
+	if o.wpn == "":
+		_wcube_take(c)
+		o.wpn = w
+		o.wpc = 1
+		o.wT = randf_range(0.6, 2.5)
+	elif o.wpn == w and not o.get("sup", false):
+		_wcube_take(c)
+		if randf() < 0.5:
+			o.sup = true
