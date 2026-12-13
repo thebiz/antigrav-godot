@@ -21116,6 +21116,29 @@ func _warm_step(delta: float) -> void:
 		for k4 in ["boom0", "boom1", "boom2", "smoke5", "wisp8"]:
 			var q4 = _fb_quad(k4, wf.c + wf.uu * 0.6, 0.5)
 			q4.visible = true
+		if T.TUBE:
+			# tubeOut (John: kurzer Ruckler am Start, z. B. bei Platine): alle Tunnel-Shader und die neuen Effekte
+			# (Waffenwürfel, Filmlook der Raketenkamera, Pixel-Zerfall) einmal unter dem Ladebild mitzeichnen
+			var qm = QuadMesh.new()
+			qm.size = Vector2(0.4, 0.4)
+			var kx = 0
+			for mk in mats.keys():
+				if str(mk).begins_with("tsty") and mats[mk] is Material:
+					var qi = MeshInstance3D.new()
+					qi.mesh = qm
+					qi.material_override = mats[mk]
+					add_child(qi)
+					qi.global_position = wf.c + wf.uu * 0.5 + wf.rr * (float(kx % 6) - 2.5) * 0.3 + wf.fw * float(kx / 6) * 0.2
+					kx += 1
+			if wcube_mat != null:
+				var bq = MeshInstance3D.new()
+				bq.mesh = BoxMesh.new()
+				bq.material_override = wcube_mat
+				add_child(bq)
+				bq.global_position = wf.c + wf.uu * 0.9
+			var cb = _cine_bars("", "")
+			cb.layer = 19   # unter dem Ladebild
+			warm_cb = cb
 		return
 	# ein paar Bilder lang aktualisieren, damit alles wirklich gezeichnet wird
 	_fx_update(delta)
@@ -25264,6 +25287,7 @@ func _mcl_tick() -> void:
 # Normal zündet die Rakete sofort. Ab und zu (erste Rakete im Rennen, danach selten) klinkt sie sichtbar aus:
 # Kamera nah seitlich am Schiff, leichte Zeitlupe, Rakete sackt ab, zündet, schießt los – dann weich zurück.
 var dcam = {}
+var warm_cb = null
 var slow_stuck = 0.0
 var dc_last = -999.0
 
@@ -31233,6 +31257,7 @@ func _ga_draw(c: Control) -> void:
 	_ga_txt(c, fp + Vector2(0, 30), "FIRE", 20, sw, 1, 4)
 	_flare_draw(c, g, t)
 	_store_draw(c, g, t)
+	_mmap_tick()
 	c.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
@@ -33524,3 +33549,105 @@ COLOR=vec4(clamp(c,0.,1.),1.);
 	cl.add_child(bx)
 	add_child(cl)
 	return cl
+
+
+# ---------------------------------------------------------------- tubeOut: Minikarte (John)
+# Links in der Mitte, durchsichtig: die Strecke als Linie von oben, alle Fahrer als Punkte in ihrer Lackfarbe, du hervorgehoben.
+# Darunter der Abstand zum Führenden in Metern und in Sekunden bei deinem aktuellen Tempo (bist du vorn: dein Vorsprung).
+var mmap_pts = PackedVector2Array()
+var mmap_box = Rect2()
+
+
+func _mmap_tick() -> void:
+	if not T.TUBE or ships.is_empty():
+		return
+	if not hud.has("mmap") or not is_instance_valid(hud.mmap):
+		var cv = Control.new()
+		cv.set_anchors_preset(Control.PRESET_FULL_RECT)
+		cv.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cv.draw.connect(func(): _mmap_draw(cv))
+		hud.layer.add_child(cv)
+		hud.mmap = cv
+		mmap_pts = PackedVector2Array()
+	if mmap_pts.is_empty():
+		var lo = Vector2(INF, INF)
+		var hi = Vector2(-INF, -INF)
+		var n = 160
+		for i in range(n + 1):
+			var c: Vector3 = T.frame(T.ZST + T.LAP * float(i) / n).c
+			var p = Vector2(c.x, c.z)
+			mmap_pts.append(p)
+			lo = Vector2(minf(lo.x, p.x), minf(lo.y, p.y))
+			hi = Vector2(maxf(hi.x, p.x), maxf(hi.y, p.y))
+		mmap_box = Rect2(lo, hi - lo)
+	(hud.mmap as Control).visible = state in ["race", "count"] and mc.is_empty()
+	(hud.mmap as Control).queue_redraw()
+
+
+func _mmap_map(p: Vector2, area: Rect2) -> Vector2:
+	var s = minf(area.size.x / maxf(mmap_box.size.x, 1.0), area.size.y / maxf(mmap_box.size.y, 1.0))
+	var off = area.position + (area.size - mmap_box.size * s) * 0.5
+	return off + (p - mmap_box.position) * s
+
+
+func _mmap_draw(cv: Control) -> void:
+	if mmap_pts.size() < 2:
+		return
+	var vp = cv.get_viewport_rect().size
+	var w = vp.x * 0.3
+	var area = Rect2(Vector2(vp.x * 0.035, vp.y * 0.42 - w * 0.5), Vector2(w, w))
+	var pl = PackedVector2Array()
+	for p in mmap_pts:
+		pl.append(_mmap_map(p, area))
+	var lw = maxf(2.0, vp.x * 0.004)
+	cv.draw_polyline(pl, Color(0, 0, 0, 0.35), lw * 3.0, true)
+	cv.draw_polyline(pl, Color(1, 1, 1, 0.38), lw, true)
+	var g: Dictionary = ships[0]
+	var lead = null
+	for o in ships:
+		if o.out:
+			continue
+		if lead == null or float(o.z) > float(lead.z):
+			lead = o
+	var r = vp.x * 0.008
+	for i in range(ships.size() - 1, -1, -1):
+		var o: Dictionary = ships[i]
+		if o.out:
+			continue
+		var c: Vector3 = T.frame(T.ZST + fposmod(float(o.z) - T.ZST, T.LAP)).c
+		var q = _mmap_map(Vector2(c.x, c.z), area)
+		var col: Color = _racer_tint(int(o.idx))
+		if i == 0:
+			var pu = 0.5 + 0.5 * sin(Time.get_ticks_msec() / 1000.0 * 6.0)
+			cv.draw_circle(q, r * (2.6 + 0.6 * pu), Color(col, 0.25))
+			cv.draw_circle(q, r * 1.7, Color(1, 1, 1, 0.95))
+			cv.draw_circle(q, r * 1.15, col)
+		else:
+			cv.draw_circle(q, r * 1.1, Color(0, 0, 0, 0.5))
+			cv.draw_circle(q, r * 0.8, Color(col, 0.9))
+			if o == lead:
+				cv.draw_arc(q, r * 1.6, 0.0, TAU, 20, Color(1.0, 0.85, 0.3, 0.9), maxf(1.5, r * 0.3), true)
+	# Abstand zum Führenden (oder Vorsprung, wenn du vorn bist)
+	var fnt = ThemeDB.fallback_font
+	var fs = int(vp.x * 0.03)
+	var txt = ""
+	var tc = Color(1, 1, 1, 0.85)
+	if lead == g:
+		var sec = null
+		for o in ships:
+			if o == g or o.out:
+				continue
+			if sec == null or float(o.z) > float(sec.z):
+				sec = o
+		if sec != null:
+			var dz = float(g.z) - float(sec.z)
+			txt = "LEAD  %d m · %.1f s" % [int(round(dz * HV_M)), dz / maxf(float(g.spd), 1.0)]
+			tc = Color(0.5, 1.0, 0.6, 0.95)
+	elif lead != null:
+		var dz2 = float(lead.z) - float(g.z)
+		txt = "1ST  +%d m · %.1f s" % [int(round(dz2 * HV_M)), dz2 / maxf(float(g.spd), 1.0)]
+		tc = Color(1.0, 0.85, 0.4, 0.95)
+	if txt != "":
+		var tp = Vector2(area.position.x, area.end.y + fs * 1.3)
+		cv.draw_string_outline(fnt, tp, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 6, Color(0, 0, 0, 0.7))
+		cv.draw_string(fnt, tp, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, tc)
