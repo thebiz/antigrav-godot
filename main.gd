@@ -33233,6 +33233,9 @@ func _wcube_tick(dt: float) -> void:
 				a = (1.0 - u) * 2.0
 		elif float(c.t) > race_t:
 			vis = false
+		if float(c.get("fl", 0.0)) > 0.0:
+			c.fl = maxf(0.0, float(c.fl) - dt * 4.0)
+			a *= 1.0 + 2.5 * float(c.fl)
 		elif float(c.t) >= 0.0:
 			# wiederkommen: neue Waffe, kurz einblenden
 			if c.get("back", false) == false:
@@ -33427,7 +33430,9 @@ func _wcube_ai(o: Dictionary) -> void:
 	if c.is_empty():
 		return
 	var w: String = c.w
-	_wcube_take(c, 0.3)   # Gegner: Würfel zerplatzt kurz und steht gleich mit neuer Waffe wieder da
+	# Gegner: Würfel bleibt an Ort und Stelle und wechselt nur die Waffe (kurz aufblitzen) – John: wirkte sonst, als springe er
+	_wcube_set_w(c, _pick_w())
+	c.fl = 1.0
 	var usable = false
 	for x in WP_AI:
 		if x[0] == w:
@@ -33479,7 +33484,7 @@ COLOR=vec4(clamp(c,0.,1.),1.);
 	bx.add_child(fl)
 	for top in [true, false]:
 		var r = ColorRect.new()
-		r.color = Color(0, 0, 0, 0.92)
+		r.color = Color(0, 0, 0, 1.0)
 		r.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		r.set_anchors_preset(Control.PRESET_TOP_WIDE if top else Control.PRESET_BOTTOM_WIDE)
 		if top:
