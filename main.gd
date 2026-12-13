@@ -19582,7 +19582,7 @@ func _weapons(dt: float, racing: bool) -> void:
 	if wz < 0.0 or not _pad_ok(_wzp(wk)):
 		wz = 9.0
 	# Magnet: kurz vor einer Waffensäule zieht sie dich sanft auf ihre Spur (danebenzielen wird verziehen, hinsteuern musst du trotzdem)
-	var can_pick = (g.wpn == "" or not g.get("mega", false)) and not _wcube_on()
+	var can_pick = g.wpn == "" or not g.get("mega", false) or _wcube_on()   # Magnet zieht auch zum Waffenwürfel
 	if _wcube_on():
 		_wcube_player(g, racing)
 		if store_req:
@@ -33096,7 +33096,7 @@ instance uniform float al=1.;
 instance uniform float ph=0.;
 varying vec3 lp;
 void vertex(){
-	lp=VERTEX/.62;
+	lp=VERTEX/.75;
 	float a=TIME*.9+ph;
 	mat2 r=mat2(vec2(cos(a),sin(a)),vec2(-sin(a),cos(a)));
 	VERTEX.xz=r*VERTEX.xz;
@@ -33109,22 +33109,21 @@ void fragment(){
 	float mid=a.x+a.y+a.z-mx-mn;
 	float edge=smoothstep(.86,.97,mid);
 	float pu=.8+.2*sin(TIME*5.+ph*3.);
-	ALBEDO=col*(edge*1.7*pu+.12)*al;
+	ALBEDO=col*(edge*1.8*pu+.05)*al;
 }""")
+		# John: nicht die ganze Fahrbahn voll – je Stelle nur ein Würfel, an wechselnder Position (wie die alten Felder)
 		var rows = {}
 		for wp in wpads:
 			var zr = fposmod(float(wp[0]) - 20.0, T.LAP) + 20.0
-			rows[snappedf(zr, 0.01)] = true
+			rows[snappedf(zr, 0.01)] = float(wp[1])
 		wcube_rows = rows.keys()
 		wcube_rows.sort()
 		if _ev("WCDBG") != "":
 			print("WCROWS ", wcube_rows, " LAP=", T.LAP)
 		for zr in wcube_rows:
-			var ws = _wcube_pick_row()
-			for i in range(WCUBE_N):
-				wcubes.append({"zr": float(zr), "lat": _wcube_lat(i), "w": ws[i], "t": -1.0, "pop": -1.0, "nodes": []})
+			wcubes.append({"zr": float(zr), "lat": float(rows[zr]), "w": _pick_w(), "t": -1.0, "pop": -1.0, "nodes": []})
 	var bm = BoxMesh.new()
-	bm.size = Vector3(0.62, 0.62, 0.62)
+	bm.size = Vector3(0.75, 0.75, 0.75)
 	for c in wcubes:
 		var f = T.sframe(float(c.zr) + float(copy) * 0.0, float(c.lat))
 		var root = Node3D.new()
@@ -33216,11 +33215,9 @@ func _wcube_cross(s: Dictionary) -> Dictionary:
 	if hit < 0.0:
 		return {}
 	var lat = float(s.lat)
-	if absf(lat) > T.TW + 0.2:
-		return {}
-	var i = clampi(int(floor((lat + T.TW) / (2.0 * T.TW / WCUBE_N))), 0, WCUBE_N - 1)
+	var hw = float(fx.pillar.get("hitw", 0.5)) * 1.8   # so breit wie früher die Säule in der Röhre
 	for c in wcubes:
-		if absf(float(c.zr) - hit) < 0.02 and absf(float(c.lat) - _wcube_lat(i)) < 0.01:
+		if absf(float(c.zr) - hit) < 0.02 and absf(float(c.lat) - lat) < hw:
 			if float(c.t) > race_t or float(c.pop) >= 0.0:
 				return {}   # gerade weg
 			return c
