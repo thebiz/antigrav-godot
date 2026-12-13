@@ -2695,7 +2695,7 @@ func _post_update(dt: float) -> void:
 	if _ev("VMODE") != "":
 		cfg.vmode = int(_ev("VMODE"))   # nur zum Testen
 	# Raketenkamera im Flug: Wärmebild (Gegner glüht, siehe _mc_mark); sonst Cockpit-Sicht wie eingestellt
-	_sp(post, "vm", (5 if _ev("HEATRAW") != "" else 3) if (not mc.is_empty() and mc.get("hold", 0.0) < 0.0 and not mc.has("ci") and state == "race") else (int(cfg.get("vmode", 0)) if _ck_on() else 0))
+	_sp(post, "vm", (5 if _ev("HEATRAW") != "" else 3) if (not T.TUBE and not mc.is_empty() and mc.get("hold", 0.0) < 0.0 and not mc.has("ci") and state == "race") else (int(cfg.get("vmode", 0)) if _ck_on() else 0))
 	# Blackout: flackert beim Ausgehen kurz, bleibt dunkel, kommt am Ende flackernd zurück (wie Neonröhren)
 	if _ev("BLKT") != "" and state == "race" and blk_t <= 0.0 and race_t > float(_ev("BLKT")) and race_t < float(_ev("BLKT")) + 0.1:
 		blk_t = 5.0
@@ -17353,6 +17353,7 @@ func _add_shot(from: Dictionary, at_player := false, homing := false, dir := 1.0
 	gb.material_override = gm
 	gb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	gb.position = Vector3(0, cap.height * 0.45, 0)
+	gb.add_to_group("rkglow")
 	fl.add_child(gb)
 	mi.add_child(_rocket_model(rl))
 	# Raketen-Triebwerk (neue Aufnahme): fliegt mit, laut in der Verfolgungskamera, Doppler beim Vorbeiflug
@@ -18205,7 +18206,7 @@ var tip_w = {}
 
 
 func _tip(id: String, text: String) -> void:
-	if int(cfg.get("tips", 1)) != 1 or state != "race" or not rpf.is_empty() or free_ride:
+	if int(cfg.get("tips", 1)) != 1 or state != "race" or not rpf.is_empty() or free_ride or not mc.is_empty():   # nicht mitten in die Raketenkamera
 		return
 	var seen: PackedStringArray = str(cfg.get("tseen", "")).split(",", false)
 	if seen.has(id):
@@ -19973,6 +19974,8 @@ func _weapons(dt: float, racing: bool) -> void:
 						(olt as OmniLight3D).set_meta("e0", (olt as OmniLight3D).light_energy)
 					var e0 = float((olt as OmniLight3D).get_meta("e0"))
 					(olt as OmniLight3D).light_energy = e0 * (0.08 if ig < 0.0 else (1.0 + 2.0 * clampf(1.0 - ig / 0.4, 0.0, 1.0)))
+					if T.TUBE and not mc.is_empty() and mc.get("hold", 0.0) < 0.0:
+						(olt as OmniLight3D).light_energy *= 0.2   # Raketenkamera: das Licht der Düse blendete das ganze Bild weiß
 				if ig < 0.0:
 					(fln as Node3D).scale = Vector3.ONE * 0.001   # noch nicht gezündet
 				elif ig < 0.4:
@@ -19984,6 +19987,8 @@ func _weapons(dt: float, racing: bool) -> void:
 					(fln as Node3D).position.y = float((fln as Node3D).get_meta("y0", (fln as Node3D).position.y))
 				if ig >= 0.0:
 					_rk_trail(sh, f, dt)
+				if T.TUBE and not mc.is_empty() and mc.get("hold", 0.0) < 0.0:
+					(fln as Node3D).scale *= 0.6   # Raketenkamera: Flamme sichtbar, aber kein weißer Fleck über dem halben Bild
 			for k in range(1, bn):
 				(sh.ex[k - 1] as Node3D).global_transform = Transform3D(bb, bp + _braid_off(f, bn, k, sh.t))
 	# Minen
@@ -22371,7 +22376,7 @@ func _phys(s: Dictionary, inp: float, is_p: bool, dt: float, racing: bool) -> vo
 			(s.node as Node3D).visible = vis_on
 	if is_p and _ev("TOPP") != "" and not s.get("topp", false):
 		s.topp = true
-	if is_p and _ev("TWPN") != "" and racing and race_t > 2.0 and not s.get("twpn", false):
+	if is_p and _ev("TWPN") != "" and racing and race_t > (float(_ev("TWPNT")) if _ev("TWPNT") != "" else 2.0) and not s.get("twpn", false):
 		s.twpn = true   # nur zum Testen: Waffe geben und sofort zünden
 		s.wpn = _ev("TWPN")
 		s.sup = _ev("TSUP") != ""   # Test: Super-Waffe
@@ -25318,6 +25323,9 @@ func _mc_start(sh: Dictionary) -> void:
 	if int(cfg.get("mcam", 1)) != 1 or state != "race":   # immer mitfliegen – auch ohne Ziel, bis sie verpufft
 		return
 	mc = {"sh": sh, "t": 0.0, "hold": -1.0, "p": Vector3.ZERO, "l": Vector3.ZERO, "pm": Vector3.ZERO, "up": Vector3.UP, "new": true}
+	if T.TUBE:
+		# Glutbälle der Raketen klein: von hinten gesehen deckten sie als weißer Fleck das halbe Bild zu (John: „man sieht nichts“)
+		get_tree().call_group("rkglow", "set_scale", Vector3.ONE * 0.3)
 	mc_log.clear()
 	mc_log_t = 0.0
 	var pl0: Dictionary = ships[0]
@@ -25332,7 +25340,48 @@ func _mc_start(sh: Dictionary) -> void:
 	var lb = Label.new()
 	lb.text = "●  MISSILE CAM"
 	if T.TUBE:
-		lb.visible = false   # tubeOut: der Sucherkopf-Rahmen (_mc_seeker) zeigt das selbst
+		# tubeOut (John): man soll sofort sehen „jetzt läuft die Raketenkamera“ – Kinobalken oben und unten,
+		# oben drin rot blinkend „● MISSILE CAM“, unten „FOLLOWING YOUR MISSILE“
+		var bx = Control.new()
+		bx.set_anchors_preset(Control.PRESET_FULL_RECT)
+		bx.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var vh = get_viewport().get_visible_rect().size.y
+		for top in [true, false]:
+			var r = ColorRect.new()
+			r.color = Color(0, 0, 0, 0.92)
+			r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			r.set_anchors_preset(Control.PRESET_TOP_WIDE if top else Control.PRESET_BOTTOM_WIDE)
+			if top:
+				r.offset_bottom = vh * 0.085
+			else:
+				r.offset_top = -vh * 0.07
+			var ln = ColorRect.new()
+			ln.color = Color(1.0, 0.25, 0.2, 0.9)
+			ln.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			ln.set_anchors_preset(Control.PRESET_BOTTOM_WIDE if top else Control.PRESET_TOP_WIDE)
+			if top:
+				ln.offset_top = -3
+			else:
+				ln.offset_bottom = 3
+			r.add_child(ln)
+			var t2 = Label.new()
+			t2.text = "●  MISSILE CAM" if top else "FOLLOWING YOUR MISSILE"
+			t2.add_theme_font_size_override("font_size", int(vh * (0.03 if top else 0.022)))
+			t2.add_theme_color_override("font_color", Color(1.0, 0.3, 0.25) if top else Color(1, 1, 1, 0.8))
+			t2.set_anchors_preset(Control.PRESET_FULL_RECT)
+			t2.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			t2.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM if top else VERTICAL_ALIGNMENT_CENTER
+			t2.offset_bottom = -vh * 0.01 if top else 0.0
+			t2.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			r.add_child(t2)
+			if top:
+				var tw = t2.create_tween().set_loops()
+				tw.tween_property(t2, "modulate:a", 0.35, 0.45)
+				tw.tween_property(t2, "modulate:a", 1.0, 0.45)
+			bx.add_child(r)
+		hud.layer.add_child(bx)
+		mc.lbx = bx
+		lb.visible = false
 	lb.add_theme_font_size_override("font_size", 26)
 	lb.add_theme_color_override("font_color", Color(1.0, 0.3, 0.3))
 	lb.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
@@ -25741,6 +25790,12 @@ func _mc_end() -> void:
 	_mcl("ENDE state=%s kc=%s" % [str(state), str(not kc.is_empty())])
 	_mcl_save()
 	_heat_off()
+	if mc.has("lbx") and is_instance_valid(mc.lbx):
+		(mc.lbx as Node).queue_free()
+	if T.TUBE:
+		get_tree().call_group("rkglow", "set_scale", Vector3.ONE)
+		if ships.size() > 0 and is_instance_valid(ships[0].node) and not ships[0].out:
+			(ships[0].node as Node3D).visible = true
 	if mc.has("mkl") and is_instance_valid(mc.mkl):
 		(mc.mkl as Node).queue_free()
 	if mc.has("ci") and state != "kill":
@@ -27963,13 +28018,21 @@ func _mc_cam(dt: float) -> bool:
 				# tubeOut (John): im Tunnel tiefer – knapp über der Fahrbahn, nicht unter der Decke; weiter hinten, damit
 				# man die Rakete mit ihrem Feuerschweif vor sich sieht und versteht, dass man ihr folgt
 				var hp = (P - f.c).dot(f.uu)
-				want = P - fw * 3.1 + f.uu * (clampf(hp + 0.45, 0.55, 0.95) - hp)
+				want = P - fw * 4.6 + f.uu * (clampf(hp + 0.8, 0.9, 1.2) - hp)   # weiter hinten/höher: sonst füllt die Flamme das ganze Bild
 				# die erste Sekunde in Zeitlupe: man sieht die Rakete losfliegen und den Schnitt in ihre Kamera
 				var rt0 = float(mc.get("rt0", -1.0))
 				if rt0 < 0.0:
 					mc.rt0 = Time.get_ticks_msec() / 1000.0
 					rt0 = float(mc.rt0)
 				var since = Time.get_ticks_msec() / 1000.0 - rt0
+				# John: genau hinter der Rakete, Blick stur in Flugrichtung – man sieht Rakete, Düse und Feuerschweif
+				look = P + fw * 9.0 + f.uu * 0.35
+				if since < 0.55 and ships.size() > 0 and is_instance_valid(ships[0].node):
+					# Ausklinken: kurz seitlich am eigenen Schiff – man sieht die Rakete vom Schiff weg starten
+					var sp0: Vector3 = (ships[0].node as Node3D).global_position
+					var fs = T.sframe(float(ships[0].z), float(ships[0].lat))
+					want = sp0 + fs.rr * 1.6 - fs.fw * 0.6 + fs.uu * 0.55
+					look = P + fw * 1.5
 				if since < 1.2:
 					Engine.time_scale = lerpf(0.3, 1.0, smoothstep(0.5, 1.2, since))
 				elif not mc.get("rts", false):
@@ -27982,7 +28045,12 @@ func _mc_cam(dt: float) -> bool:
 			_mc_lock(sh)
 			_mc_mark(sh.get("tg"))
 			_mc_seeker(sh)
-			_heat_on(sh.get("tg"))
+			if T.TUBE and ships.size() > 0 and is_instance_valid(ships[0].node):
+				# eigenes Schiff ausblenden, solange die Kamera direkt daneben hängt – sonst blendet sein Antrieb alles weiß
+				var nearme = ((ships[0].node as Node3D).global_position - want).length() < 6.0 and float(mc.get("rt0", 0.0)) > 0.0 and Time.get_ticks_msec() / 1000.0 - float(mc.rt0) >= 0.55
+				(ships[0].node as Node3D).visible = not nearme
+			if not T.TUBE:   # tubeOut (John): in Farbe – Rakete, Flamme und Gegner gut erkennbar, kein Wärmebild
+				_heat_on(sh.get("tg"))
 			mc.p = want if mc.new else (mc.p as Vector3).lerp(want, 1.0 - exp(-dt * 20.0))
 			mc.l = look if mc.new else (mc.l as Vector3).lerp(look, 1.0 - exp(-dt * 14.0))
 			mc.pm = P
@@ -28004,7 +28072,13 @@ func _mc_cam(dt: float) -> bool:
 		mc.hold -= rdt
 		# langsam zurückweichen und etwas steigen, Blick bleibt auf der Explosion
 		var back: Vector3 = ((mc.p as Vector3) - (mc.pm as Vector3)).normalized()
-		mc.p = (mc.p as Vector3) + (back * (0.9 if mc.has("ci") else 2.2) + (mc.up as Vector3) * 0.5) * rdt
+		if not T.TUBE:
+			mc.p = (mc.p as Vector3) + (back * (0.9 if mc.has("ci") else 2.2) + (mc.up as Vector3) * 0.5) * rdt
+		else:
+			# tubeOut: zügig längs der Röhre zurück (nicht in die Wand), damit die Explosion nicht das ganze Bild weiß füllt
+			var fb = T.frame(float((mc.sh as Dictionary).get("z", 0.0)))
+			var bk: Vector3 = -(fb.fw as Vector3) * float((mc.sh as Dictionary).get("dir", 1.0))
+			mc.p = (mc.p as Vector3) + (bk * 7.0 + (mc.up as Vector3) * 0.3) * rdt * clampf(float(mc.hold), 0.0, 1.0)
 		if mc.hold <= 0.0:
 			_mc_end()
 			return false
@@ -28027,7 +28101,7 @@ var mc_ca: CameraAttributesPractical
 
 # Schärfe ziehen wie ein echtes Objektiv: Schärfeebene schwingt erst um das Ziel und rastet dann ein
 func _mc_focus(TP: Vector3, t: float) -> void:
-	if int(cfg.get("fblur", 1)) != 1:
+	if int(cfg.get("fblur", 1)) != 1 or T.TUBE:   # tubeOut (John): keine Unschärfe in der Raketenkamera – verwirrt nur
 		return
 	if mc_ca == null:
 		mc_ca = CameraAttributesPractical.new()
@@ -33039,7 +33113,7 @@ func _cust_quake_on() -> void:
 # zerplatzt und kommt nach ein paar Sekunden mit einer neuen Waffe wieder. Gleiche Waffe nochmal = SUPER, dann MEGA.
 # Dazu ein Lager links unten: neue Würfel ersetzen immer die obere (aktive) Waffe, ein Tipp tauscht oben und Lager.
 const WCUBE_N = 5          # Würfel je Reihe
-const WCUBE_BACK = 4.0     # Sekunden bis ein genommener Würfel wiederkommt
+const WCUBE_BACK = 0.8     # John: nicht lange weg – der Würfel wechselt nur kurz die Waffe (in der Gruppe sonst unfair)
 const STORE_C = Vector2(158.0, 1318.0)   # Lager-Knopf: spiegelbildlich zum Flare-Knopf
 var wcubes = []            # je Würfel: {"zr", "lat", "w", "t" (bis wann weg), "pop", "nodes": [[box, sprite], …]}
 var wcube_rows = []        # lap-lokale z der Reihen (sortiert)
@@ -33224,9 +33298,9 @@ func _wcube_cross(s: Dictionary) -> Dictionary:
 	return {}
 
 
-func _wcube_take(c: Dictionary) -> void:
+func _wcube_take(c: Dictionary, back := WCUBE_BACK) -> void:
 	c.pop = 0.0
-	c.t = race_t + WCUBE_BACK
+	c.t = race_t + back
 	c.back = false
 
 
@@ -33365,22 +33439,21 @@ func _store_draw(c: Control, g: Dictionary, t: float) -> void:
 
 # Gegner: nur ein Platz – nehmen, was sie benutzen können; gleiche Waffe nochmal macht sie manchmal SUPER
 func _wcube_ai(o: Dictionary) -> void:
+	# John: fährt ein Gegner durch, ist der Würfel auch für alle anderen erst mal weg
 	var c = _wcube_cross(o)
 	if c.is_empty():
 		return
 	var w: String = c.w
+	_wcube_take(c, 0.3)   # Gegner: Würfel zerplatzt kurz und steht gleich mit neuer Waffe wieder da
 	var usable = false
 	for x in WP_AI:
 		if x[0] == w:
 			usable = true
-	if not usable:
-		return
 	if o.wpn == "":
-		_wcube_take(c)
+		if not usable:
+			w = WP_AI[randi() % WP_AI.size()][0]
 		o.wpn = w
 		o.wpc = 1
 		o.wT = randf_range(0.6, 2.5)
-	elif o.wpn == w and not o.get("sup", false):
-		_wcube_take(c)
-		if randf() < 0.5:
-			o.sup = true
+	elif not o.get("sup", false) and randf() < 0.5:
+		o.sup = true
