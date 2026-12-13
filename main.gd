@@ -12489,24 +12489,96 @@ func _shield_hits_update(dt: float) -> void:
 # tubeOut: alle fahren die R-37 (Johns Entwurf) – jeder Fahrer in eigener Lackfarbe. Farbe 0 = Original (Spieler)
 const R37 = 4
 const SCOLS = [["ORIGINAL", Color(0, 0, 0, 0)], ["RED", Color(1.0, 0.32, 0.3)], ["BLUE", Color(0.35, 0.55, 1.0)],
-	["GREEN", Color(0.4, 1.0, 0.5)], ["GOLD", Color(1.0, 0.8, 0.35)], ["VIOLET", Color(0.75, 0.45, 1.0)],
+	["GREEN", Color(0.4, 1.0, 0.5)], ["GOLD", Color(1.0, 0.74, 0.18)], ["VIOLET", Color(0.75, 0.45, 1.0)],
 	["CYAN", Color(0.35, 0.95, 1.0)], ["ORANGE", Color(1.0, 0.55, 0.2)], ["PINK", Color(1.0, 0.45, 0.8)],
 	["LIME", Color(0.75, 1.0, 0.3)], ["SILVER", Color(0.8, 0.82, 0.88)], ["CRIMSON", Color(0.85, 0.15, 0.25)]]
+
+
+# Umfärben: Textur auf Helligkeit reduzieren und mit der Lackfarbe einfärben – so wird Gold wirklich gold und kippt
+# nicht ins Kupferne, weil die Original-Textur rote/orange Stellen hat (John). Normal-, Metall- und Rauheitsmap bleiben
+const TINT_SH = """
+shader_type spatial;
+uniform sampler2D alb_t : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D nrm_t : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D met_t : hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D rgh_t : hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D em_t : source_color, hint_default_black, filter_linear_mipmap, repeat_enable;
+uniform vec4 met_ch = vec4(0.,0.,1.,0.);
+uniform vec4 rgh_ch = vec4(0.,1.,0.,0.);
+uniform float met_m = 1.;
+uniform float rgh_m = 1.;
+uniform float use_nrm = 1.;
+uniform vec3 em_c = vec3(0.);
+uniform vec3 tint = vec3(1.);
+void fragment(){
+	vec3 a=texture(alb_t,UV).rgb;
+	float l=dot(a,vec3(.299,.587,.114));
+	// helle Lackflächen voll einfärben, sehr dunkle Teile (Fugen, Technik) bleiben dunkel
+	vec3 paint=clamp(tint*pow(l,.85)*1.25,0.,1.);
+	ALBEDO=mix(a,paint,.9);
+	METALLIC=dot(texture(met_t,UV),met_ch)*met_m;
+	ROUGHNESS=dot(texture(rgh_t,UV),rgh_ch)*rgh_m;
+	if(use_nrm>.5){NORMAL_MAP=texture(nrm_t,UV).rgb;}
+	EMISSION=texture(em_t,UV).rgb*em_c;
+}
+"""
+var tint_sh: Shader
+
+
+func _chan(c: int) -> Vector4:
+	match c:
+		BaseMaterial3D.TEXTURE_CHANNEL_RED: return Vector4(1, 0, 0, 0)
+		BaseMaterial3D.TEXTURE_CHANNEL_GREEN: return Vector4(0, 1, 0, 0)
+		BaseMaterial3D.TEXTURE_CHANNEL_BLUE: return Vector4(0, 0, 1, 0)
+		BaseMaterial3D.TEXTURE_CHANNEL_ALPHA: return Vector4(0, 0, 0, 1)
+	return Vector4(0.333, 0.333, 0.333, 0)
 
 
 func _ship_tint(m: Node3D, tint: Color) -> void:
 	if tint.a <= 0.0:
 		return
+	if tint_sh == null:
+		tint_sh = Shader.new()
+		tint_sh.code = TINT_SH
 	for mi in m.find_children("*", "MeshInstance3D", true, false):
 		var m3 := mi as MeshInstance3D
 		if m3.mesh == null:
 			continue
 		for si in range(m3.mesh.get_surface_count()):
 			var mat = m3.get_active_material(si)
-			if mat is BaseMaterial3D:
-				var d: BaseMaterial3D = (mat as BaseMaterial3D).duplicate()
+			if not (mat is BaseMaterial3D):
+				continue
+			var b := mat as BaseMaterial3D
+			if b.albedo_texture == null:
+				var d: BaseMaterial3D = b.duplicate()
 				d.albedo_color = d.albedo_color * Color(tint.r, tint.g, tint.b, 1.0)
 				m3.set_surface_override_material(si, d)
+				continue
+			var sm := ShaderMaterial.new()
+			sm.shader = tint_sh
+			sm.set_shader_parameter("alb_t", b.albedo_texture)
+			sm.set_shader_parameter("tint", Vector3(tint.r, tint.g, tint.b))
+			sm.set_shader_parameter("use_nrm", 1.0 if b.normal_enabled and b.normal_texture != null else 0.0)
+			if b.normal_texture != null:
+				sm.set_shader_parameter("nrm_t", b.normal_texture)
+			if b.metallic_texture != null:
+				sm.set_shader_parameter("met_t", b.metallic_texture)
+				sm.set_shader_parameter("met_ch", _chan(b.metallic_texture_channel))
+			else:
+				sm.set_shader_parameter("met_ch", Vector4(0.333, 0.333, 0.333, 0))
+			if b.roughness_texture != null:
+				sm.set_shader_parameter("rgh_t", b.roughness_texture)
+				sm.set_shader_parameter("rgh_ch", _chan(b.roughness_texture_channel))
+			else:
+				sm.set_shader_parameter("rgh_ch", Vector4(0.333, 0.333, 0.333, 0))
+			sm.set_shader_parameter("met_m", b.metallic)
+			sm.set_shader_parameter("rgh_m", b.roughness)
+			if b.emission_enabled:
+				var ec = b.emission * b.emission_energy_multiplier
+				sm.set_shader_parameter("em_c", Vector3(ec.r, ec.g, ec.b))
+				if b.emission_texture != null:
+					sm.set_shader_parameter("em_t", b.emission_texture)
+			m3.set_surface_override_material(si, sm)
 
 
 # ---------------------------------------------------------------- Gleiter
@@ -13175,6 +13247,9 @@ func _spawn_ships() -> void:
 				var mo = (mi0 as MeshInstance3D).get_surface_override_material(0) if (mi0 as MeshInstance3D).mesh != null and (mi0 as MeshInstance3D).mesh.get_surface_count() > 0 else null
 				if mo is BaseMaterial3D:
 					col = str((mo as BaseMaterial3D).albedo_color)
+					break
+				if mo is ShaderMaterial:
+					col = "shader " + str((mo as ShaderMaterial).get_shader_parameter("tint"))
 					break
 			print("SHIP ", i, " sm=", sm, " meshes=", mis.size(), " tint=", col)
 		s.sk0 = s.sk
