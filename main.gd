@@ -16789,6 +16789,7 @@ func _dmg(o: Dictionary, a: float, src := -1, kind := "", sup := false) -> void:
 			_tsty_kill(nm)
 		if T.TUBE and o.idx != 0 and src == 0:
 			my_kos += 1
+			_stat_add("kos", 1)
 			_big("YOU ELIMINATED\n" + nm.to_upper(), Color(0.35, 1.0, 0.5))   # tubeOut (John): klar sehen, dass du es warst
 		else:
 			_big("ELIMINATED" if o.idx == 0 else "CONTENDER\nELIMINATED", Color(1, 0.3, 0.25) if o.idx == 0 else Color(1, 0.82, 0.25))
@@ -23836,12 +23837,14 @@ func _process(delta: float) -> void:
 		pass
 	elif racing and g.out:
 		state = "done"
+		_stat_add("races", 1)
 		t_state = 0.0
 		hud.res.text = ""   # die große rote Meldung und die Tabelle zeigen es schon
 		_fin_flow(4, true)
 		_records_end(false)
 	elif racing and kc_pending.is_empty() and _all_out():
 		state = "done"
+		_stat_win(g)
 		t_state = 0.0
 		g.fin = race_t
 		_snd("win", 2.5)
@@ -23851,6 +23854,10 @@ func _process(delta: float) -> void:
 		_records_end(true)   # alle ausgeschaltet: die Zeit zählt für die Bestenliste
 	elif racing and g.z >= finish and not free_ride:
 		state = "done"
+		if place == 1:
+			_stat_win(g)
+		else:
+			_stat_add("races", 1)
 		t_state = 0.0
 		g.fin = race_t
 		_snd("win", 2.5 if place == 1 else -1.0)
@@ -33769,13 +33776,26 @@ func _tsel_show(on: bool) -> void:
 			_tsel_show(false)
 			_start())
 		lb.add_child(nb)
-	for t in lst:
+	var st = _stats()
+	for ti in range(lst.size()):
+		var t = lst[ti]
 		var id = str(t.get("id", ""))
 		var nm = str(t.get("name", id))
-		var b = _btn(("▶  " if id == cur else "") + nm, id == cur)
-		b.add_theme_font_size_override("font_size", 36)
+		var lk = _unlock_rule(ti)
+		var have = int(st.get(lk[0], 0)) if not lk.is_empty() else 0
+		var locked = not lk.is_empty() and have < int(lk[1]) and _ev("TUNLOCK") == ""
+		var b: Button
+		if locked:
+			# John: Strecken freispielen – Schloss und Fortschritt, z. B. „7 / 10 wins“
+			b = _btn("LOCKED  ·  " + nm + "\n" + "%d / %d %s" % [mini(have, int(lk[1])), int(lk[1]), str(lk[2])])
+			b.add_theme_font_size_override("font_size", 30)
+			b.modulate = Color(1, 1, 1, 0.55)
+			b.pressed.connect(func(): _toast("Locked – %d / %d %s" % [mini(have, int(lk[1])), int(lk[1]), str(lk[2])]))
+		else:
+			b = _btn(("▶  " if id == cur else "") + nm, id == cur)
+			b.add_theme_font_size_override("font_size", 36)
+			b.pressed.connect(func(): _tsel_pick(id))
 		b.custom_minimum_size = Vector2(0, 110)
-		b.pressed.connect(func(): _tsel_pick(id))
 		lb.add_child(b)
 	var bc = _btn("Back")
 	bc.add_theme_font_size_override("font_size", 30)
@@ -33802,3 +33822,53 @@ func _tsel_pick(id: String) -> void:
 	var B: GDScript = load("res://builder/builder.gd")
 	B.set("auto_race", true)
 	_open_builder()
+
+
+# Freispielen (John): die ersten drei Strecken sind offen, die weiteren gibt es für Ziele, die nicht zu schnell gehen.
+# Zählt nur in der öffentlichen Version mit; die Entwicklerversion hat alles offen. Später kommen Käufe dazu.
+const STATS_PATH = "user://stats.json"
+
+
+func _stats() -> Dictionary:
+	if FileAccess.file_exists(STATS_PATH):
+		var j = JSON.parse_string(FileAccess.get_file_as_string(STATS_PATH))
+		if j is Dictionary:
+			return j
+	return {}
+
+
+func _stat_add(k: String, n: int) -> void:
+	if not T.TUBE or free_ride:
+		return
+	var st = _stats()
+	st[k] = int(st.get(k, 0)) + n
+	var f = FileAccess.open(STATS_PATH, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(st))
+		f.close()
+
+
+func _stat_win(g: Dictionary) -> void:
+	_stat_add("races", 1)
+	_stat_add("wins", 1)
+	if float(g.get("en", 0.0)) >= 0.999:
+		_stat_add("flawless", 1)   # gewonnen, ohne Energie verloren zu haben
+
+
+# Regel je Listenplatz: [Zähler, Ziel, Anzeige] – leer = frei
+func _unlock_rule(i: int) -> Array:
+	match i:
+		0, 1, 2:
+			return []
+		3:
+			return ["wins", 3, "wins"]
+		4:
+			return ["kos", 50, "eliminations"]
+		5:
+			return ["wins", 10, "wins"]
+		6:
+			return ["flawless", 1, "wins without damage"]
+		7:
+			return ["kos", 150, "eliminations"]
+		_:
+			return ["wins", 25 + 10 * (i - 8), "wins"]
