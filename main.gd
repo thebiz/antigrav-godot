@@ -28022,7 +28022,7 @@ func _mc_cam(dt: float) -> bool:
 				# tubeOut (John): im Tunnel tiefer – knapp über der Fahrbahn, nicht unter der Decke; weiter hinten, damit
 				# man die Rakete mit ihrem Feuerschweif vor sich sieht und versteht, dass man ihr folgt
 				var hp = (P - f.c).dot(f.uu)
-				want = P - fw * 4.6 + f.uu * (clampf(hp + 0.8, 0.9, 1.2) - hp)   # weiter hinten/höher: sonst füllt die Flamme das ganze Bild
+				want = P - fw * 4.6 + f.uu * 0.45   # John: dicht hinter der Rakete bleiben, nur knapp darüber – in Steilkurven nicht hochsteigen
 				# die erste Sekunde in Zeitlupe: man sieht die Rakete losfliegen und den Schnitt in ihre Kamera
 				var rt0 = float(mc.get("rt0", -1.0))
 				if rt0 < 0.0:
@@ -28030,7 +28030,7 @@ func _mc_cam(dt: float) -> bool:
 					rt0 = float(mc.rt0)
 				var since = Time.get_ticks_msec() / 1000.0 - rt0
 				# John: genau hinter der Rakete, Blick stur in Flugrichtung – man sieht Rakete, Düse und Feuerschweif
-				look = P + fw * 9.0 + f.uu * 0.35
+				look = P + fw * 9.0 + f.uu * 0.1
 				if since < 0.55 and ships.size() > 0 and is_instance_valid(ships[0].node):
 					# Ausklinken: kurz seitlich am eigenen Schiff – man sieht die Rakete vom Schiff weg starten
 					var sp0: Vector3 = (ships[0].node as Node3D).global_position
@@ -33174,11 +33174,11 @@ instance uniform float al=1.;
 instance uniform float ph=0.;
 varying vec3 lp;
 void vertex(){
-	lp=VERTEX/.75;
+	lp=VERTEX/1.5;
 	float a=TIME*.9+ph;
 	mat2 r=mat2(vec2(cos(a),sin(a)),vec2(-sin(a),cos(a)));
 	VERTEX.xz=r*VERTEX.xz;
-	VERTEX.y+=sin(TIME*2.+ph)*.06;
+	VERTEX.y+=sin(TIME*2.+ph)*.1;
 }
 void fragment(){
 	vec3 a=abs(lp)*2.;
@@ -33201,11 +33201,11 @@ void fragment(){
 		for zr in wcube_rows:
 			wcubes.append({"zr": float(zr), "lat": float(rows[zr]), "w": _pick_w(), "t": -1.0, "pop": -1.0, "nodes": []})
 	var bm = BoxMesh.new()
-	bm.size = Vector3(0.75, 0.75, 0.75)
+	bm.size = Vector3(1.5, 1.5, 1.5)   # John: viel größer – im Tempo sonst kaum zu sehen
 	for c in wcubes:
 		var f = T.sframe(float(c.zr) + float(copy) * 0.0, float(c.lat))
 		var root = Node3D.new()
-		root.transform = Transform3D(Basis(f.rr, f.uu, f.fw), f.c + f.uu * 0.55)
+		root.transform = Transform3D(Basis(f.rr, f.uu, f.fw), f.c + f.uu * 0.95)
 		var box = MeshInstance3D.new()
 		box.mesh = bm
 		box.material_override = wcube_mat
@@ -33217,7 +33217,7 @@ void fragment(){
 		sp.texture = _wcube_icon(c.w)
 		sp.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		sp.shaded = false
-		sp.pixel_size = 0.0044
+		sp.pixel_size = 0.0095
 		sp.modulate = WC.get(c.w, Color(1, 1, 1)) * Color(1.6, 1.6, 1.6, 1.0)
 		sp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		sp.no_depth_test = false
