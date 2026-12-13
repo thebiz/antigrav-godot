@@ -67,6 +67,7 @@ var wenv: Environment
 var moon: DirectionalLight3D
 var ui = {}
 var menu_t = 0.0
+var lms_t = -1.0   # tubeOut: Zeitpunkt, ab dem das Rennen entschieden ist (Abschluss verzögert)
 var show_t = 0.0   # tubeOut: Schauraum nach dem Farbwechsel – Knöpfe weg, Kamera nah ans Schiff
 var show_k = 0.0
 var last_c = 99
@@ -3705,6 +3706,7 @@ func _tsty_tick(dt: float) -> void:
 	var gapv = clampf(fgap / 60.0, 0.0, 1.0)
 	var tlv = float(cfg.neon) / 0.8   # Neon-Regler: 80 % = wie gebaut
 	_pix_tick(dt)
+	_tun_toast(dt, float(o.z))
 	if basalt_mat != null:
 		basalt_mat.set_shader_parameter("tl", tlv)
 	for k2 in range(3, 41):
@@ -4626,7 +4628,16 @@ func _tun_sw_ui(bx: VBoxContainer) -> void:
 			b.text = ("★ " if isf else "") + str(t[1])
 			b.custom_minimum_size = Vector2(150, 96)
 			b.add_theme_font_size_override("font_size", 22)
-			b.mouse_filter = Control.MOUSE_FILTER_PASS
+			b.mouse_filter = Control.MOUSE_FILTER_STOP
+			# Wischen über eine Kachel schiebt die Reihe – und wählt nichts aus (John: Wischen wählte sofort)
+			b.gui_input.connect(func(ev):
+				if ev is InputEventMouseMotion and (ev.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
+					var dx = float(b.get_meta("dx", 0.0)) + ev.relative.x
+					b.set_meta("dx", dx)
+					if b.get_meta("sw", false) or absf(dx) > 12.0:
+						b.set_meta("sw", true)
+						b.set_meta("tok", -1)   # langes Drücken abbrechen
+						sc.scroll_horizontal -= int(ev.relative.x))
 			var sb = StyleBoxFlat.new()
 			var col: Color = t[2]
 			sb.bg_color = Color(col.r * 0.18, col.g * 0.18, col.b * 0.18, 0.95)
@@ -4640,6 +4651,8 @@ func _tun_sw_ui(bx: VBoxContainer) -> void:
 			# Loslassen verfällt) – vorher zählte die Zeitspanne zwischen Drücken und Loslassen, und ein Ruckler beim
 			# Umbauen der Strecke machte aus einem kurzen Tipp einen Favoriten (John)
 			b.button_down.connect(func():
+				b.set_meta("dx", 0.0)
+				b.set_meta("sw", false)
 				b.set_meta("s0", sc.scroll_horizontal)
 				b.set_meta("lp", false)
 				var tok = randi()
@@ -4657,8 +4670,8 @@ func _tun_sw_ui(bx: VBoxContainer) -> void:
 					sc.set_deferred("scroll_horizontal", keep0)))
 			b.button_up.connect(func():
 				b.set_meta("tok", -1)
-				if b.get_meta("lp", false):
-					return
+				if b.get_meta("lp", false) or b.get_meta("sw", false):
+					return   # langes Drücken oder Wischen – keine Auswahl
 				if absi(sc.scroll_horizontal - int(b.get_meta("s0", sc.scroll_horizontal))) > 14:
 					return   # war ein Wischen
 				# John: wechselte bei Normal-/Flach-/Dunkel-Tunneln nicht – jetzt wird die Strecke mit dem gewählten
@@ -13011,12 +13024,12 @@ func _pixel_burst(o: Dictionary) -> void:
 	var bb: AABB = n0.get_meta("bb", AABB(Vector3(-0.4, 0, -0.75), Vector3(0.8, 0.3, 1.5)))
 	var tint = _racer_tint(int(o.idx))
 	var col = Color(0.4, 0.9, 1.0) if tint.a <= 0.0 else tint
-	var N = 160
+	var N = 240
 	var mm = MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
 	var bm = BoxMesh.new()
-	bm.size = Vector3(0.07, 0.07, 0.07)
+	bm.size = Vector3(0.13, 0.13, 0.13)
 	mm.mesh = bm
 	mm.instance_count = N
 	var mat = StandardMaterial3D.new()
@@ -13036,7 +13049,8 @@ func _pixel_burst(o: Dictionary) -> void:
 	for i in range(N):
 		var lp = Vector3(randf_range(bb.position.x, bb.end.x), randf_range(bb.position.y, bb.end.y), randf_range(bb.position.z, bb.end.z))
 		var p: Vector3 = xf * lp
-		var v: Vector3 = fw * sp * randf_range(0.55, 0.95) + Vector3(randf_range(-1, 1), randf_range(-0.3, 1), randf_range(-1, 1)).normalized() * randf_range(1.5, 6.0)
+		# leicht langsamer als das Schiff: die Wolke bleibt zurück und zieht an dir vorbei, statt vor dir wegzufliegen
+		var v: Vector3 = fw * sp * randf_range(0.35, 0.75) + Vector3(randf_range(-1, 1), randf_range(-0.3, 1), randf_range(-1, 1)).normalized() * randf_range(1.5, 5.0)
 		parts.append([p, v, randf() * TAU, randf_range(0.8, 1.3)])
 	pix_bursts.append({"mi": mi, "mm": mm, "p": parts, "t": 0.0, "col": col})
 	if _ev("PIXTEST") != "":
@@ -13046,7 +13060,7 @@ func _pixel_burst(o: Dictionary) -> void:
 func _pix_tick(dt: float) -> void:
 	for b in pix_bursts.duplicate():
 		b.t = float(b.t) + dt
-		var life = 1.7
+		var life = 2.4
 		if float(b.t) > life or not is_instance_valid(b.mi):
 			if is_instance_valid(b.mi):
 				(b.mi as Node).queue_free()
@@ -13058,13 +13072,58 @@ func _pix_tick(dt: float) -> void:
 		var col: Color = b.col
 		for i in range(parts.size()):
 			var pr: Array = parts[i]
-			pr[1] = (pr[1] as Vector3) * exp(-dt * 1.6)
+			pr[1] = (pr[1] as Vector3) * exp(-dt * 2.2)
 			pr[0] = (pr[0] as Vector3) + (pr[1] as Vector3) * dt
 			pr[2] = float(pr[2]) + dt * 6.0
 			var sc = float(pr[3]) * (1.0 - k * 0.7)
 			mm.set_instance_transform(i, Transform3D(Basis(Vector3(1, 1, 0).normalized(), float(pr[2])).scaled(Vector3.ONE * sc), pr[0]))
 			var flick = 1.0 if randf() > 0.08 else 0.3   # digitales Flackern
-			mm.set_instance_color(i, Color(col.r * 1.6, col.g * 1.6, col.b * 1.6, (1.0 - k) * flick))
+			mm.set_instance_color(i, Color(col.r * 2.4, col.g * 2.4, col.b * 2.4, (1.0 - k * k) * flick))
+
+
+# Tunnelname beim Hineinfahren (John: man sah nicht, welcher Tunnel das ist) – klein oben, blendet nach 2,5 s aus
+var tun_last = -2
+var tun_lbl_t = 0.0
+
+
+func _tun_name_of(st: int) -> String:
+	if st == 0:
+		return "Normal"
+	if st == 1:
+		return "Flach"
+	if st == 2:
+		return "Dunkel"
+	for t in TUN_SW:
+		if int(t[0]) == st:
+			return str(t[1])
+	return ""
+
+
+func _tun_toast(dt: float, z: float) -> void:
+	if not hud.has("layer") or not is_instance_valid(hud.layer):
+		return
+	var cur = -1
+	var zl = T.lz(z + 4.0)
+	for tu in T.tuns():
+		if zl >= float(tu[0]) and zl <= float(tu[1]):
+			cur = int(tu[2]) if tu.size() > 2 else 0
+	if not hud.has("tunlbl") or not is_instance_valid(hud.tunlbl):
+		var l = _lbl("", 28)
+		l.set_anchors_preset(Control.PRESET_TOP_WIDE)
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.offset_top = get_viewport().get_visible_rect().size.y * 0.2
+		l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+		l.add_theme_constant_override("outline_size", 6)
+		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		l.modulate.a = 0.0
+		(hud.layer as CanvasLayer).add_child(l)
+		hud.tunlbl = l
+	if cur != tun_last and cur >= 0 and state == "race":
+		(hud.tunlbl as Label).text = "TUNNEL · " + _tun_name_of(cur).to_upper()
+		tun_lbl_t = 2.5
+	tun_last = cur
+	tun_lbl_t = maxf(0.0, tun_lbl_t - dt)
+	(hud.tunlbl as Label).modulate.a = clampf(tun_lbl_t / 0.6, 0.0, 1.0) * 0.85 if mc.is_empty() else 0.0
 
 
 func _racer_tint(i: int) -> Color:
@@ -16553,7 +16612,7 @@ func _dmg(o: Dictionary, a: float, src := -1, kind := "", sup := false) -> void:
 			kc_pending = {"idx": o.idx, "t0": rec_clk, "kind": kind}
 		o.out = true
 		o.outT = race_t
-		_explode(o.z, o.lat, true)
+		_explode(o.z, o.lat, not T.TUBE)   # tubeOut: kleiner Knall, damit man den Pixel-Zerfall sieht
 		if T.TUBE:
 			_pixel_burst(o)   # tubeOut (John): kein Schleudersitz in der Röhre – das Schiff zerfällt in leuchtende Pixel
 		else:
@@ -23352,6 +23411,7 @@ func _process(delta: float) -> void:
 	if state == "intro" and t_state > INTRO_T:
 		state = "count"
 		my_kos = 0
+		lms_t = -1.0
 		t_state = 0.0
 	elif state == "count":
 		var c = 3 - int(floor(t_state))
@@ -23533,7 +23593,16 @@ func _process(delta: float) -> void:
 	_cp("mine_warn")
 	_mine_warn(dt, racing)
 	_cp("race_end_check")
-	if racing and g.out:
+	# tubeOut (John): nach dem letzten Abschuss (oder dem eigenen Aus) noch ~2,5 s weiterlaufen lassen, damit man
+	# den Pixel-Zerfall sieht, bevor die Menüs kommen
+	var hold_end = false
+	if racing and T.TUBE and (g.out or (kc_pending.is_empty() and _all_out())):
+		if lms_t < 0.0:
+			lms_t = race_t
+		hold_end = race_t - lms_t < 2.5
+	if hold_end:
+		pass
+	elif racing and g.out:
 		state = "done"
 		t_state = 0.0
 		hud.res.text = ""   # die große rote Meldung und die Tabelle zeigen es schon
@@ -25259,6 +25328,18 @@ func _seek_draw(c: Control) -> void:
 	_seek_hud(c, f, vs, m, top, bot, cy)
 	var locked = float(mc.get("rlk", 0.0)) >= 0.99
 	var blink = fmod(t, 0.7) < 0.42
+	# Einstieg: groß „MISSILE CAM“ in der Mitte, damit jeder versteht, was gerade passiert
+	var since0 = Time.get_ticks_msec() / 1000.0 - float(mc.get("rt0", Time.get_ticks_msec() / 1000.0))
+	if since0 < 1.6:
+		var al = clampf(1.6 - since0, 0.0, 1.0) / 1.0
+		var tt = "MISSILE CAM"
+		var tws = f.get_string_size(tt, HORIZONTAL_ALIGNMENT_LEFT, -1, 64).x
+		var tp = Vector2((vs.x - tws) * 0.5, cy - 70.0)
+		c.draw_string_outline(f, tp, tt, HORIZONTAL_ALIGNMENT_LEFT, -1, 64, 12, Color(0, 0, 0, 0.7 * al))
+		c.draw_string(f, tp, tt, HORIZONTAL_ALIGNMENT_LEFT, -1, 64, Color(1.0, 0.25, 0.2, al))
+		var st2 = "FOLLOW YOUR ROCKET"
+		var sw2 = f.get_string_size(st2, HORIZONTAL_ALIGNMENT_LEFT, -1, 26).x
+		c.draw_string(f, Vector2((vs.x - sw2) * 0.5, cy - 30.0), st2, HORIZONTAL_ALIGNMENT_LEFT, -1, 26, Color(1, 1, 1, 0.85 * al))
 	var nm = str(mc.get("skn", ""))
 	var head = ("TARGET LOCKED" if locked else "TRACKING") + (("  ·  " + nm) if nm != "" else "")
 	var fs = 38
@@ -27730,9 +27811,21 @@ func _mc_cam(dt: float) -> bool:
 				look = f2b.c + f2b.uu * clampf((P - f.c).dot(f.uu), 0.15, 0.5)
 			var want = P - fw * 1.9 + f.uu * 0.55   # wie vorher
 			if T.TUBE:
-				# tubeOut (John): im Tunnel tiefer – knapp über der Fahrbahn, nicht unter der Decke
+				# tubeOut (John): im Tunnel tiefer – knapp über der Fahrbahn, nicht unter der Decke; weiter hinten, damit
+				# man die Rakete mit ihrem Feuerschweif vor sich sieht und versteht, dass man ihr folgt
 				var hp = (P - f.c).dot(f.uu)
-				want = P - fw * 1.9 + f.uu * (clampf(hp + 0.3, 0.45, 0.8) - hp)   # etwas weiter hinten: Flamme und Rauch am Heck bleiben im Bild
+				want = P - fw * 3.1 + f.uu * (clampf(hp + 0.45, 0.55, 0.95) - hp)
+				# die erste Sekunde in Zeitlupe: man sieht die Rakete losfliegen und den Schnitt in ihre Kamera
+				var rt0 = float(mc.get("rt0", -1.0))
+				if rt0 < 0.0:
+					mc.rt0 = Time.get_ticks_msec() / 1000.0
+					rt0 = float(mc.rt0)
+				var since = Time.get_ticks_msec() / 1000.0 - rt0
+				if since < 1.2:
+					Engine.time_scale = lerpf(0.3, 1.0, smoothstep(0.5, 1.2, since))
+				elif not mc.get("rts", false):
+					mc.rts = true
+					Engine.time_scale = 1.0   # etwas weiter hinten: Flamme und Rauch am Heck bleiben im Bild
 			if float(sh.t) < float(sh.get("drp", 0.0)) + 0.15 and float(sh.get("drp", 0.0)) > 0.0:
 				# Ausklinken: schräg hinten seitlich, etwas tiefer – man sieht sie absacken und zünden
 				want = P - fw * 2.0 + f.rr * 1.35 + f.uu * 0.6
