@@ -506,6 +506,7 @@ func _ready() -> void:
 	# und das auch sagen (John: „egal was ich drücke, ich komme immer auf die andere Strecke“)
 	if T.TUBE and not T.C:
 		tube_note = "Your track isn't a closed circuit yet – racing the starter track"
+		tube_fb = true
 		T.C = _custom_load(true)
 	elif T.TUBE:
 		tube_note = "Track: " + str(cust.get("name", "")) if str(cust.get("name", "")) != "" else ""
@@ -14306,7 +14307,14 @@ func _menu() -> void:
 	bp.pressed.connect(func(): _pick_ship(-1))
 	bn.pressed.connect(func(): _pick_ship(1))
 	var go = _btn("START RACE", true)
-	go.pressed.connect(_start)
+	go.pressed.connect(func():
+		# öffentliche Version, frisch installiert: die gewählte Strecke erst unter dem Ladebild aufbauen lassen
+		if _pub() and tube_fb and not _tsel_list().is_empty():
+			var j = JSON.parse_string(FileAccess.get_file_as_string("user://builder/strecken.json"))
+			if j is Dictionary:
+				_tsel_pick(str(j.get("cur", "")))
+				return
+		_start())
 	box.add_child(go)
 	var frow = HBoxContainer.new()
 	frow.add_theme_constant_override("separation", 16)
@@ -23492,6 +23500,11 @@ func _process(delta: float) -> void:
 		if _ev("PIXTEST") != "" and state == "race" and race_t > 2.0 and ships.size() > 1 and not ships[1].get("pxt", false):
 			ships[1].pxt = true
 			_dmg(ships[1], 5.0, 0, "rocket", true)
+		if _ev("PICKSHOT") != "" and state == "race" and race_t > 4.0 and not has_meta("pks"):
+			set_meta("pks", true)
+			print("PICKSHOT C=", T.C, " name=", cust.get("name", ""), " fb=", tube_fb)
+			get_viewport().get_texture().get_image().save_png(_ev("PICKSHOT"))
+			get_tree().quit()
 		if _ev("PAUSESHOT") != "" and state == "race" and race_t > float(_ev("PAUSESHOT")) and not get_tree().paused:
 			_pause(true)
 			var tmr = get_tree().create_timer(1.0, true)
@@ -23573,6 +23586,16 @@ func _process(delta: float) -> void:
 		var f = T.frame(g.z)
 		var S0: Vector3 = f.c + f.rr * g.lat + f.uu * 0.16
 		var a = menu_t * 0.25
+		if _ev("TPICK") != "" and menu_t > 1.0 and not has_meta("tpick") and OS.get_environment("AG_PICKED") == "":
+			set_meta("tpick", true)   # nur zum Testen: Strecke in der Auswahl antippen
+			OS.set_environment("AG_PICKED", "1")
+			_tsel_pick(_ev("TPICK"))
+		if _ev("DUMPSET") != "" and menu_t > 1.0 and not has_meta("dumps"):
+			set_meta("dumps", true)   # nur zum Testen: Einstellungen wie „Copy settings“ in eine Datei
+			var df = FileAccess.open(_ev("DUMPSET"), FileAccess.WRITE)
+			df.store_string(_settings_text())
+			df.close()
+			get_tree().quit()
 		if _ev("TSELSHOT") != "" and menu_t > 1.5 and not has_meta("tselt"):
 			set_meta("tselt", true)
 			if _ev("TSELSHOT") == "tracks":
@@ -33717,6 +33740,7 @@ func _mmap_draw(cv: Control) -> void:
 # Die Testversion („tubeOut Test“) ist die vorläufig endgültige, öffentliche App: kein Streckeneditor, kein FX-Lab,
 # keine Testfahrt. Statt des Editors gibt es eine einfache Streckenauswahl; der Menü-Knopf führt dorthin zurück.
 static var tsel_open = false
+var tube_fb = false   # Rennversion der gewählten Strecke fehlt noch (z. B. frisch installiert) – Startstrecke geladen
 
 
 func _pub() -> bool:
