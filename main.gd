@@ -15430,7 +15430,7 @@ func _wpx0(k: int) -> float:
 
 # EMP in den Einstellungen abschaltbar (tubeOut, John): dann gibt es ihn weder für dich noch für die Gegner
 func _emp_off() -> bool:
-	return T.TUBE and int(cfg.get("emp", 1)) == 0
+	return T.TUBE   # John: in tubeOut gibt es keinen EMP mehr (auch nicht in den Waffenwürfeln)
 
 
 func _pick_w() -> String:
@@ -33455,7 +33455,7 @@ func _wcube_ai(o: Dictionary) -> void:
 			usable = true
 	if o.wpn == "":
 		if not usable:
-			w = WP_AI[randi() % WP_AI.size()][0]
+			w = "rak" if randf() < 0.5 else "lenk"
 		o.wpn = w
 		o.wpc = 1
 		o.wT = randf_range(0.6, 2.5)
