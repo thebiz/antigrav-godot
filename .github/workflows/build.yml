@@ -112,6 +112,20 @@ jobs:
           tail -60 build/export-tube.log
           test -f build/tubeOut-${{ github.run_number }}.apk
 
+      # Testversion (John): eigenes Paket „tubeOut Test“ mit eigenem Speicher – installiert sich neben tubeOut wie auf
+      # einem fremden Handy, um zu prüfen, dass die eingebauten Standardwerte genau deinem Stand entsprechen
+      - name: tubeOut-Test-APK bauen
+        env:
+          ANDROID_HOME: /usr/lib/android-sdk
+          ANDROID_SDK_ROOT: /usr/lib/android-sdk
+          GODOT_ANDROID_KEYSTORE_RELEASE_PATH: /tmp/sign/debug.keystore
+          GODOT_ANDROID_KEYSTORE_RELEASE_USER: androiddebugkey
+          GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: android
+        run: |
+          godot --headless --verbose --path . --export-release "Android tubeOut Test" build/tubeOutTest-${{ github.run_number }}.apk > build/export-tubetest.log 2>&1 || true
+          tail -30 build/export-tubetest.log
+          test -f build/tubeOutTest-${{ github.run_number }}.apk
+
       - uses: actions/upload-artifact@v4
         with:
           name: apk${{ matrix.suffix }}

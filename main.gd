@@ -2876,7 +2876,8 @@ const FXS = {
 		["mega", "Mega towers", 0.0, 3.0, 1.0]],
 	"view": [["dist", "Camera distance", 0.5, 3.5, 1.0], ["height", "Camera height", 0.3, 3.0, 1.0], ["rumble", "Speed shake (0 = calm)", 0.0, 2.0, 1.0],
 		["nose", "Nose lift when accelerating (0 = off)", 0.0, 3.0, 1.0], ["dropcam", "Rocket launch close-up (0 = never, more = more often)", 0.0, 3.0, 1.0],
-		["tun", "Tunnels while live tuning (0 = hidden)", 0.0, 1.0, 0.0]],
+		["tun", "Tunnels while live tuning (0 = hidden)", 0.0, 1.0, 0.0],
+		["ckh", "Cockpit/helmet: eye height (+ = higher above the track)", -0.5, 1.0, 0.0]],
 	"sound": [["vol", "Volume", 0.0, 3.0, 1.0], ["pitch", "Pitch", 0.5, 2.0, 1.0], ["bass", "Bass", 0.0, 2.0, 1.0], ["treble", "Treble", 0.0, 2.0, 1.0],
 		["grit", "Grit", 0.0, 2.0, 0.0], ["echo", "Echo", 0.0, 2.0, 0.0], ["etime", "Echo time", 0.2, 3.0, 1.0], ["reverb", "Reverb", 0.0, 2.0, 0.0], ["room", "Room size", 0.0, 1.0, 0.6],
 		["rumble", "Engine rumble", 0.0, 3.0, 1.0], ["beeps", "Countdown beeps", 0.0, 3.0, 1.0]],
@@ -2978,6 +2979,8 @@ func _upd_check() -> void:
 			var u = str(a.get("browser_download_url", ""))
 			# jede App holt ihr eigenes Paket – tubeOut darf nicht AntiGrav laden (John)
 			var mine_apk = ("/tubeOut-" in u and u.ends_with(".apk")) if _tube_app() else u.ends_with("-godot47.apk")
+			if OS.has_feature("tubetest"):
+				mine_apk = "/tubeOutTest-" in u and u.ends_with(".apk")   # Testversion holt nur die Testversion
 			if mine_apk:
 				upd_url = u
 		upd_build = n
@@ -2990,7 +2993,7 @@ func _upd_check() -> void:
 func _upd_ver(state: String) -> void:
 	if not ui.has("verb") or not is_instance_valid(ui.verb):
 		return
-	(ui.verb as Button).text = "v1.%d  ·  %s" % [_my_build(), state]
+	(ui.verb as Button).text = ("TEST  " if OS.has_feature("tubetest") else "") + "v1.%d  ·  %s" % [_my_build(), state]
 
 
 func _upd_recheck() -> void:
@@ -3067,7 +3070,12 @@ func _settings_text() -> String:
 				if FileAccess.file_exists(pth):
 					files[str(t.id)] = FileAccess.get_file_as_string(pth)
 		tr["files"] = files
-	return "AGSET1\n" + var_to_str({"cfg": c, "fx": fx, "tracks": tr})
+	# John: wirklich ALLES, was den Stand ausmacht – auch Schnitt-Editor, Tonmischung und Tunnel-Favoriten
+	var xf = {}
+	for xp in ["user://cut.json", SADJ_PATH, "user://builder/tun_fav.json"]:
+		if FileAccess.file_exists(xp):
+			xf[xp] = FileAccess.get_file_as_string(xp)
+	return "AGSET1\n" + var_to_str({"cfg": c, "fx": fx, "tracks": tr, "files": xf})
 
 
 func _settings_apply(t: String) -> bool:
@@ -3092,6 +3100,15 @@ func _settings_apply(t: String) -> bool:
 					if v is float or v is int:
 						fx[gk][it[0]] = clampf(float(v), it[2], it[3])
 		_fx_save()
+	var xf = d.get("files", {})
+	if xf is Dictionary:
+		for xp in xf:
+			if str(xp) in ["user://cut.json", SADJ_PATH, "user://builder/tun_fav.json"]:
+				DirAccess.make_dir_recursive_absolute(str(xp).get_base_dir())
+				var fw = FileAccess.open(str(xp), FileAccess.WRITE)
+				if fw != null:
+					fw.store_string(str(xf[xp]))
+					fw.close()
 	var tr = d.get("tracks", {})
 	settings_tracks = false
 	if tr is Dictionary and str(tr.get("index", "")) != "" and tr.get("files") is Dictionary and not (tr.files as Dictionary).is_empty():
@@ -20991,8 +21008,9 @@ func _rp_cam(dt: float) -> bool:
 		ro = T.world(rp.sp, rp.sk * (T.TW * 0.8 if inT else (T.TW + 0.55 if trib else T.TW + 1.5)), 1.3 if inT else (1.15 if trib else 0.9))
 		ta = S0 + f.fw * 0.6
 	elif cm == "cock":
-		ro = S0 + SU * CK_EYE.y - SF * CK_EYE.x
-		ta = S0 + SF * 12.0 + SU * CK_EYE.z
+		var ckh0 = float(fx.view.get("ckh", 0.0))   # John: Augenhöhe im Cockpit/Helm nachjustieren (FX-Lab → View)
+		ro = S0 + SU * (CK_EYE.y + ckh0) - SF * CK_EYE.x
+		ta = S0 + SF * 12.0 + SU * (CK_EYE.z + ckh0)
 		up = f.uu.lerp(SU, 0.4).normalized()
 	elif cm == "heli":
 		ro = S0 - f.fw * 6.0 + Vector3.UP * 6.0 + f.rr * 2.0
@@ -25163,6 +25181,13 @@ func _pose_all(dt: float) -> void:
 		if _noir():
 			jc = OR
 			jc2 = Color(1.0, 0.85, 0.6)
+		if T.TUBE:
+			# John: Düsenflammen in der Lackfarbe des Fahrers – so unterscheidet man das Feld auch von hinten
+			var tc: Color = _racer_tint(int(s.idx))
+			if tc.a > 0.0:
+				jc = Color.from_hsv(tc.h, clampf(tc.s * 1.1 + 0.15, 0.0, 1.0), 1.0)
+				jc2 = jc.lerp(Color(1, 1, 1), 0.55)
+				(nd.get_meta("light") as OmniLight3D).light_color = jc
 		var jk = (0.85 + 0.35 * spk + 1.2 * bo) * float(HX.jglow)
 		if i == 0 and not fin.is_empty() and fin.fly and fin.phase == 0:
 			jk *= 0.75   # Kamerafahrt ganz nah am Schiff: Düsen glühen, blenden aber nicht
@@ -28845,8 +28870,9 @@ func _camera_main(dt: float) -> void:
 		var nb: Basis = (g.node as Node3D).global_transform.basis
 		var SF: Vector3 = nb.z.normalized()
 		var SU: Vector3 = nb.y.normalized()
-		ro = S0 + SU * CK_EYE.y - SF * CK_EYE.x
-		ta = S0 + SF * 12.0 + SU * CK_EYE.z
+		var ckh0 = float(fx.view.get("ckh", 0.0))   # John: Augenhöhe im Cockpit/Helm nachjustieren (FX-Lab → View)
+		ro = S0 + SU * (CK_EYE.y + ckh0) - SF * CK_EYE.x
+		ta = S0 + SF * 12.0 + SU * (CK_EYE.z + ckh0)
 		uc = f.uu.lerp(SU, 0.4).normalized()   # Horizont kippt nur zu 40 % mit (volle 45° Schräglage wären zu wild)
 		# Fliehkraft: beim Boost in den Sitz gedrückt (Blick weicht zurück), beim Aufsetzen ein Ruck nach unten
 		ro += -SF * 0.16 * float(ckh.push) - SU * 0.06 * float(ckh.lj)
