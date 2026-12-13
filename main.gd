@@ -25379,8 +25379,12 @@ func _mc_start(sh: Dictionary) -> void:
 				tw.tween_property(t2, "modulate:a", 0.35, 0.45)
 				tw.tween_property(t2, "modulate:a", 1.0, 0.45)
 			bx.add_child(r)
-		hud.layer.add_child(bx)
-		mc.lbx = bx
+		# eigene Ebene ganz oben: unabhängig davon, ob/wie das HUD gerade gezeigt wird
+		var cl = CanvasLayer.new()
+		cl.layer = 60
+		cl.add_child(bx)
+		add_child(cl)
+		mc.lbx = cl
 		lb.visible = false
 	lb.add_theme_font_size_override("font_size", 26)
 	lb.add_theme_color_override("font_color", Color(1.0, 0.3, 0.3))
