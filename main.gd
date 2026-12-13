@@ -29624,6 +29624,16 @@ func _pick(a: Array):
 
 # kind: start | win | lose | ko · who: Gewinner (lose) bzw. Opfer (ko)
 func _comic_start(kind: String, who := 0) -> void:
+	# tubeOut (John): beim entscheidenden Abschuss erst den Pixel-Zerfall zeigen, das K.o.-Comic kommt 2,5 s später
+	if T.TUBE and kind == "ko" and state == "race" and _all_out() and not has_meta("ko_wait"):
+		set_meta("ko_wait", true)
+		get_tree().create_timer(2.5).timeout.connect(func():
+			remove_meta("ko_wait")
+			if state in ["race", "done"]:
+				_comic_start(kind, who))
+		return
+	if has_meta("ko_wait") and kind == "ko":
+		return
 	_bc("comic %s who=%d" % [kind, who])
 	if not cm.is_empty():
 		_comic_end()
