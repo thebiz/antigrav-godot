@@ -50,7 +50,7 @@ const YAW_P = 1.4
 const YAW_AI = 1.5
 const INTRO_T = 3.2
 const BASE_DEF = 12.0  # Grundtempo (Einheiten/s) bei Tempo 100 %
-const NAMES = ["You", "Vega", "Kato", "Mira", "Nova", "Rex", "Juno", "Axel", "Lyra", "Zed", "Orion"]   # ab 5: tubeOut mit mehr Gegnern
+const NAMES = ["You", "Vega", "Kato", "Mira", "Nova", "Rex", "Juno", "Axel", "Lyra", "Zed", "Orion", "Kira", "Ivo", "Sol", "Tess", "Bram"]   # ab 5: tubeOut mit mehr Gegnern
 
 var laps: Array[Node3D] = []
 var lap_meshes = []
@@ -2853,7 +2853,7 @@ const FXS = {
 		["alignAir", "Nase folgt der Strecke in der Luft (Tempo)", 0.2, 15.0, 2.0], ["airPitch", "Nase in der Luft nach Flugbahn (0 = flach)", 0.0, 1.5, 0.7],
 		["maxPitch", "Max. Nasenwinkel (°) – gilt für alles zusammen", 0.0, 40.0, 26.0], ["gasNose", "Nase hoch beim Gasgeben (°)", 0.0, 10.0, 1.0],
 		["bank", "Kurvenneigung (1 = 45° bei vollem Einschlag)", 0.0, 3.0, 0.7], ["yawNose", "Nase dreht in Kurve (1 = wie gefahren, 0 = längs der Strecke)", 0.0, 1.5, 1.0], ["bob", "Wippen beim Schweben (m)", 0.0, 0.3, 0.0],
-		["hmSpeed", "tubeOut: Tempo der Lenkrakete (1 = wie bisher)", 0.5, 3.0, 1.0], ["opp", "tubeOut: Zahl der Gegner (ab nächstem Rennen)", 1.0, 10.0, 3.0],
+		["hmSpeed", "tubeOut: Tempo der Lenkrakete (1 = wie bisher)", 0.5, 3.0, 1.0], ["opp", "tubeOut: Zahl der Gegner (ab nächstem Rennen)", 1.0, 15.0, 3.0],
 		["dmg", "tubeOut: Schaden insgesamt (1 = wie bisher)", 0.2, 2.0, 1.0]],
 	"ship": [["height", "Hover height", 0.2, 8.0, 1.0], ["bob", "Hover bob", 0.0, 10.0, 1.0], ["pitch", "Nose pitch", 0.0, 8.0, 1.0],
 		["wobble", "Spring wobble", 0.0, 8.0, 0.0], ["stiff", "Spring stiffness", 0.2, 5.0, 1.0],
@@ -13215,7 +13215,7 @@ func _racer_tint(i: int) -> Color:
 func _spawn_ships() -> void:
 	var z0 = T.ZST
 	var starts = [[z0, 0.0], [z0 + 3.2, -0.5], [z0 + 6.4, 0.5], [z0 + 9.6, 0.0]]
-	for k in range(4, 11):   # tubeOut mit mehr Gegnern: weiter nach vorn gestaffelt, versetzt
+	for k in range(4, 16):   # tubeOut mit mehr Gegnern: weiter nach vorn gestaffelt, versetzt
 		starts.append([z0 + 3.2 * k, [-0.7, 0.7, 0.0][k % 3]])
 	var others = []
 	for i in range(SHIPS.size()):
@@ -13225,9 +13225,9 @@ func _spawn_ships() -> void:
 	# tubeOut: Gegnerzahl im Fahrphysik-Panel (1–3); AntiGrav fährt immer mit drei
 	var nsh = 4
 	if T.TUBE and rpf.is_empty():
-		nsh = 1 + clampi(int(round(float(fx.phys.get("opp", 3.0)))), 1, 10)
+		nsh = 1 + clampi(int(round(float(fx.phys.get("opp", 3.0)))), 1, 15)
 		if _ev("TOPP") != "":
-			nsh = 1 + clampi(int(_ev("TOPP")), 1, 10)
+			nsh = 1 + clampi(int(_ev("TOPP")), 1, 15)
 	for i in range(nsh):
 		var sm = int(cfg.ship) if i == 0 else others[(i - 1) % others.size()]
 		if T.TUBE:
@@ -14450,7 +14450,7 @@ func _menu() -> void:
 	if T.TUBE:
 		# tubeOut (John): Rennen-Einstellungen gehören hierher, nicht in die Fahrphysik
 		sp.add_child(_lbl("Race", 32))
-		for it in [["opp", "Opponents", 1.0, 10.0, 1.0, 3.0], ["dmg", "Damage", 0.2, 2.0, 0.05, 1.0], ["hmSpeed", "Homing missile speed", 0.5, 3.0, 0.05, 1.0]]:
+		for it in [["opp", "Opponents", 1.0, 15.0, 1.0, 3.0], ["dmg", "Damage", 0.2, 2.0, 0.05, 1.0], ["hmSpeed", "Homing missile speed", 0.5, 3.0, 0.05, 1.0]]:
 			var k2: String = it[0]
 			var nm2: String = it[1]
 			var lb2 = _lbl("", 30)
