@@ -67,6 +67,8 @@ var wenv: Environment
 var moon: DirectionalLight3D
 var ui = {}
 var menu_t = 0.0
+var show_t = 0.0   # tubeOut: Schauraum nach dem Farbwechsel – Knöpfe weg, Kamera nah ans Schiff
+var show_k = 0.0
 var last_c = 99
 # Waffen und Energie (wie im alten Spiel)
 const WP = [["rak", 0.18], ["lenk", 0.18], ["mine", 0.13], ["schild", 0.10], ["turbo", 0.12], ["beben", 0.09], ["wand", 0.07], ["blk", 0.036], ["orbs", 0.07]]   # Autopilot entfernt (John)
@@ -14813,8 +14815,31 @@ func _refresh_ui() -> void:
 			ui.look[q].add_theme_stylebox_override(k, st2)
 
 
+# Schauraum: alle Menüzeilen außer der Farbauswahl aus, ein Tipp daneben holt das Menü sofort zurück
+func _show_ui(on: bool) -> void:
+	if not ui.has("main") or not is_instance_valid(ui.main):
+		return
+	var box: Control = ui.main
+	var row = box.get_child(0)
+	for c in box.get_children():
+		if c != row and (c as Control).visible == on:
+			(c as Control).visible = not on
+	if not ui.has("showblk") or not is_instance_valid(ui.showblk):
+		var blk = Control.new()
+		blk.set_anchors_preset(Control.PRESET_FULL_RECT)
+		blk.mouse_filter = Control.MOUSE_FILTER_STOP
+		blk.gui_input.connect(func(ev):
+			if (ev is InputEventMouseButton or ev is InputEventScreenTouch) and ev.pressed:
+				show_t = 0.0)
+		box.get_parent().add_child(blk)
+		box.get_parent().move_child(blk, box.get_index())   # unter der Farbzeile – die Pfeile bleiben bedienbar
+		ui.showblk = blk
+	(ui.showblk as Control).visible = on
+
+
 func _pick_ship(d: int) -> void:
 	if T.TUBE:
+		show_t = 6.0
 		cfg.scol = (int(cfg.get("scol", 0)) + d + SCOLS.size()) % SCOLS.size()   # tubeOut: Pfeile wählen die Lackfarbe
 	else:
 		cfg.ship = (int(cfg.ship) + d + SHIPS.size()) % SHIPS.size()
@@ -23263,9 +23288,19 @@ func _process(delta: float) -> void:
 		var f = T.frame(g.z)
 		var S0: Vector3 = f.c + f.rr * g.lat + f.uu * 0.16
 		var a = menu_t * 0.25
-		cam.global_position = S0 + f.fw * cos(a) * 3.4 + f.rr * sin(a) * 3.4 + Vector3.UP * (0.9 + 0.25 * sin(a * 1.7))
-		cam.look_at(S0 + Vector3.UP * 0.1, Vector3.UP)
-		cam.fov = 52.0
+		if _ev("SHOWTEST") != "" and menu_t > 1.5 and not has_meta("showt"):
+			set_meta("showt", true)
+			_pick_ship(int(_ev("SHOWTEST")))
+		# Schauraum (John: das Schiff beim Farbwählen besser sehen): näher, tiefer, Knöpfe ausgeblendet
+		show_t = maxf(0.0, show_t - dt)
+		show_k = move_toward(show_k, 1.0 if show_t > 0.0 else 0.0, dt * 2.5)
+		_show_ui(show_t > 0.0)
+		var sk = show_k * show_k * (3.0 - 2.0 * show_k)
+		var rad = lerpf(3.4, 2.7, sk)
+		var hgt = lerpf(0.9 + 0.25 * sin(a * 1.7), 0.5 + 0.12 * sin(a * 1.7), sk)
+		cam.global_position = S0 + f.fw * cos(a) * rad + f.rr * sin(a) * rad + Vector3.UP * hgt
+		cam.look_at(S0 + Vector3.UP * lerpf(0.1, -0.05, sk), Vector3.UP)
+		cam.fov = lerpf(52.0, 46.0, sk)
 		_sound_update(dt)
 		_post_update(dt)
 		if _ev("CINESHOT") == "":
