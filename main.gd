@@ -1171,7 +1171,7 @@ func _led_tick(dt: float) -> void:
 	led_t += dt
 	led_cv.queue_redraw()
 	var tex = led_vp.get_texture()
-	for k in range(3, 40):
+	for k in range(3, 41):
 		var m: ShaderMaterial = mats.get("tsty%d" % k)
 		if m != null:
 			m.set_shader_parameter("cru", chill_cru)
@@ -1180,7 +1180,7 @@ func _led_tick(dt: float) -> void:
 
 func _led_off() -> void:
 	chill_cru = 0.0
-	for k in range(3, 40):
+	for k in range(3, 41):
 		var m: ShaderMaterial = mats.get("tsty%d" % k)
 		if m != null:
 			m.set_shader_parameter("cru", 0.0)
@@ -3537,7 +3537,7 @@ func _rset(p: StringName, v) -> void:
 	if mats.has("pipe") and String(p).begins_with("q"):
 		(mats.pipe as ShaderMaterial).set_shader_parameter(p, v)   # Bebenwelle auch in der Röhre
 	if T.TUBE and String(p).begins_with("q"):
-		for k in range(3, 40):   # tubeOut: der Tunnelboden ersetzt die Fahrbahn – die Bebenwelle muss auch dort laufen
+		for k in range(3, 41):   # tubeOut: der Tunnelboden ersetzt die Fahrbahn – die Bebenwelle muss auch dort laufen
 			if mats.has("tsty%d" % k):
 				(mats["tsty%d" % k] as ShaderMaterial).set_shader_parameter(p, v)
 	if road_wet != null and (String(p).begins_with("qz") or String(p).begins_with("qs")):
@@ -3702,9 +3702,10 @@ func _tsty_tick(dt: float) -> void:
 	var chasev = clampf(1.0 - bgap / 30.0, 0.0, 1.0)
 	var gapv = clampf(fgap / 60.0, 0.0, 1.0)
 	var tlv = float(cfg.neon) / 0.8   # Neon-Regler: 80 % = wie gebaut
+	_pix_tick(dt)
 	if basalt_mat != null:
 		basalt_mat.set_shader_parameter("tl", tlv)
-	for k2 in range(3, 40):
+	for k2 in range(3, 41):
 		var m2: ShaderMaterial = mats.get("tsty%d" % k2)
 		if m2 != null:
 			m2.set_shader_parameter("tl", tlv)
@@ -3717,7 +3718,7 @@ func _tsty_tick(dt: float) -> void:
 		basalt_mat.set_shader_parameter("boost", bo)
 		basalt_mat.set_shader_parameter("kill", ts_kill)
 		basalt_mat.set_shader_parameter("pz", fposmod(float(o.z) - 20.0, T.LAP) + 20.0)
-	for k in range(8, 40):
+	for k in range(8, 41):
 		var m: ShaderMaterial = mats.get("tsty%d" % k)
 		if m == null:
 			continue
@@ -3814,6 +3815,33 @@ float seg7(int dg,vec2 p){
 float led(vec2 p,float cell){vec2 g=fract(p/cell)-.5;return 1.-smoothstep(.18,.27,length(g));}
 float h2(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float glyph(vec2 c,vec2 f){vec2 g=floor(f*vec2(3.,4.));return step(.45,h2(c*7.31+g));}
+float sdSeg(vec2 p,vec2 a,vec2 b){vec2 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/dot(ba,ba),0.,1.);return length(pa-ba*h);}
+// Daumenkino: Strichfigur/Ball als Einzelbild f (0..11); Abstand zur nächsten Linie
+float flick(vec2 p,int an,float f){
+	float ph=f/12.*6.2832;float d=1e3;
+	if(an==0){
+		float bob=.05*abs(sin(ph));
+		vec2 hip=vec2(0.,-.1+bob);vec2 nk=hip+vec2(.1,.5);
+		d=min(d,sdSeg(p,hip,nk));d=min(d,abs(length(p-(nk+vec2(.06,.17)))-.12));
+		for(int i=0;i<2;i++){float sg=i==0?1.:-1.;float a=sg*.75*sin(ph);
+			vec2 kn=hip+vec2(sin(a),-cos(a))*.32;float a2=a-.5-.5*sg*cos(ph);vec2 ft=kn+vec2(sin(a2),-cos(a2))*.3;
+			d=min(d,sdSeg(p,hip,kn));d=min(d,sdSeg(p,kn,ft));
+			float b=-sg*.85*sin(ph);vec2 el=nk+vec2(sin(b),-cos(b))*.25;vec2 hd=el+vec2(sin(b+1.2),-cos(b+1.2))*.2;
+			d=min(d,sdSeg(p,nk,el));d=min(d,sdSeg(p,el,hd));}
+	}else if(an==1){
+		float hgt=abs(sin(ph*.5));float y=-.62+hgt*1.1;
+		float sq=1.+.45*(1.-smoothstep(0.,.2,hgt));
+		vec2 q=(p-vec2(0.,y))*vec2(1./sq,sq);d=abs(length(q)-.2);
+		d=min(d,abs(p.y+.84));
+	}else{
+		float o=.5+.5*sin(ph);vec2 hip=vec2(0.,-.15);vec2 nk=vec2(0.,.35);
+		d=min(d,sdSeg(p,hip,nk));d=min(d,abs(length(p-vec2(0.,.52))-.13));
+		for(int i=0;i<2;i++){float sg=i==0?1.:-1.;
+			d=min(d,sdSeg(p,hip,hip+vec2(sg*(.08+.3*o),-.6)));
+			d=min(d,sdSeg(p,nk,nk+vec2(sg*(.25+.15*o),-.2+.75*o)));}
+	}
+	return d;
+}
 float vn(vec2 p){vec2 i=floor(p);vec2 f=fract(p);f=f*f*(3.-2.*f);
 	return mix(mix(h2(i),h2(i+vec2(1.,0.)),f.x),mix(h2(i+vec2(0.,1.)),h2(i+vec2(1.,1.)),f.x),f.y);}
 float fbm(vec2 p){return vn(p)*.55+vn(p*2.1)*.28+vn(p*4.3)*.17;}
@@ -3841,6 +3869,7 @@ void fragment(){
 		else if(sty==32)ac=vec3(1.,.78,.35);else if(sty==33)ac=vec3(1.,.35,.06);
 		else if(sty==34)ac=vec3(1.,.85,.1);else if(sty==35)ac=vec3(1.,.2,.8);else if(sty==36)ac=vec3(1.,.05,.05);
 		else if(sty==37)ac=vec3(.15,.85,1.);else if(sty==38)ac=vec3(1.,.1,.12);else if(sty==39)ac=vec3(1.,.55,.2);
+		else if(sty==40)ac=vec3(.3,.9,1.);
 		alb=(sty==3)?vec3(.8,.81,.83):vec3(.025,.027,.035);rg=.35;mt=.4;
 		float bar=ln(abs(fract(z/4.)-.5)*4.,.06);
 		float lane=max(ln(abs(abs(lt)-.5),.012),ln(abs(abs(lt)-.97),.02));
@@ -3873,8 +3902,11 @@ void fragment(){
 		float zz=fract((z+r*100.)/per)*per;
 		float st=step(zz,L)*smoothstep(0.,L,zz);
 		float w=ln(abs(fract(s/.22)-.5)*.22,.018);
+		// John: normal ruhig (wenige, farbige Streifen), erst bei Turbo/Boost das volle weiße Feuerwerk
+		float on=mix(step(.72,r),1.,smoothstep(.15,.7,boost));
+		vec3 calm=mix(vec3(.35,.45,1.),vec3(.7,.35,1.),r);
 		alb=vec3(.005,.006,.012);rg=.3;
-		em=mix(vec3(.4,.6,1.),vec3(1.),r)*st*w*(1.4+boost*2.)+vec3(.05,.08,.2)*.15;
+		em=mix(calm*.75,mix(vec3(.5,.7,1.),vec3(1.),r)*2.,smoothstep(.1,.8,boost))*st*w*on*(1.+boost)+vec3(.05,.08,.2)*.15;
 		em+=vec3(.3,.45,1.)*ln(abs(fract(z/10.)-.5)*10.,.02)*.5;
 	}else if(sty==10){
 		// Dunkel mit aufblitzenden Zeichen
@@ -4180,6 +4212,24 @@ void fragment(){
 		float low=smoothstep(.62,.8,v);
 		alb=vec3(.02);rg=.6;
 		em=vec3(1.,.55,.2)*(.28*pul*(1.-low)+.03);
+	}else if(sty==40){
+		// Daumenkino (John): an der Wand hängt alle 2 m ein Einzelbild – durch die Fahrt laufen sie wie ein Film ab
+		// (Läufer, springender Ball, Hampelmann – wechselt alle 120 m). Nahe Bilder leuchten hell, ferne nur schwach
+		float sp=2.;float fi=floor(z/sp);
+		float fx=(fract(z/sp)-.5)*sp;
+		float py=5.-s;
+		vec2 p=vec2(fx/.8,py/1.25);
+		int an=int(mod(floor(z/120.),3.));
+		float frm=mod(fi,12.);
+		float inside=step(abs(p.x),1.)*step(abs(p.y),1.);
+		float d=flick(p*1.05,an,frm);
+		float ln0=1.-smoothstep(.025,.05,d);
+		float glow=exp(-d*18.)*.35;
+		float frame=max(ln(abs(abs(p.x)-1.)*.8,.02),ln(abs(abs(p.y)-1.)*1.25,.02))*step(abs(p.x),1.02)*step(abs(p.y),1.02);
+		float near=.35+.65*exp(-abs(z-pz-6.)/14.);
+		alb=vec3(.012);rg=.6;
+		em=(vec3(.3,.9,1.)*(ln0+glow)*1.6*inside+vec3(.25,.35,.5)*frame*.6)*near+vec3(.02,.03,.05)*inside;
+		em+=vec3(.2,.5,.8)*ln(abs(fract(z/4.)-.5)*4.,.015)*.25*(1.-inside);
 	}else if(sty==18){
 		// LED 2: große runde LEDs in Bernstein bis Pink; von Punkten vor dir laufen Kreiswellen über die Röhre,
 		// die Farbe wandert mit; dazu ein heller Lauf-Schriftbalken oben
@@ -4479,7 +4529,7 @@ const TUN_SW = [[3, "Labor", Color(0.95, 0.95, 0.95)], [4, "Puls", Color(0.2, 1.
 	[30, "Dämon", Color(1.0, 0.2, 0.1)], [31, "Happy", Color(1.0, 0.6, 0.9)], [32, "Edel", Color(1.0, 0.8, 0.35)],
 	[33, "Basalt", Color(1.0, 0.4, 0.1)], [34, "Hypnose", Color(1.0, 0.85, 0.1)], [35, "Spirale", Color(1.0, 0.2, 0.8)],
 	[36, "Tiefe", Color(1.0, 0.05, 0.1)], [37, "Rippen", Color(0.15, 0.85, 1.0)], [38, "Laser", Color(1.0, 0.1, 0.12)],
-	[39, "Monolith", Color(1.0, 0.55, 0.2)]]
+	[39, "Monolith", Color(1.0, 0.55, 0.2)], [40, "Daumenkino", Color(0.3, 0.9, 1.0)]]
 const TUN_FAV_PATH = "user://builder/tun_fav.json"
 var tun_ovr = -1
 var trk_n0: Node3D
@@ -4510,7 +4560,7 @@ func _tun_fav_toggle(sty: int) -> void:
 
 # Shader-Stil aller Tunnel-Materialien setzen; 3D-Teile (Basalt, Rippen, Laser, Monolith) passend neu bauen
 func _tun_apply() -> void:
-	for k in range(3, 40):
+	for k in range(3, 41):
 		var m: ShaderMaterial = mats.get("tsty%d" % k)
 		if m != null:
 			m.set_shader_parameter("sty", tun_ovr if tun_ovr >= 3 else k)
@@ -5524,7 +5574,7 @@ void fragment(){
 			_flat_tunnel(tu)   # eigene Strecke: Flachtunnel
 			continue
 		var tmat = "tdark" if tsty == 2 else "tube"   # Dunkeltunnel: lichtschluckendes Schwarz
-		if tsty >= 3 and tsty <= 39:
+		if tsty >= 3 and tsty <= 40:
 			tmat = "tsty%d" % tsty   # tubeOut-Themen: Labor, Puls, Industrie, Waben, Raster (Muster im Shader)
 		var R = TW + 0.25
 		var am = acos(maxf(-1.0, -0.56 / R))
@@ -5701,7 +5751,7 @@ void fragment(){
 	td.metallic_specular = 0.0
 	td.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mats["tdark"] = td
-	for ks in range(3, 40):
+	for ks in range(3, 41):
 		var tsm = _shader_mat(TSTY_SH)
 		tsm.set_shader_parameter("sty", ks)
 		mats["tsty%d" % ks] = tsm
@@ -12948,6 +12998,73 @@ func _rel_xf(top: Node3D, n: Node) -> Transform3D:
 	return xf
 
 
+# Pixel-Zerfall: ~160 leuchtende Würfel in der Lackfarbe fliegen mit dem Schwung des Schiffs auseinander und verglühen
+var pix_bursts = []
+
+
+func _pixel_burst(o: Dictionary) -> void:
+	if not is_instance_valid(o.node):
+		return
+	var n0: Node3D = o.node
+	var bb: AABB = n0.get_meta("bb", AABB(Vector3(-0.4, 0, -0.75), Vector3(0.8, 0.3, 1.5)))
+	var tint = _racer_tint(int(o.idx))
+	var col = Color(0.4, 0.9, 1.0) if tint.a <= 0.0 else tint
+	var N = 160
+	var mm = MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	var bm = BoxMesh.new()
+	bm.size = Vector3(0.07, 0.07, 0.07)
+	mm.mesh = bm
+	mm.instance_count = N
+	var mat = StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.vertex_color_use_as_albedo = true
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var mi = MultiMeshInstance3D.new()
+	mi.multimesh = mm
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.extra_cull_margin = 8.0
+	add_child(mi)
+	var xf: Transform3D = n0.global_transform
+	var fw: Vector3 = (T.sframe(float(o.z), float(o.lat)).fw as Vector3)
+	var sp = float(o.get("spd", 10.0))
+	var parts = []
+	for i in range(N):
+		var lp = Vector3(randf_range(bb.position.x, bb.end.x), randf_range(bb.position.y, bb.end.y), randf_range(bb.position.z, bb.end.z))
+		var p: Vector3 = xf * lp
+		var v: Vector3 = fw * sp * randf_range(0.55, 0.95) + Vector3(randf_range(-1, 1), randf_range(-0.3, 1), randf_range(-1, 1)).normalized() * randf_range(1.5, 6.0)
+		parts.append([p, v, randf() * TAU, randf_range(0.8, 1.3)])
+	pix_bursts.append({"mi": mi, "mm": mm, "p": parts, "t": 0.0, "col": col})
+	if _ev("PIXTEST") != "":
+		print("PIXBURST n=", N, " at ", xf.origin, " cam ", cam.global_position)
+
+
+func _pix_tick(dt: float) -> void:
+	for b in pix_bursts.duplicate():
+		b.t = float(b.t) + dt
+		var life = 1.7
+		if float(b.t) > life or not is_instance_valid(b.mi):
+			if is_instance_valid(b.mi):
+				(b.mi as Node).queue_free()
+			pix_bursts.erase(b)
+			continue
+		var k = float(b.t) / life
+		var mm: MultiMesh = b.mm
+		var parts: Array = b.p
+		var col: Color = b.col
+		for i in range(parts.size()):
+			var pr: Array = parts[i]
+			pr[1] = (pr[1] as Vector3) * exp(-dt * 1.6)
+			pr[0] = (pr[0] as Vector3) + (pr[1] as Vector3) * dt
+			pr[2] = float(pr[2]) + dt * 6.0
+			var sc = float(pr[3]) * (1.0 - k * 0.7)
+			mm.set_instance_transform(i, Transform3D(Basis(Vector3(1, 1, 0).normalized(), float(pr[2])).scaled(Vector3.ONE * sc), pr[0]))
+			var flick = 1.0 if randf() > 0.08 else 0.3   # digitales Flackern
+			mm.set_instance_color(i, Color(col.r * 1.6, col.g * 1.6, col.b * 1.6, (1.0 - k) * flick))
+
+
 func _racer_tint(i: int) -> Color:
 	if not T.TUBE:
 		return Color(0, 0, 0, 0)
@@ -16412,8 +16529,11 @@ func _dmg(o: Dictionary, a: float, src := -1, kind := "", sup := false) -> void:
 		o.out = true
 		o.outT = race_t
 		_explode(o.z, o.lat, true)
-		_eject(o, o.z, o.lat)   # Rettungskapsel: der Fahrer kommt heil raus
-		_shatter(o)
+		if T.TUBE:
+			_pixel_burst(o)   # tubeOut (John): kein Schleudersitz in der Röhre – das Schiff zerfällt in leuchtende Pixel
+		else:
+			_eject(o, o.z, o.lat)   # Rettungskapsel: der Fahrer kommt heil raus
+			_shatter(o)
 		(o.node as Node3D).visible = false
 		if (o.node as Node3D).has_meta("eng"):
 			((o.node as Node3D).get_meta("eng") as AudioStreamPlayer3D).stop()
@@ -23073,6 +23193,9 @@ func _process(delta: float) -> void:
 		if _ev("CHILLNOW") != "" and state == "race" and race_t > float(_ev("CHILLNOW")) and not chill:
 			state = "done"   # nur zum Testen: Rennen sofort beenden und in den Neon Cruise
 			_chill_begin()
+		if _ev("PIXTEST") != "" and state == "race" and race_t > 2.0 and ships.size() > 1 and not ships[1].get("pxt", false):
+			ships[1].pxt = true
+			_dmg(ships[1], 5.0, 0, "rocket", true)
 		if _ev("PAUSESHOT") != "" and state == "race" and race_t > float(_ev("PAUSESHOT")) and not get_tree().paused:
 			_pause(true)
 			var tmr = get_tree().create_timer(1.0, true)
@@ -25047,6 +25170,28 @@ func _mc_seeker(sh: Dictionary) -> void:
 		dm = fposmod(float(tg.z) - float(sh.z), T.LAP) if sh.get("mega", false) else absf(float(tg.z) - float(sh.z))
 	mc.skm = dm
 	mc.skn = String(NAMES[int(tg.idx)] if tg != null and int(tg.idx) < NAMES.size() else "").to_upper()
+	# Kampfjet-HUD: Tempo, Höhe über der Fahrbahn, Lage (Rollen/Nicken) der Kamera zur Strecke
+	var ff = T.sframe(float(sh.z), float(sh.lat))
+	if is_instance_valid(sh.get("n")):
+		mc.skh = ((sh.n as Node3D).global_position - (ff.c as Vector3)).dot(ff.uu)
+	mc.skv = absf(float(sh.get("vs", 0.0))) * 3.6 * 2.2
+	var cb: Basis = cam.global_transform.basis
+	mc.skr = atan2((ff.uu as Vector3).dot(cb.x), (ff.uu as Vector3).dot(cb.y))
+	mc.skp = asin(clampf((-cb.z).dot(ff.uu), -1.0, 1.0))
+	# John: Unschärfe schon während der Verfolgung – nahe Strecke und Ziel scharf, die Ferne verschwimmt
+	if int(cfg.get("fblur", 1)) == 1 and not mc.has("ci"):
+		if mc_ca == null:
+			mc_ca = CameraAttributesPractical.new()
+		var dt_w = 40.0
+		if tg != null and not tg.out and is_instance_valid(tg.node):
+			dt_w = cam.global_position.distance_to((tg.node as Node3D).global_position)
+		mc_ca.dof_blur_far_enabled = true
+		mc_ca.dof_blur_near_enabled = false
+		mc_ca.dof_blur_far_distance = clampf(dt_w + 4.0, 14.0, 70.0)
+		mc_ca.dof_blur_far_transition = 22.0
+		mc_ca.dof_blur_amount = 0.11
+		mc.foc = true
+		cam.attributes = mc_ca
 	(mc.skd as Control).queue_redraw()
 
 
@@ -25070,18 +25215,13 @@ func _seek_draw(c: Control) -> void:
 		for k in [[6.0, shd], [3.0, wht]]:
 			c.draw_line(p, p + Vector2(L * sx, 0), k[1], k[0])
 			c.draw_line(p, p + Vector2(0, L * sy), k[1], k[0])
-	# Mitte: feine Skalen an den Seiten (wie im Sucher)
 	var cy = (top + bot) * 0.5
-	for i in range(-6, 7):
-		var y = cy + i * 22.0
-		var w = 18.0 if i % 3 == 0 else 9.0
-		c.draw_line(Vector2(m + 4, y), Vector2(m + 4 + w, y), Color(1, 1, 1, 0.45), 2.0)
-		c.draw_line(Vector2(vs.x - m - 4, y), Vector2(vs.x - m - 4 - w, y), Color(1, 1, 1, 0.45), 2.0)
 	var f = mc_font if mc_font != null else ThemeDB.fallback_font
 	if mc_font == null:
 		mc_font = SystemFont.new()
 		mc_font.font_names = PackedStringArray(["Droid Sans Mono", "Roboto Mono", "monospace", "DejaVu Sans Mono", "Courier New"])
 		f = mc_font
+	_seek_hud(c, f, vs, m, top, bot, cy)
 	var locked = float(mc.get("rlk", 0.0)) >= 0.99
 	var blink = fmod(t, 0.7) < 0.42
 	var nm = str(mc.get("skn", ""))
@@ -25110,6 +25250,77 @@ func _seek_draw(c: Control) -> void:
 		var sw = f.get_string_size(ss, HORIZONTAL_ALIGNMENT_LEFT, -1, 26).x
 		if blink:
 			c.draw_string(f, Vector2((vs.x - sw) * 0.5, bot - 18.0), ss, HORIZONTAL_ALIGNMENT_LEFT, -1, 26, red)
+
+
+# Kampfjet-HUD (John): Horizont mit Nickleiter (dreht mit der Lage), Tempoband links, Höhenband rechts,
+# Flugbahn-Symbol in der Mitte – in HUD-Grün über dem Schwarz-Weiß-Bild
+func _seek_hud(c: Control, f: Font, vs: Vector2, m: float, top: float, bot: float, cy: float) -> void:
+	var g = Color(0.4, 1.0, 0.55, 0.9)
+	var gd = Color(0.4, 1.0, 0.55, 0.45)
+	var shd = Color(0, 0, 0, 0.55)
+	var C = Vector2(vs.x * 0.5, cy)
+	var roll = float(mc.get("skr", 0.0))
+	var pitch = rad_to_deg(float(mc.get("skp", 0.0)))
+	var ppd = vs.y / maxf(20.0, cam.fov)   # Pixel pro Grad
+	var rx = Vector2(cos(-roll), sin(-roll))
+	var ry = Vector2(-rx.y, rx.x)
+	var hc = C + ry * pitch * ppd
+	# Horizont (mit Lücke in der Mitte) und Nickleiter alle 5°
+	for k in range(-3, 4):
+		var p0 = hc - ry * (k * 5.0) * ppd
+		if absf((p0 - C).dot(ry)) > (bot - top) * 0.42:
+			continue
+		var half = vs.x * (0.36 if k == 0 else 0.16)
+		var gap = vs.x * (0.07 if k == 0 else 0.06)
+		var col = g if k == 0 else gd
+		for sgn in [-1.0, 1.0]:
+			var a = p0 + rx * sgn * gap
+			var b = p0 + rx * sgn * half
+			if k < 0:   # unter dem Horizont gestrichelt
+				for q in range(4):
+					c.draw_line(a.lerp(b, q / 4.0), a.lerp(b, q / 4.0 + 0.15), col, 2.0)
+			else:
+				c.draw_line(a, b, col, 3.0 if k == 0 else 2.0)
+			if k != 0:
+				c.draw_line(b, b + ry * (8.0 if k > 0 else -8.0), col, 2.0)
+				c.draw_string(f, b + rx * sgn * 8.0 + Vector2(-10 if sgn < 0 else 0, 6), str(absi(k * 5)), HORIZONTAL_ALIGNMENT_LEFT, -1, 16, col)
+	# Flugbahn-Symbol in der Mitte
+	c.draw_arc(C, 11.0, 0, TAU, 24, g, 2.5)
+	c.draw_line(C + Vector2(-34, 0), C + Vector2(-11, 0), g, 2.5)
+	c.draw_line(C + Vector2(11, 0), C + Vector2(34, 0), g, 2.5)
+	c.draw_line(C + Vector2(0, -11), C + Vector2(0, -22), g, 2.5)
+	# Bänder links (Tempo) und rechts (Höhe)
+	var tape_h = (bot - top) * 0.62
+	var bands = [[m + 20.0, float(mc.get("skv", 0.0)), 20.0, "%d", "KM/H"], [vs.x - m - 20.0, float(mc.get("skh", 0.0)) * 100.0, 10.0, "%d", "CM"]]
+	for bi in range(2):
+		var bd: Array = bands[bi]
+		var x = float(bd[0])
+		var val = float(bd[1])
+		var stp = float(bd[2])
+		var sgn2 = 1.0 if bi == 0 else -1.0
+		c.draw_line(Vector2(x, cy - tape_h * 0.5), Vector2(x, cy + tape_h * 0.5), gd, 2.0)
+		var px_per = tape_h / (stp * 10.0)
+		var base = floor(val / stp) * stp
+		for q in range(-6, 7):
+			var tv = base + q * stp
+			var y = cy - (tv - val) * px_per
+			if absf(y - cy) > tape_h * 0.5:
+				continue
+			var major = int(round(tv / stp)) % 5 == 0
+			c.draw_line(Vector2(x, y), Vector2(x + sgn2 * (14.0 if major else 7.0), y), gd, 2.0)
+			if major:
+				var ts = str(bd[3]) % int(tv)
+				var tw = f.get_string_size(ts, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+				c.draw_string(f, Vector2(x + (18.0 if bi == 0 else -18.0 - tw), y + 6), ts, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, gd)
+		# Wertkasten
+		var vt = str(bd[3]) % int(round(val))
+		var bw = 86.0
+		var bx = x + (4.0 if bi == 0 else -4.0 - bw)
+		c.draw_rect(Rect2(bx, cy - 18, bw, 36), shd, true)
+		c.draw_rect(Rect2(bx, cy - 18, bw, 36), g, false, 2.0)
+		c.draw_string(f, Vector2(bx + 8, cy + 9), vt, HORIZONTAL_ALIGNMENT_LEFT, -1, 24, g)
+		var lt = str(bd[4])
+		c.draw_string(f, Vector2(bx + (0.0 if bi == 0 else bw - f.get_string_size(lt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15).x), cy - tape_h * 0.5 - 8), lt, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, gd)
 
 
 # Testschalter: Mega-Lenkrakete gleich beim Start und 2 s nach jedem Abfeuern wieder – zum Ausprobieren
@@ -32525,7 +32736,7 @@ func _cust_dust(dust: float, city: bool) -> void:
 
 # Bebenwelle auf eigenen Strecken: Fahrbahn-Shader nehmen die Streckenstelle aus UV2 statt aus der Welt-Position
 func _cust_quake_on() -> void:
-	for m in [mats.get("road"), mats.get("pipe"), road_wet] + range(3, 40).map(func(k): return mats.get("tsty%d" % k)):
+	for m in [mats.get("road"), mats.get("pipe"), road_wet] + range(3, 41).map(func(k): return mats.get("tsty%d" % k)):
 		if m is ShaderMaterial:
 			(m as ShaderMaterial).set_shader_parameter("cq", 1.0)
 	if _ev("CQUAKE") != "":
