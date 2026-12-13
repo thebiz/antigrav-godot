@@ -15276,14 +15276,25 @@ func _input(ev: InputEvent) -> void:
 				flare_req = true
 				return
 			if state == "race" and fire_rect.has_point(ev.position):
-				fire_req = true
+				if _wcube_on():
+					fire_tch = {"i": ev.index, "y0": ev.position.y}   # feuern erst beim Loslassen (Wischen = wegwerfen)
+				else:
+					fire_req = true
 				return
 			if not stt.is_empty() and _stt_hit(ev.position):
 				return
 			touches[ev.index] = ev.position.x
 		else:
 			touches.erase(ev.index)
+			if not fire_tch.is_empty() and int(fire_tch.i) == ev.index:
+				fire_tch = {}
+				fire_req = true
 	elif ev is InputEventScreenDrag:
+		if not fire_tch.is_empty() and int(fire_tch.i) == ev.index:
+			var vk = get_viewport().get_visible_rect().size.x / GA_W
+			if ev.position.y - float(fire_tch.y0) > 55.0 * vk:
+				fire_tch = {}
+				drop_req = true
 		if touches.has(ev.index):
 			touches[ev.index] = ev.position.x
 	elif ev is InputEventKey and ev.pressed and ev.keycode == KEY_SPACE:
@@ -15292,6 +15303,8 @@ func _input(ev: InputEvent) -> void:
 		flare_req = true
 	elif ev is InputEventKey and ev.pressed and ev.keycode == KEY_S:
 		store_req = true
+	elif ev is InputEventKey and ev.pressed and ev.keycode == KEY_D:
+		drop_req = true
 
 
 func _steer_input() -> int:
@@ -19576,6 +19589,10 @@ func _weapons(dt: float, racing: bool) -> void:
 			store_req = false
 			if racing:
 				_store_swap(g)
+		if drop_req:
+			drop_req = false
+			if racing:
+				_wpn_drop(g)
 	if racing and can_pick and not g.air:
 		for kk in [wk, wk + 1]:
 			if not _wslot(kk) or kk == g.wpK or not _pad_ok(_wzp(kk)):
@@ -31129,6 +31146,8 @@ func _ga_draw(c: Control) -> void:
 		_ga_txt(c, Vector2(471, 1357 + bounce), nm, 22 if nm.length() < 7 else 18, Color(gc, 1.0) if not spin else TXT, 1, 5)
 		if (sup or mega) and not spin:
 			_ga_txt(c, Vector2(471, 1244), "MEGA" if mega else "SUPER", 18, gc, 1, 5)
+		if _wcube_on() and not spin:
+			_rank_draw(c, Vector2(410, 1296 + bounce), 3 if mega else (2 if sup else 1), Color(gc, 0.95), 1.35)
 	elif g.auto > 0.0:
 		_wicon(c, Vector2(471, 1292), 40.0, "auto", Color(0.5, 0.95, 1.0, 0.9))
 		_ga_txt(c, Vector2(471, 1357), "AUTO %.1f" % g.auto, 20, Color(0.5, 0.95, 1.0), 1, 5)
@@ -33218,6 +33237,10 @@ func _wcube_take(c: Dictionary) -> void:
 func _wcube_player(g: Dictionary, racing: bool) -> void:
 	if _ev("TSTORE") != "" and str(g.get("wpn2", "")) == "":
 		g.wpn2 = _ev("TSTORE")
+	if _ev("TGIVE") != "" and not g.get("tgive", false):
+		g.tgive = true   # nur zum Testen: Waffe oben geben (ohne zu feuern)
+		g.wpn = _ev("TGIVE")
+		g.wpc = 1
 	if not racing:
 		g.cq = fposmod(float(g.z) - 20.0, T.LAP) + 20.0
 		return
@@ -33229,12 +33252,12 @@ func _wcube_player(g: Dictionary, racing: bool) -> void:
 	if _ev("WCDBG") != "":
 		print("WCPICK ", w, " have=", g.wpn, " store=", g.get("wpn2", ""))
 	_snd("load_weapon", 0.0)
-	if g.wpn == w and g.get("mega", false):
+	if g.wpn != "" and g.get("mega", false):
 		_heal(g, 0.10)   # schon MEGA: heilt stattdessen
 		_msg("+10 % ENERGY", Color(0.45, 1.0, 0.55))
 		return
-	if g.wpn == w:
-		# gleiche Waffe nochmal: SUPER, dann MEGA
+	if g.wpn != "":
+		# John: jeder Würfel stuft die obere Waffe hoch (egal welcher) – erst SUPER, dann MEGA
 		if g.get("sup", false):
 			g.mega = true
 			g.wpc = 4
@@ -33242,15 +33265,15 @@ func _wcube_player(g: Dictionary, racing: bool) -> void:
 			_snd("pick", 0.0, 1.6)
 			_snd("vo_mega", 3.0)
 			_flash(Color(1.0, 0.35, 0.9), 0.45)
-			_msg("MEGA " + WN.get(w, ""), Color(1.0, 0.45, 0.95))
+			_msg("MEGA " + WN.get(g.wpn, ""), Color(1.0, 0.45, 0.95))
 		else:
 			g.sup = true
 			g.wpc = 3
-			_tip("sup1", "Same weapon again = SUPER. Once more = MEGA.")
+			_tip("sup1", "Every cube upgrades your top weapon: SUPER, then MEGA. Swipe down on FIRE to throw it away.")
 			_snd("pick", -2.0, 1.35)
 			_snd("vo_super", 3.0)
 			_flash(Color(1.0, 0.8, 0.3), 0.35)
-			_msg("SUPER " + WN.get(w, ""), Color(1.0, 0.82, 0.35))
+			_msg("SUPER " + WN.get(g.wpn, ""), Color(1.0, 0.82, 0.35))
 		return
 	g.wpn = w
 	g.wpc = 1
@@ -33262,6 +33285,30 @@ func _wcube_player(g: Dictionary, racing: bool) -> void:
 		g.sup = true
 	if str(g.get("wpn2", "")) == "":
 		_tip("store", "Tap STORE (bottom left) to swap your weapon into storage – new cubes only replace the top one.")
+
+
+# Wegwerfen (John): auf FIRE drücken und nach unten wischen – die obere Waffe ist weg, der nächste Würfel gibt eine neue
+var drop_req = false
+var fire_tch = {}   # Finger auf FIRE: {"i", "y0"} – gefeuert wird beim Loslassen, Wischen nach unten wirft weg
+
+
+func _wpn_drop(g: Dictionary) -> void:
+	if g.wpn == "":
+		return
+	_msg("DROPPED " + WN.get(g.wpn, ""), Color(0.7, 0.75, 0.85))
+	g.wpn = ""
+	g.wpc = 0
+	g.sup = false
+	g.mega = false
+	_snd("click", -2.0, 0.6)
+
+
+# Dienstgrad-Winkel: 1 = normal, 2 = SUPER, 3 = MEGA
+func _rank_draw(c: CanvasItem, p: Vector2, n: int, col: Color, sz := 1.0) -> void:
+	for i in range(n):
+		var y = p.y + (i - (n - 1) * 0.5) * 13.0 * sz
+		var a = PackedVector2Array([p + Vector2(-11 * sz, y - p.y + 4 * sz), p + Vector2(0, y - p.y - 5 * sz), p + Vector2(11 * sz, y - p.y + 4 * sz)])
+		c.draw_polyline(a, col, 4.0 * sz, true)
 
 
 # Lager: oben und unten tauschen
@@ -33300,11 +33347,14 @@ func _store_draw(c: Control, g: Dictionary, t: float) -> void:
 	c.draw_circle(p, FLARE_R, Color(0.03, 0.04, 0.08, 0.8))
 	if w2 != "":
 		var wc: Color = WC.get(w2, Color(1, 1, 1))
-		if g.get("sup2", false):
+		if g.get("mega2", false):
+			wc = Color(1.0, 0.15, 0.2)
+		elif g.get("sup2", false):
 			wc = Color(1.0, 0.78, 0.2)
 		c.draw_circle(p, FLARE_R - 4.0, Color(wc, 0.16 + 0.3 * an))
 		c.draw_arc(p, FLARE_R, 0.0, TAU, 48, Color(wc, 0.85), 4.0, true)
 		_wicon(c, p + Vector2(0, -4), 22.0 * (1.0 + 0.25 * an), w2, Color(1, 1, 1, 0.95))
+		_rank_draw(c, p + Vector2(-38, -4), 3 if g.get("mega2", false) else (2 if g.get("sup2", false) else 1), Color(wc, 0.95), 0.6)
 	else:
 		c.draw_arc(p, FLARE_R, 0.0, TAU, 48, Color(1, 1, 1, 0.22), 3.0, true)
 		# zwei Pfeile: tauschen
