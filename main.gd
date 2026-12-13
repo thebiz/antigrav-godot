@@ -14387,11 +14387,22 @@ func _menu() -> void:
 	ui.credit.modulate = Color(1, 1, 1, 0.4)
 	ui.credit.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(ui.credit)
+	if _pub():
+		# öffentliche Version (John): kein Editor, kein FX-Lab, keine Testfahrt – dafür die Streckenauswahl
+		blab.visible = false
+		bst.visible = false
+		bbk.visible = false
+		bmy.text = "Tracks"
+		bmy.pressed.disconnect(_open_custom)
+		bmy.pressed.connect(func(): _tsel_show(true))
 	# einheitliche Nebenknöpfe: gleiche Schrift, gleiche Höhe
 	for b in [bfr, bst, brl, bhp, brc, bs, blab, bbk, bmy, bq]:
 		(b as Button).add_theme_font_size_override("font_size", 30)
 		(b as Button).custom_minimum_size = Vector2(0, 88)
 	_fit(box)
+	if tsel_open:
+		tsel_open = false
+		_tsel_show.call_deferred(true)
 	# Einstellungen
 	# scrollbar, damit auch die unteren Einträge auf jedem Bildschirm erreichbar sind
 	var setsc = ScrollContainer.new()
@@ -14750,7 +14761,10 @@ func _menu() -> void:
 		else:
 			_toast("No settings in the clipboard – copy them in the other app first"))
 	sp.add_child(bps)
+	if _pub():
+		bps.visible = false   # öffentliche Version: kein Übernehmen aus AntiGrav
 	var bml = _btn("Copy missile-cam log")
+	bml.visible = not _pub()
 	bml.add_theme_font_size_override("font_size", 30)
 	bml.pressed.connect(func():
 		DisplayServer.clipboard_set(_mcl_text())
@@ -23558,6 +23572,13 @@ func _process(delta: float) -> void:
 		var f = T.frame(g.z)
 		var S0: Vector3 = f.c + f.rr * g.lat + f.uu * 0.16
 		var a = menu_t * 0.25
+		if _ev("TSELSHOT") != "" and menu_t > 1.5 and not has_meta("tselt"):
+			set_meta("tselt", true)
+			if _ev("TSELSHOT") == "tracks":
+				_tsel_show(true)
+			get_tree().create_timer(1.5).timeout.connect(func():
+				get_viewport().get_texture().get_image().save_png("/tmp/tsel.png")
+				get_tree().quit())
 		if _ev("SHOWTEST") != "" and menu_t > 1.5 and not has_meta("showt"):
 			set_meta("showt", true)
 			_pick_ship(int(_ev("SHOWTEST")))
@@ -31579,6 +31600,12 @@ func _race_again() -> void:
 
 
 func _to_menu() -> void:
+	if T.C and _pub():
+		# öffentliche Version: zurück ins Hauptmenü mit der Streckenauswahl (kein Baukasten)
+		custom_on = false
+		tsel_open = true
+		_reload()
+		return
 	if T.C:
 		# eigene Strecke: zurück in den Baukasten
 		custom_on = false
@@ -33677,3 +33704,101 @@ func _mmap_draw(cv: Control) -> void:
 		var tp = Vector2(area.position.x, area.end.y + fs * 1.3)
 		cv.draw_string_outline(fnt, tp, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 6, Color(0, 0, 0, 0.7))
 		cv.draw_string(fnt, tp, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, tc)
+
+
+# ---------------------------------------------------------------- tubeOut: öffentliche Version (John)
+# Die Testversion („tubeOut Test“) ist die vorläufig endgültige, öffentliche App: kein Streckeneditor, kein FX-Lab,
+# keine Testfahrt. Statt des Editors gibt es eine einfache Streckenauswahl; der Menü-Knopf führt dorthin zurück.
+static var tsel_open = false
+
+
+func _pub() -> bool:
+	return T.TUBE and (OS.has_feature("tubetest") or _ev("TPUB") != "")
+
+
+func _tsel_list() -> Array:
+	if not FileAccess.file_exists("user://builder/strecken.json"):
+		return []
+	var j = JSON.parse_string(FileAccess.get_file_as_string("user://builder/strecken.json"))
+	if j is Dictionary and j.get("list") is Array:
+		return j.list
+	return []
+
+
+func _tsel_show(on: bool) -> void:
+	if ui.has("tsel") and is_instance_valid(ui.tsel):
+		(ui.tsel as Node).queue_free()
+		ui.erase("tsel")
+	if not on:
+		return
+	var pan = PanelContainer.new()
+	var sb = StyleBoxFlat.new()
+	sb.bg_color = Color(0.02, 0.03, 0.06, 0.96)
+	sb.set_corner_radius_all(18)
+	sb.set_content_margin_all(28)
+	sb.border_color = Color(1.0, 0.55, 0.2, 0.6)
+	sb.set_border_width_all(2)
+	pan.add_theme_stylebox_override("panel", sb)
+	pan.anchor_left = 0.06
+	pan.anchor_right = 0.94
+	pan.anchor_top = 0.12
+	pan.anchor_bottom = 0.88
+	var vb = VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 16)
+	pan.add_child(vb)
+	var tl = _lbl("TRACKS", 44)
+	vb.add_child(tl)
+	var sc = ScrollContainer.new()
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vb.add_child(sc)
+	var lb = VBoxContainer.new()
+	lb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lb.add_theme_constant_override("separation", 14)
+	sc.add_child(lb)
+	var lst = _tsel_list()
+	var cur = ""
+	if FileAccess.file_exists("user://builder/strecken.json"):
+		var j = JSON.parse_string(FileAccess.get_file_as_string("user://builder/strecken.json"))
+		if j is Dictionary:
+			cur = str(j.get("cur", ""))
+	if lst.is_empty():
+		var nb = _btn("Starter track", true)
+		nb.custom_minimum_size = Vector2(0, 110)
+		nb.pressed.connect(func():
+			_tsel_show(false)
+			_start())
+		lb.add_child(nb)
+	for t in lst:
+		var id = str(t.get("id", ""))
+		var nm = str(t.get("name", id))
+		var b = _btn(("▶  " if id == cur else "") + nm, id == cur)
+		b.add_theme_font_size_override("font_size", 36)
+		b.custom_minimum_size = Vector2(0, 110)
+		b.pressed.connect(func(): _tsel_pick(id))
+		lb.add_child(b)
+	var bc = _btn("Back")
+	bc.add_theme_font_size_override("font_size", 30)
+	bc.custom_minimum_size = Vector2(0, 88)
+	bc.pressed.connect(func(): _tsel_show(false))
+	vb.add_child(bc)
+	ui.root.add_child(pan)
+	ui.tsel = pan
+
+
+func _tsel_pick(id: String) -> void:
+	var j = JSON.parse_string(FileAccess.get_file_as_string("user://builder/strecken.json"))
+	if not (j is Dictionary):
+		return
+	j.cur = id
+	var f = FileAccess.open("user://builder/strecken.json", FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(j))
+		f.close()
+	if FileAccess.file_exists(CUST_FILE):
+		DirAccess.remove_absolute(CUST_FILE)   # Rennversion der gewählten Strecke neu erzeugen lassen
+	_tsel_show(false)
+	# der Baukasten baut die Rennversion unsichtbar unter dem Ladebild und startet gleich das Rennen
+	var B: GDScript = load("res://builder/builder.gd")
+	B.set("auto_race", true)
+	_open_builder()
