@@ -4220,17 +4220,18 @@ void fragment(){
 	}else if(sty==40){
 		// Daumenkino (John): an der Wand hängt alle 2 m ein Einzelbild – durch die Fahrt laufen sie wie ein Film ab
 		// (Läufer, springender Ball, Hampelmann – wechselt alle 120 m). Nahe Bilder leuchten hell, ferne nur schwach
-		float sp=2.;float fi=floor(z/sp);
+		// John: viel größer und langsamer – Bilder alle 4 m, fast wandhoch; jedes Bild hängt zweimal hintereinander
+		float sp=4.;float fi=floor(z/sp);
 		float fx=(fract(z/sp)-.5)*sp;
 		float py=5.-s;
-		vec2 p=vec2(fx/.8,py/1.25);
-		int an=int(mod(floor(z/120.),3.));
-		float frm=mod(fi,12.);
+		vec2 p=vec2(fx/1.75,py/2.4);
+		int an=int(mod(floor(z/240.),3.));
+		float frm=mod(floor(fi/2.),12.);
 		float inside=step(abs(p.x),1.)*step(abs(p.y),1.);
 		float d=flick(p*1.05,an,frm);
-		float ln0=1.-smoothstep(.025,.05,d);
+		float ln0=1.-smoothstep(.03,.055,d);
 		float glow=exp(-d*18.)*.35;
-		float frame=max(ln(abs(abs(p.x)-1.)*.8,.02),ln(abs(abs(p.y)-1.)*1.25,.02))*step(abs(p.x),1.02)*step(abs(p.y),1.02);
+		float frame=max(ln(abs(abs(p.x)-1.)*1.75,.03),ln(abs(abs(p.y)-1.)*2.4,.03))*step(abs(p.x),1.02)*step(abs(p.y),1.02);
 		float near=.35+.65*exp(-abs(z-pz-6.)/14.);
 		alb=vec3(.012);rg=.6;
 		em=(vec3(.3,.9,1.)*(ln0+glow)*1.6*inside+vec3(.25,.35,.5)*frame*.6)*near+vec3(.02,.03,.05)*inside;
@@ -14518,6 +14519,7 @@ func _menu() -> void:
 	sp.add_child(twin)
 	var lcol = VBoxContainer.new()
 	lcol.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lcol.visible = not T.TUBE   # tubeOut (John): Look (Color/Noir/Moon) und Classic/Extreme gehören zur alten Stadtstrecke – wirkungslos
 	twin.add_child(lcol)
 	lcol.add_child(_lbl("Look", 32))
 	var lr = HBoxContainer.new()
@@ -25361,6 +25363,32 @@ func _mc_start(sh: Dictionary) -> void:
 		bx.set_anchors_preset(Control.PRESET_FULL_RECT)
 		bx.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var vh = get_viewport().get_visible_rect().size.y
+		# Filmlook (John): Kino-Farben (warme Lichter, blaugrüne Schatten), feines Korn, dunklere Ränder
+		var fl = ColorRect.new()
+		fl.set_anchors_preset(Control.PRESET_FULL_RECT)
+		fl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var fsm = ShaderMaterial.new()
+		var fsh = Shader.new()
+		fsh.code = """
+shader_type canvas_item;
+uniform sampler2D scr : hint_screen_texture, filter_linear;
+float hh(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+void fragment(){
+	vec3 c=texture(scr,SCREEN_UV).rgb;
+	float l=dot(c,vec3(.299,.587,.114));
+	vec3 sh=vec3(.0,.09,.12);vec3 hi=vec3(.12,.05,-.06);
+	c+=sh*(1.-smoothstep(0.,.55,l))+hi*smoothstep(.35,1.,l);
+	c=mix(vec3(l),c,1.1);
+	c=c*c*(3.-2.*c)*.35+c*.65;
+	vec2 d=SCREEN_UV-.5;
+	c*=1.-dot(d,d)*1.1;
+	float g=hh(floor(FRAGCOORD.xy*.5)+vec2(floor(TIME*24.)*17.,floor(TIME*24.)*5.))-.5;
+	c+=g*.07;
+	COLOR=vec4(clamp(c,0.,1.),1.);
+}"""
+		fsm.shader = fsh
+		fl.material = fsm
+		bx.add_child(fl)
 		for top in [true, false]:
 			var r = ColorRect.new()
 			r.color = Color(0, 0, 0, 0.92)
