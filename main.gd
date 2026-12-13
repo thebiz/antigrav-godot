@@ -33448,6 +33448,9 @@ func _cine_bars(top_t: String, sub_t: String) -> CanvasLayer:
 	bx.set_anchors_preset(Control.PRESET_FULL_RECT)
 	bx.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var vh = get_viewport().get_visible_rect().size.y
+	var vw = get_viewport().get_visible_rect().size.x
+	# John: Balken weit ins Bild – übrig bleibt ein Kino-Querformat (16:9) in der Mitte
+	var bh = maxf(vh * 0.085, (vh - vw * 9.0 / 16.0) * 0.5)
 	# Filmlook (John): Kino-Farben (warme Lichter, blaugrüne Schatten), feines Korn, dunklere Ränder
 	var fl = ColorRect.new()
 	fl.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -33480,9 +33483,11 @@ COLOR=vec4(clamp(c,0.,1.),1.);
 		r.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		r.set_anchors_preset(Control.PRESET_TOP_WIDE if top else Control.PRESET_BOTTOM_WIDE)
 		if top:
-			r.offset_bottom = vh * 0.085
+			r.offset_bottom = 0.0
+			r.create_tween().tween_property(r, "offset_bottom", bh, 0.35).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 		else:
-			r.offset_top = -vh * 0.07
+			r.offset_top = 0.0
+			r.create_tween().tween_property(r, "offset_top", -bh, 0.35).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 		var ln = ColorRect.new()
 		ln.color = Color(1.0, 0.25, 0.2, 0.9)
 		ln.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -33498,8 +33503,9 @@ COLOR=vec4(clamp(c,0.,1.),1.);
 		t2.add_theme_color_override("font_color", Color(1.0, 0.3, 0.25) if top else Color(1, 1, 1, 0.8))
 		t2.set_anchors_preset(Control.PRESET_FULL_RECT)
 		t2.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		t2.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM if top else VERTICAL_ALIGNMENT_CENTER
-		t2.offset_bottom = -vh * 0.01 if top else 0.0
+		t2.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM if top else VERTICAL_ALIGNMENT_TOP
+		t2.offset_bottom = -vh * 0.015 if top else 0.0
+		t2.offset_top = 0.0 if top else vh * 0.015
 		t2.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		r.add_child(t2)
 		if top:
