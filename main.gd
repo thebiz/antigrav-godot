@@ -23456,6 +23456,20 @@ func _process(delta: float) -> void:
 	_dg_tick(delta)
 	_measure(delta)
 	rdt_g = clampf(delta / maxf(0.01, Engine.time_scale), 0.0, 0.1)
+	# Sicherheitsnetz (John: „die Zeitlupe hängt fest“): läuft im Rennen keine Szene/Kamera mehr, die Zeitlupe
+	# braucht, aber das Tempo ist noch unten – nach 1,5 echten Sekunden zurück auf normal
+	if state == "race" and Engine.time_scale < 0.98 and mc.is_empty() and kc.is_empty() and dcam.is_empty() and ed.is_empty() and seqc.is_empty() and _ev("PIXTEST") == "":
+		slow_stuck += rdt_g
+		if slow_stuck > 1.5:
+			Engine.time_scale = 1.0
+			AudioServer.playback_speed_scale = 1.0
+			slow_stuck = 0.0
+	else:
+		slow_stuck = 0.0
+	if state == "race" and not mc.is_empty() and float(mc.get("rt0", 0.0)) > 0.0 and Time.get_ticks_msec() / 1000.0 - float(mc.rt0) > 9.0:
+		_mc_end()   # Raketenkamera hängt: spätestens nach 9 echten Sekunden zurück ins Rennen
+		Engine.time_scale = 1.0
+		AudioServer.playback_speed_scale = 1.0
 	_live_poll(dt)
 	_ej_update(dt)
 	_hp_tick(dt)
@@ -25248,6 +25262,7 @@ func _mcl_tick() -> void:
 # Normal zündet die Rakete sofort. Ab und zu (erste Rakete im Rennen, danach selten) klinkt sie sichtbar aus:
 # Kamera nah seitlich am Schiff, leichte Zeitlupe, Rakete sackt ab, zündet, schießt los – dann weich zurück.
 var dcam = {}
+var slow_stuck = 0.0
 var dc_last = -999.0
 
 
