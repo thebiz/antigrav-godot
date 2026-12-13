@@ -25292,6 +25292,8 @@ func _drop_mark(sh: Dictionary) -> void:
 func _drop_cine(sh: Dictionary) -> void:
 	_drop_mark(sh)
 	dcam = {"sh": sh, "w": 0.0}
+	if T.TUBE:
+		dcam.lbx = _cine_bars("●  ROCKET AWAY", "MISSILE LAUNCH")
 	Engine.time_scale = 0.55
 	_pss(0.8)
 
@@ -25299,6 +25301,8 @@ func _drop_cine(sh: Dictionary) -> void:
 func _drop_end() -> void:
 	if dcam.is_empty():
 		return
+	if dcam.has("lbx") and is_instance_valid(dcam.lbx):
+		(dcam.lbx as Node).queue_free()
 	dcam = {}
 	if mc.is_empty() and kc.is_empty():
 		Engine.time_scale = 1.0
@@ -25359,75 +25363,7 @@ func _mc_start(sh: Dictionary) -> void:
 	if T.TUBE:
 		# tubeOut (John): man soll sofort sehen „jetzt läuft die Raketenkamera“ – Kinobalken oben und unten,
 		# oben drin rot blinkend „● MISSILE CAM“, unten „FOLLOWING YOUR MISSILE“
-		var bx = Control.new()
-		bx.set_anchors_preset(Control.PRESET_FULL_RECT)
-		bx.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var vh = get_viewport().get_visible_rect().size.y
-		# Filmlook (John): Kino-Farben (warme Lichter, blaugrüne Schatten), feines Korn, dunklere Ränder
-		var fl = ColorRect.new()
-		fl.set_anchors_preset(Control.PRESET_FULL_RECT)
-		fl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var fsm = ShaderMaterial.new()
-		var fsh = Shader.new()
-		fsh.code = """
-shader_type canvas_item;
-uniform sampler2D scr : hint_screen_texture, filter_linear;
-float hh(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
-void fragment(){
-	vec3 c=texture(scr,SCREEN_UV).rgb;
-	float l=dot(c,vec3(.299,.587,.114));
-	vec3 sh=vec3(.0,.09,.12);vec3 hi=vec3(.12,.05,-.06);
-	c+=sh*(1.-smoothstep(0.,.55,l))+hi*smoothstep(.35,1.,l);
-	c=mix(vec3(l),c,1.1);
-	c=c*c*(3.-2.*c)*.35+c*.65;
-	vec2 d=SCREEN_UV-.5;
-	c*=1.-dot(d,d)*1.1;
-	float g=hh(floor(FRAGCOORD.xy*.5)+vec2(floor(TIME*24.)*17.,floor(TIME*24.)*5.))-.5;
-	c+=g*.07;
-	COLOR=vec4(clamp(c,0.,1.),1.);
-}"""
-		fsm.shader = fsh
-		fl.material = fsm
-		bx.add_child(fl)
-		for top in [true, false]:
-			var r = ColorRect.new()
-			r.color = Color(0, 0, 0, 0.92)
-			r.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			r.set_anchors_preset(Control.PRESET_TOP_WIDE if top else Control.PRESET_BOTTOM_WIDE)
-			if top:
-				r.offset_bottom = vh * 0.085
-			else:
-				r.offset_top = -vh * 0.07
-			var ln = ColorRect.new()
-			ln.color = Color(1.0, 0.25, 0.2, 0.9)
-			ln.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			ln.set_anchors_preset(Control.PRESET_BOTTOM_WIDE if top else Control.PRESET_TOP_WIDE)
-			if top:
-				ln.offset_top = -3
-			else:
-				ln.offset_bottom = 3
-			r.add_child(ln)
-			var t2 = Label.new()
-			t2.text = "●  MISSILE CAM" if top else "FOLLOWING YOUR MISSILE"
-			t2.add_theme_font_size_override("font_size", int(vh * (0.03 if top else 0.022)))
-			t2.add_theme_color_override("font_color", Color(1.0, 0.3, 0.25) if top else Color(1, 1, 1, 0.8))
-			t2.set_anchors_preset(Control.PRESET_FULL_RECT)
-			t2.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			t2.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM if top else VERTICAL_ALIGNMENT_CENTER
-			t2.offset_bottom = -vh * 0.01 if top else 0.0
-			t2.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			r.add_child(t2)
-			if top:
-				var tw = t2.create_tween().set_loops()
-				tw.tween_property(t2, "modulate:a", 0.35, 0.45)
-				tw.tween_property(t2, "modulate:a", 1.0, 0.45)
-			bx.add_child(r)
-		# eigene Ebene ganz oben: unabhängig davon, ob/wie das HUD gerade gezeigt wird
-		var cl = CanvasLayer.new()
-		cl.layer = 60
-		cl.add_child(bx)
-		add_child(cl)
-		mc.lbx = cl
+		mc.lbx = _cine_bars("●  MISSILE CAM", "FOLLOWING YOUR MISSILE")
 		lb.visible = false
 	lb.add_theme_font_size_override("font_size", 26)
 	lb.add_theme_color_override("font_color", Color(1.0, 0.3, 0.3))
@@ -33504,3 +33440,76 @@ func _wcube_ai(o: Dictionary) -> void:
 		o.wT = randf_range(0.6, 2.5)
 	elif not o.get("sup", false) and randf() < 0.5:
 		o.sup = true
+
+
+# Kinobalken + Filmlook (John: „wie eine Filmszene“) – für Raketenkamera und Ausklinken
+func _cine_bars(top_t: String, sub_t: String) -> CanvasLayer:
+	var bx = Control.new()
+	bx.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bx.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var vh = get_viewport().get_visible_rect().size.y
+	# Filmlook (John): Kino-Farben (warme Lichter, blaugrüne Schatten), feines Korn, dunklere Ränder
+	var fl = ColorRect.new()
+	fl.set_anchors_preset(Control.PRESET_FULL_RECT)
+	fl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var fsm = ShaderMaterial.new()
+	var fsh = Shader.new()
+	fsh.code = """
+shader_type canvas_item;
+uniform sampler2D scr : hint_screen_texture, filter_linear;
+float hh(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+void fragment(){
+vec3 c=texture(scr,SCREEN_UV).rgb;
+float l=dot(c,vec3(.299,.587,.114));
+vec3 sh=vec3(.0,.09,.12);vec3 hi=vec3(.12,.05,-.06);
+c+=sh*(1.-smoothstep(0.,.55,l))+hi*smoothstep(.35,1.,l);
+c=mix(vec3(l),c,1.1);
+c=c*c*(3.-2.*c)*.35+c*.65;
+vec2 d=SCREEN_UV-.5;
+c*=1.-dot(d,d)*1.1;
+float g=hh(floor(FRAGCOORD.xy*.5)+vec2(floor(TIME*24.)*17.,floor(TIME*24.)*5.))-.5;
+c+=g*.07;
+COLOR=vec4(clamp(c,0.,1.),1.);
+}"""
+	fsm.shader = fsh
+	fl.material = fsm
+	bx.add_child(fl)
+	for top in [true, false]:
+		var r = ColorRect.new()
+		r.color = Color(0, 0, 0, 0.92)
+		r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		r.set_anchors_preset(Control.PRESET_TOP_WIDE if top else Control.PRESET_BOTTOM_WIDE)
+		if top:
+			r.offset_bottom = vh * 0.085
+		else:
+			r.offset_top = -vh * 0.07
+		var ln = ColorRect.new()
+		ln.color = Color(1.0, 0.25, 0.2, 0.9)
+		ln.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		ln.set_anchors_preset(Control.PRESET_BOTTOM_WIDE if top else Control.PRESET_TOP_WIDE)
+		if top:
+			ln.offset_top = -3
+		else:
+			ln.offset_bottom = 3
+		r.add_child(ln)
+		var t2 = Label.new()
+		t2.text = top_t if top else sub_t
+		t2.add_theme_font_size_override("font_size", int(vh * (0.03 if top else 0.022)))
+		t2.add_theme_color_override("font_color", Color(1.0, 0.3, 0.25) if top else Color(1, 1, 1, 0.8))
+		t2.set_anchors_preset(Control.PRESET_FULL_RECT)
+		t2.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		t2.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM if top else VERTICAL_ALIGNMENT_CENTER
+		t2.offset_bottom = -vh * 0.01 if top else 0.0
+		t2.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		r.add_child(t2)
+		if top:
+			var tw = t2.create_tween().set_loops()
+			tw.tween_property(t2, "modulate:a", 0.35, 0.45)
+			tw.tween_property(t2, "modulate:a", 1.0, 0.45)
+		bx.add_child(r)
+	# eigene Ebene ganz oben: unabhängig davon, ob/wie das HUD gerade gezeigt wird
+	var cl = CanvasLayer.new()
+	cl.layer = 60
+	cl.add_child(bx)
+	add_child(cl)
+	return cl
