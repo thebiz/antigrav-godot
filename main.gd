@@ -14703,6 +14703,7 @@ func _menu() -> void:
 			cfg.emp = 1 - int(cfg.get("emp", 1))
 			_save_cfg()
 			bem.text = "EMP weapon: " + ("On" if int(cfg.emp) == 1 else "Off"))
+		bem.visible = false   # John: den EMP gibt es in tubeOut nicht mehr – toter Schalter
 		sp.add_child(bem)
 		for opt in [["vtg", "Boost vertigo zoom"]]:
 			var ok: String = opt[0]
@@ -14720,6 +14721,7 @@ func _menu() -> void:
 		cfg.tmega = 1 - int(cfg.get("tmega", 0))
 		_save_cfg()
 		btm.text = "Test: Mega homing always: " + ("On" if int(cfg.tmega) == 1 else "Off"))
+	btm.visible = not _pub()   # Entwickler-Test, nicht in der öffentlichen Version
 	sp.add_child(btm)
 	var bfb = _btn("Distance blur: " + ("On" if int(cfg.get("fblur", 1)) == 1 else "Off"))
 	bfb.add_theme_font_size_override("font_size", 30)
@@ -14794,6 +14796,7 @@ func _menu() -> void:
 		blv.text = "Live tuning from PC: " + ("On" if int(cfg.live) == 1 else "Off")
 		if int(cfg.live) == 1:
 			_toast("Open " + _live_addr() + " in the PC browser (same Wi-Fi)"))
+	blv.visible = not _pub()   # PC-Tuning nur in der Entwicklerversion
 	sp.add_child(blv)
 	var back = _btn("Done", true)
 	back.pressed.connect(func(): _show_settings(false))
