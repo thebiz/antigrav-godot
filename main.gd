@@ -1175,7 +1175,7 @@ func _led_tick(dt: float) -> void:
 	led_t += dt
 	led_cv.queue_redraw()
 	var tex = led_vp.get_texture()
-	for k in range(3, 41):
+	for k in range(3, 42):
 		var m: ShaderMaterial = mats.get("tsty%d" % k)
 		if m != null:
 			m.set_shader_parameter("cru", chill_cru)
@@ -1184,7 +1184,7 @@ func _led_tick(dt: float) -> void:
 
 func _led_off() -> void:
 	chill_cru = 0.0
-	for k in range(3, 41):
+	for k in range(3, 42):
 		var m: ShaderMaterial = mats.get("tsty%d" % k)
 		if m != null:
 			m.set_shader_parameter("cru", 0.0)
@@ -3558,7 +3558,7 @@ func _rset(p: StringName, v) -> void:
 	if mats.has("pipe") and String(p).begins_with("q"):
 		(mats.pipe as ShaderMaterial).set_shader_parameter(p, v)   # Bebenwelle auch in der Röhre
 	if T.TUBE and String(p).begins_with("q"):
-		for k in range(3, 41):   # tubeOut: der Tunnelboden ersetzt die Fahrbahn – die Bebenwelle muss auch dort laufen
+		for k in range(3, 42):   # tubeOut: der Tunnelboden ersetzt die Fahrbahn – die Bebenwelle muss auch dort laufen
 			if mats.has("tsty%d" % k):
 				(mats["tsty%d" % k] as ShaderMaterial).set_shader_parameter(p, v)
 	if road_wet != null and (String(p).begins_with("qz") or String(p).begins_with("qs")):
@@ -3728,7 +3728,7 @@ func _tsty_tick(dt: float) -> void:
 	_tun_toast(dt, float(o.z))
 	if basalt_mat != null:
 		basalt_mat.set_shader_parameter("tl", tlv)
-	for k2 in range(3, 41):
+	for k2 in range(3, 42):
 		var m2: ShaderMaterial = mats.get("tsty%d" % k2)
 		if m2 != null:
 			m2.set_shader_parameter("tl", tlv)
@@ -3892,14 +3892,22 @@ void fragment(){
 		else if(sty==32)ac=vec3(1.,.78,.35);else if(sty==33)ac=vec3(1.,.35,.06);
 		else if(sty==34)ac=vec3(1.,.85,.1);else if(sty==35)ac=vec3(1.,.2,.8);else if(sty==36)ac=vec3(1.,.05,.05);
 		else if(sty==37)ac=vec3(.15,.85,1.);else if(sty==38)ac=vec3(1.,.1,.12);else if(sty==39)ac=vec3(1.,.55,.2);
-		else if(sty==40)ac=vec3(.3,.9,1.);
+		else if(sty==40)ac=vec3(.3,.9,1.);else if(sty==41)ac=vec3(1.);
 		alb=(sty==3)?vec3(.8,.81,.83):vec3(.025,.027,.035);rg=.35;mt=.4;
 		float bar=ln(abs(fract(z/4.)-.5)*4.,.06);
 		float lane=max(ln(abs(abs(lt)-.5),.012),ln(abs(abs(lt)-.97),.02));
 		float chev=0.;
 		if(sty==8||sty==9||sty==12){float cz=fract(z/8.)*8.;chev=ln(abs(cz-4.-abs(lt)*3.),.12)*step(abs(lt),.35);}
 		float k=max(bar,max(lane,chev));
+		if(sty==41){
+			// Noir (John): Boden schwarz, nur alle 16 m ein weißer Punkt in der Mitte und versetzt zwei an den Seiten
+			float fz=(fract(z/16.)-.5)*16.;float fz2=(fract((z+8.)/16.)-.5)*16.;
+			float c1=ln(length(vec2(fz,lt*2.4)),.42);
+			float c2=ln(length(vec2(fz2,(abs(lt)-.72)*2.4)),.3);
+			k=max(c1,c2);
+		}
 		if(sty==3){alb=mix(alb,vec3(.02),k);em=vec3(.12)*(1.-k);}
+		else if(sty==41){alb=vec3(.004);rg=.25;em=vec3(1.)*k*(1.6+boost*1.2);}
 		else{em=ac*k*(1.1+boost*1.5)+ac*.04;}
 		if(sty==13){float g=max(ln(abs(fract(z/2.)-.5)*2.,.03),ln(abs(fract(lt*4.)-.5)/4.,.006));em=max(em,vec3(1.,.2,.8)*g*1.4);}
 		if(sty==14){float tr=ln(abs(fract(lt*3.+.5)-.5)/3.,.008)*step(.6,h2(vec2(floor(lt*3.+.5),floor(z/6.))));
@@ -4254,6 +4262,19 @@ void fragment(){
 		alb=vec3(.012);rg=.6;
 		em=(vec3(.3,.9,1.)*(ln0+glow)*1.6*inside+vec3(.25,.35,.5)*frame*.6)*near+vec3(.02,.03,.05)*inside;
 		em+=vec3(.2,.5,.8)*ln(abs(fract(z/4.)-.5)*4.,.015)*.25*(1.-inside);
+	}else if(sty==41){
+		// Noir (John): ganz schwarz, nur große weiße Lichtpunkte in weiten Abständen – auch bei Höchsttempo bleiben es
+		// Punkte, die vorbeihuschen, keine Striche. Gerade weil so wenig da ist, spürt man die Geschwindigkeit
+		float sp=14.;
+		float fz=(fract(z/sp)-.5)*sp;
+		float row=floor(z/sp);
+		float so=mod(row,2.)*1.125;   // jede zweite Reihe um eine halbe Teilung versetzt
+		float fs=(fract((s+so)/2.25)-.5)*2.25;
+		float d=length(vec2(fz*.9,fs));
+		float dot0=ln(d,.36);
+		float halo=exp(-d*3.)*.18;
+		alb=vec3(.004);rg=.3;mt=.2;
+		em=vec3(1.)*(dot0*(1.8+boost*1.4)+halo);
 	}else if(sty==18){
 		// LED 2: große runde LEDs in Bernstein bis Pink; von Punkten vor dir laufen Kreiswellen über die Röhre,
 		// die Farbe wandert mit; dazu ein heller Lauf-Schriftbalken oben
@@ -4553,7 +4574,7 @@ const TUN_SW = [[3, "Labor", Color(0.95, 0.95, 0.95)], [4, "Puls", Color(0.2, 1.
 	[30, "Dämon", Color(1.0, 0.2, 0.1)], [31, "Happy", Color(1.0, 0.6, 0.9)], [32, "Edel", Color(1.0, 0.8, 0.35)],
 	[33, "Basalt", Color(1.0, 0.4, 0.1)], [34, "Hypnose", Color(1.0, 0.85, 0.1)], [35, "Spirale", Color(1.0, 0.2, 0.8)],
 	[36, "Tiefe", Color(1.0, 0.05, 0.1)], [37, "Rippen", Color(0.15, 0.85, 1.0)], [38, "Laser", Color(1.0, 0.1, 0.12)],
-	[39, "Monolith", Color(1.0, 0.55, 0.2)], [40, "Daumenkino", Color(0.3, 0.9, 1.0)]]
+	[39, "Monolith", Color(1.0, 0.55, 0.2)], [40, "Daumenkino", Color(0.3, 0.9, 1.0)], [41, "Noir", Color(1.0, 1.0, 1.0)]]
 const TUN_FAV_PATH = "user://builder/tun_fav.json"
 var tun_ovr = -1
 var trk_n0: Node3D
@@ -4584,7 +4605,7 @@ func _tun_fav_toggle(sty: int) -> void:
 
 # Shader-Stil aller Tunnel-Materialien setzen; 3D-Teile (Basalt, Rippen, Laser, Monolith) passend neu bauen
 func _tun_apply() -> void:
-	for k in range(3, 41):
+	for k in range(3, 42):
 		var m: ShaderMaterial = mats.get("tsty%d" % k)
 		if m != null:
 			m.set_shader_parameter("sty", tun_ovr if tun_ovr >= 3 else k)
@@ -5610,7 +5631,7 @@ void fragment(){
 			_flat_tunnel(tu)   # eigene Strecke: Flachtunnel
 			continue
 		var tmat = "tdark" if tsty == 2 else "tube"   # Dunkeltunnel: lichtschluckendes Schwarz
-		if tsty >= 3 and tsty <= 40:
+		if tsty >= 3 and tsty <= 41:
 			tmat = "tsty%d" % tsty   # tubeOut-Themen: Labor, Puls, Industrie, Waben, Raster (Muster im Shader)
 		var R = TW + 0.25
 		var am = acos(maxf(-1.0, -0.56 / R))
@@ -5787,7 +5808,7 @@ void fragment(){
 	td.metallic_specular = 0.0
 	td.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mats["tdark"] = td
-	for ks in range(3, 41):
+	for ks in range(3, 42):
 		var tsm = _shader_mat(TSTY_SH)
 		tsm.set_shader_parameter("sty", ks)
 		mats["tsty%d" % ks] = tsm
@@ -33194,7 +33215,7 @@ func _cust_dust(dust: float, city: bool) -> void:
 
 # Bebenwelle auf eigenen Strecken: Fahrbahn-Shader nehmen die Streckenstelle aus UV2 statt aus der Welt-Position
 func _cust_quake_on() -> void:
-	for m in [mats.get("road"), mats.get("pipe"), road_wet] + range(3, 41).map(func(k): return mats.get("tsty%d" % k)):
+	for m in [mats.get("road"), mats.get("pipe"), road_wet] + range(3, 42).map(func(k): return mats.get("tsty%d" % k)):
 		if m is ShaderMaterial:
 			(m as ShaderMaterial).set_shader_parameter("cq", 1.0)
 	if _ev("CQUAKE") != "":
