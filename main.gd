@@ -25341,6 +25341,22 @@ func _mcl_text() -> String:
 
 
 func _mcl_tick() -> void:
+	# John: nach dem Einschlag raus aus dem Kino-Format – Balken fahren weg, man sieht wieder das ganze Bild
+	# (und „ELIMINATED“ oben wird nicht mehr abgeschnitten)
+	if T.TUBE and not mc.is_empty() and float(mc.get("hold", -1.0)) >= 0.0 and not mc.get("bout", false):
+		mc.bout = true
+		if mc.has("lbx") and is_instance_valid(mc.lbx):
+			for r in (mc.lbx as Node).get_meta("bars", []):
+				if is_instance_valid(r):
+					var tw = (r as Control).create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+					tw.set_ignore_time_scale(true)
+					for ch in (r as Node).get_children():
+						if ch is Label:
+							(ch as Label).visible = false   # Schrift mit den Balken weg
+					if (r as Control).anchor_top < 0.5:
+						tw.tween_property(r, "offset_bottom", 0.0, 0.4)
+					else:
+						tw.tween_property(r, "offset_top", 0.0, 0.4)
 	# alle 0,1 s: Rakete, Ziel, Abstand, Bildposition, Sichtbarkeit, Leuchten; dazu alle anderen Gegner
 	if mc.is_empty() or not mc.has("sh"):
 		return
@@ -28099,8 +28115,8 @@ func _mc_cam(dt: float) -> bool:
 			# nicht die Explosion, John). Stattdessen vor dem Schiff längs der Röhre, leicht seitlich, an der Wand entlang.
 			if T.pipe_k(float(ct.z)) > 0.05 or T.in_tun(T.lz(float(ct.z)), 3.0):
 				var a2 = lerpf(0.3, 1.0, clampf(float(mc.oa) / float(mc.get("hend", 2.8)), 0.0, 1.0)) * float(mc.side)
-				var sfc = T.sframe(float(ct.z) + cos(a2) * 8.5, float(ct.lat) + sin(a2) * 1.5)
-				want3 = sfc.c + sfc.uu * (1.15 + 0.25 * float(mc.oa) / float(mc.get("hend", 2.8)))
+				var sfc = T.sframe(float(ct.z) + cos(a2) * 13.0, float(ct.lat) + sin(a2) * 1.3)   # John: nach der Explosion mehr Abstand
+				want3 = sfc.c + sfc.uu * (1.3 + 0.3 * float(mc.oa) / float(mc.get("hend", 2.8)))
 			mc.p = (mc.p as Vector3).lerp(want3, 1.0 - exp(-rdt0 * 6.0))
 			mc.l = (mc.l as Vector3).lerp(TP, 1.0 - exp(-rdt0 * 8.0))
 			if mc.hold <= 0.0:
@@ -28208,7 +28224,7 @@ func _mc_cam(dt: float) -> bool:
 			# tubeOut: zügig längs der Röhre zurück (nicht in die Wand), damit die Explosion nicht das ganze Bild weiß füllt
 			var fb = T.frame(float((mc.sh as Dictionary).get("z", 0.0)))
 			var bk: Vector3 = -(fb.fw as Vector3) * float((mc.sh as Dictionary).get("dir", 1.0))
-			mc.p = (mc.p as Vector3) + (bk * 7.0 + (mc.up as Vector3) * 0.3) * rdt * clampf(float(mc.hold), 0.0, 1.0)
+			mc.p = (mc.p as Vector3) + (bk * 11.0 + (mc.up as Vector3) * 0.3) * rdt * clampf(float(mc.hold), 0.0, 1.0)
 		if mc.hold <= 0.0:
 			_mc_end()
 			return false
@@ -33614,6 +33630,7 @@ func _cine_bars(top_t: String, sub_t: String) -> CanvasLayer:
 	var vw = get_viewport().get_visible_rect().size.x
 	# John: Balken weit ins Bild – übrig bleibt ein Kino-Querformat (16:9) in der Mitte
 	var bh = maxf(vh * 0.085, (vh - vw * 9.0 / 16.0) * 0.5)
+	var bars = []
 	# Filmlook (John): Kino-Farben (warme Lichter, blaugrüne Schatten), feines Korn, dunklere Ränder
 	var fl = ColorRect.new()
 	fl.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -33676,10 +33693,12 @@ COLOR=vec4(clamp(c,0.,1.),1.);
 			tw.tween_property(t2, "modulate:a", 0.35, 0.45)
 			tw.tween_property(t2, "modulate:a", 1.0, 0.45)
 		bx.add_child(r)
+		bars.append(r)
 	# eigene Ebene ganz oben: unabhängig davon, ob/wie das HUD gerade gezeigt wird
 	var cl = CanvasLayer.new()
 	cl.layer = 60
 	cl.add_child(bx)
+	cl.set_meta("bars", bars)
 	add_child(cl)
 	return cl
 
