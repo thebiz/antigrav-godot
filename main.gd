@@ -3728,6 +3728,7 @@ func _tsty_tick(dt: float) -> void:
 	var tlv = float(cfg.neon) / 0.8   # Neon-Regler: 80 % = wie gebaut
 	_pix_tick(dt)
 	_wcube_tick(dt)
+	_pip_tick()
 	_tun_toast(dt, float(o.z))
 	if basalt_mat != null:
 		basalt_mat.set_shader_parameter("tl", tlv)
@@ -18067,7 +18068,10 @@ func _fire_mega(g: Dictionary, w: String) -> void:
 			ms.lap1 = false
 			_braid(ms, 3)
 			if g.idx == 0 and w == "lenk":
-				_mc_start(ms)
+				if T.TUBE:
+					_pip_start(ms)   # John: Bild im Bild aus der Raketenspitze, du fährst selbst weiter
+				else:
+					_mc_start(ms)
 		"mine":
 			# zwei Minenteppiche hintereinander über die ganze Breite
 			_drop_mines(g, true)
@@ -33779,22 +33783,8 @@ func _mmap_draw(cv: Control) -> void:
 			cv.draw_circle(q, r * 0.8, Color(col, 0.9))
 			if o == lead:
 				cv.draw_arc(q, r * 1.6, 0.0, TAU, 20, Color(1.0, 0.85, 0.3, 0.9), maxf(1.5, r * 0.3), true)
-	# John: abgefeuerte Raketen auf der Karte – deine hell in Orange mit kurzem Schweif, die der Gegner rot und kleiner
-	for sh in shots:
-		if not (sh is Dictionary) or not sh.has("z"):
-			continue
-		var mine = int(sh.get("own", -1)) == 0
-		var sc: Color = Color(1.0, 0.6, 0.15) if not sh.get("hm", false) else Color(1.0, 0.25, 0.3)
-		if not mine:
-			sc = Color(1.0, 0.2, 0.2, 0.75)
-		var c0: Vector3 = T.frame(T.ZST + fposmod(float(sh.z) - T.ZST, T.LAP)).c
-		var q0 = _mmap_map(Vector2(c0.x, c0.z), area)
-		var c1: Vector3 = T.frame(T.ZST + fposmod(float(sh.z) - 14.0 * float(sh.get("dir", 1.0)) - T.ZST, T.LAP)).c
-		var q1 = _mmap_map(Vector2(c1.x, c1.z), area)
-		cv.draw_line(q1, q0, Color(sc, 0.45 if mine else 0.3), maxf(1.5, r * (0.7 if mine else 0.45)), true)
-		cv.draw_circle(q0, r * (0.75 if mine else 0.5), sc)
-		if mine:
-			cv.draw_circle(q0, r * 0.35, Color(1, 1, 0.9))
+	# John: alles, was an Waffen auf der Strecke unterwegs ist oder liegt, auf der Karte – deutlich und beschriftet
+	_mmap_weapons(cv, area, r)
 	# Abstand zum Führenden (oder Vorsprung, wenn du vorn bist)
 	var fnt = ThemeDB.fallback_font
 	var fs = int(vp.x * 0.03)
@@ -34006,3 +33996,236 @@ func _unlock_rule(i: int) -> Array:
 			return ["kos", 150, "eliminations"]
 		_:
 			return ["wins", 25 + 10 * (i - 8), "wins"]
+
+
+func _mmap_q(z: float, area: Rect2) -> Vector2:
+	var c: Vector3 = T.frame(T.ZST + fposmod(z - T.ZST, T.LAP)).c
+	return _mmap_map(Vector2(c.x, c.z), area)
+
+
+# Punkt + Richtung + Seitennormale der Strecke auf der Karte
+func _mmap_qd(z: float, area: Rect2) -> Array:
+	var a = _mmap_q(z, area)
+	var b = _mmap_q(z + 3.0, area)
+	var d = (b - a)
+	if d.length() < 0.001:
+		d = Vector2(0, -1)
+	d = d.normalized()
+	return [a, d, Vector2(-d.y, d.x)]
+
+
+func _mmap_lbl(cv: Control, p: Vector2, t: String, col: Color, fs: int) -> void:
+	var fnt = ThemeDB.fallback_font
+	cv.draw_string_outline(fnt, p, t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 4, Color(0, 0, 0, 0.75))
+	cv.draw_string(fnt, p, t, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, col)
+
+
+func _mmap_weapons(cv: Control, area: Rect2, r: float) -> void:
+	var fs = int(maxf(10.0, r * 2.4))
+	var vp = cv.get_viewport_rect().size
+	var side_off = r * 3.2
+	# Kraftfeld-Wände: Balken quer über die Strecke, mit Restzeit
+	for w in walls:
+		if not (w is Dictionary):
+			continue
+		var qd = _mmap_qd(float(w.z), area)
+		var col = Color(0.3, 0.9, 1.0, 0.95)
+		cv.draw_line(qd[0] - qd[2] * r * 2.6, qd[0] + qd[2] * r * 2.6, col, maxf(3.0, r * 0.7), true)
+		var rest = maxf(0.0, 5.3 * float(fx.wall.dur) - float(w.age))
+		_mmap_lbl(cv, qd[0] + qd[2] * side_off + Vector2(0, fs * 0.35), "WALL %ds" % int(ceil(rest)), col, fs)
+	# Minen: Rauten neben der Strecke (links/rechts wie sie liegen), je Gruppe einmal beschriftet
+	var seen_g = {}
+	for m in mines:
+		if not (m is Dictionary):
+			continue
+		var qd2 = _mmap_qd(float(m.z), area)
+		var sg = 1.0 if float(m.get("lat", 0.0)) >= 0.0 else -1.0
+		var mp: Vector2 = qd2[0] + qd2[2] * (r * 1.6 * sg)
+		var s5 = r * 0.75
+		var dia = PackedVector2Array([mp + Vector2(0, -s5), mp + Vector2(s5, 0), mp + Vector2(0, s5), mp + Vector2(-s5, 0)])
+		cv.draw_colored_polygon(dia, Color(1.0, 0.85, 0.15, 0.95))
+		var gk = str(m.get("g", m.z))
+		if not seen_g.has(gk):
+			seen_g[gk] = true
+			_mmap_lbl(cv, qd2[0] + qd2[2] * (side_off * sg) + Vector2(-fs * 1.6 if sg < 0.0 else 0.0, fs * 0.35), "MINES", Color(1.0, 0.85, 0.2), fs)
+	# Beben: Welle quer über die Strecke
+	for q in [quake, quake2]:
+		if q == null:
+			continue
+		var qd3 = _mmap_qd(float(q.z), area)
+		var qc = Color(1.0, 0.45, 0.15, 0.95)
+		cv.draw_line(qd3[0] - qd3[2] * r * 3.2, qd3[0] + qd3[2] * r * 3.2, qc, maxf(3.0, r * 0.8), true)
+		cv.draw_line(qd3[0] - qd3[2] * r * 3.2 - qd3[1] * r * 0.9, qd3[0] + qd3[2] * r * 3.2 - qd3[1] * r * 0.9, Color(qc, 0.4), maxf(2.0, r * 0.5), true)
+		_mmap_lbl(cv, qd3[0] - qd3[2] * side_off - Vector2(fs * 3.2, -fs * 0.35), "QUAKE", qc, fs)
+	# Turbo-Druckwellen
+	for bw in bwaves:
+		if not (bw is Dictionary):
+			continue
+		var qd4 = _mmap_qd(float(bw.z), area)
+		cv.draw_line(qd4[0] - qd4[2] * r * 2.0, qd4[0] + qd4[2] * r * 2.0, Color(1.0, 0.35, 0.9, 0.8), maxf(2.0, r * 0.5), true)
+	# Raketen: Pfeilspitzen in Flugrichtung mit Schweif – deine groß mit weißem Rand, die der Gegner kleiner
+	for sh in shots:
+		if not (sh is Dictionary) or not sh.has("z"):
+			continue
+		var mine = int(sh.get("own", -1)) == 0
+		var hm = sh.get("hm", false)
+		var sc: Color = Color(1.0, 0.25, 0.3) if hm else Color(1.0, 0.6, 0.15)
+		var dir = float(sh.get("dir", 1.0))
+		var qd5 = _mmap_qd(float(sh.z), area)
+		var fw2: Vector2 = qd5[1] * dir
+		var sz = r * (2.0 if mine else 1.3)
+		var tip: Vector2 = qd5[0] + fw2 * sz
+		var tri = PackedVector2Array([tip, qd5[0] - fw2 * sz * 0.6 + qd5[2] * sz * 0.65, qd5[0] - fw2 * sz * 0.6 - qd5[2] * sz * 0.65])
+		var tail = _mmap_q(float(sh.z) - 16.0 * dir, area)
+		cv.draw_line(tail, qd5[0], Color(sc, 0.5 if mine else 0.3), maxf(2.0, r * (0.8 if mine else 0.5)), true)
+		if mine:
+			var tri2 = PackedVector2Array()
+			for pt in tri:
+				tri2.append(qd5[0] + (pt - qd5[0]) * 1.35)
+			cv.draw_colored_polygon(tri2, Color(1, 1, 1, 0.95))
+		cv.draw_colored_polygon(tri, sc if mine else Color(sc, 0.8))
+		if mine and float(sh.get("t", 0.0)) < 1.2:
+			_mmap_lbl(cv, qd5[0] + qd5[2] * side_off + Vector2(0, fs * 0.35), "HOMING" if hm else "ROCKET", sc, fs)
+
+
+# ---------------------------------------------------------------- tubeOut: Raketenkamera als Bild im Bild (John)
+# Statt die ganze Ansicht zu übernehmen: oben in der Mitte ein Fenster mit dem Blick aus der Spitze der MEGA-Lenkrakete.
+# Du fährst selbst ganz normal weiter. Schlägt sie ein, „stirbt“ die Kamera: Bildstörung, Rauschen, „SIGNAL LOST“.
+var pip = {}
+
+
+func _pip_start(sh: Dictionary) -> void:
+	if int(cfg.get("mcam", 1)) != 1:
+		return
+	_pip_end()
+	var vps = get_viewport().get_visible_rect().size
+	var w = vps.x * 0.64
+	var h = w * 9.0 / 16.0
+	var sv = SubViewport.new()
+	sv.size = Vector2i(512, 288)
+	sv.world_3d = get_viewport().world_3d
+	sv.msaa_3d = Viewport.MSAA_DISABLED
+	sv.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	var pc = Camera3D.new()
+	pc.fov = 78.0
+	pc.near = 0.05
+	pc.far = 600.0
+	if cam != null and cam.environment != null:
+		pc.environment = cam.environment
+	sv.add_child(pc)
+	add_child(sv)
+	var cl = CanvasLayer.new()
+	cl.layer = 55
+	var box = Control.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.position = Vector2((vps.x - w) * 0.5, vps.y * 0.135)
+	box.size = Vector2(w, h)
+	var fr = ColorRect.new()
+	fr.color = Color(1.0, 0.25, 0.2, 0.9)
+	fr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fr.position = Vector2(-3, -3)
+	fr.size = Vector2(w + 6, h + 6)
+	box.add_child(fr)
+	var tr = TextureRect.new()
+	tr.texture = sv.get_texture()
+	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tr.stretch_mode = TextureRect.STRETCH_SCALE
+	tr.size = Vector2(w, h)
+	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# Störung/Rauschen per Shader, gesteuert über „lost“ (0 = klares Bild, 1 = Signal weg)
+	var sm = ShaderMaterial.new()
+	var shd = Shader.new()
+	shd.code = """
+shader_type canvas_item;
+uniform float lost=0.;
+uniform float tw=0.;
+float hh(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+void fragment(){
+	vec2 uv=UV;
+	float t=floor(TIME*30.);
+	float band=step(.7,hh(vec2(floor(uv.y*28.),t)))*lost;
+	uv.x+=(hh(vec2(floor(uv.y*60.),t+3.))-.5)*.25*band+(hh(vec2(t,1.))-.5)*.02*lost;
+	vec3 c=texture(TEXTURE,uv).rgb;
+	vec3 cr=vec3(texture(TEXTURE,uv+vec2(.008*lost,0.)).r,c.g,texture(TEXTURE,uv-vec2(.008*lost,0.)).b);
+	c=mix(c,cr,lost);
+	float n=hh(floor(FRAGCOORD.xy*.5)+t*7.31);
+	c=mix(c,vec3(n),clamp(lost*1.4-.2,0.,1.));
+	c+=(n-.5)*.06;
+	c*=.92+.08*sin(uv.y*400.);
+	float v=length(UV-.5);c*=1.-v*v*.8;
+	COLOR=vec4(c,1.);
+}"""
+	sm.shader = shd
+	tr.material = sm
+	box.add_child(tr)
+	var lb = Label.new()
+	lb.text = "●  MISSILE CAM"
+	lb.add_theme_font_size_override("font_size", int(h * 0.09))
+	lb.add_theme_color_override("font_color", Color(1.0, 0.3, 0.25))
+	lb.add_theme_constant_override("outline_size", 6)
+	lb.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+	lb.position = Vector2(h * 0.05, h * 0.03)
+	box.add_child(lb)
+	var lost_l = Label.new()
+	lost_l.text = "SIGNAL LOST"
+	lost_l.visible = false
+	lost_l.add_theme_font_size_override("font_size", int(h * 0.17))
+	lost_l.add_theme_color_override("font_color", Color(1, 1, 1))
+	lost_l.add_theme_constant_override("outline_size", 10)
+	lost_l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
+	lost_l.size = Vector2(w, h)
+	lost_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lost_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	box.add_child(lost_l)
+	cl.add_child(box)
+	add_child(cl)
+	box.modulate.a = 0.0
+	box.create_tween().tween_property(box, "modulate:a", 1.0, 0.2)
+	pip = {"sh": sh, "sv": sv, "cam": pc, "cl": cl, "box": box, "mat": sm, "lost": -1.0, "ll": lost_l, "pm": Vector3.ZERO, "vd": Vector3.ZERO, "t0": Time.get_ticks_msec() / 1000.0}
+
+
+func _pip_end() -> void:
+	if pip.is_empty():
+		return
+	for k in ["sv", "cl"]:
+		if pip.has(k) and is_instance_valid(pip[k]):
+			(pip[k] as Node).queue_free()
+	pip = {}
+
+
+func _pip_tick() -> void:
+	if pip.is_empty():
+		return
+	var now = Time.get_ticks_msec() / 1000.0
+	var sh: Dictionary = pip.sh
+	var alive = shots.has(sh) and is_instance_valid(sh.get("n"))
+	if not state in ["race", "count", "done"] or now - float(pip.t0) > 14.0:
+		_pip_end()
+		return
+	if alive and float(pip.lost) < 0.0:
+		var P: Vector3 = (sh.n as Node3D).global_position
+		var f = T.sframe(float(sh.z), float(sh.lat))
+		var vd: Vector3 = f.fw * float(sh.get("dir", 1.0))
+		if (pip.pm as Vector3) != Vector3.ZERO and (P - (pip.pm as Vector3)).length() > 0.02:
+			vd = (P - (pip.pm as Vector3)).normalized()
+		var vs: Vector3 = pip.vd if (pip.vd as Vector3) != Vector3.ZERO else vd
+		vs = vs.lerp(vd, 0.35).normalized()
+		pip.vd = vs
+		pip.pm = P
+		var up: Vector3 = (f.uu - vs * f.uu.dot(vs)).normalized()
+		var pc: Camera3D = pip.cam
+		pc.global_position = P + vs * 0.45 + up * 0.08
+		pc.look_at(P + vs * 20.0, up)
+	elif float(pip.lost) < 0.0:
+		# eingeschlagen (oder verpufft): Kamera tot – Störung, Rauschen, SIGNAL LOST
+		pip.lost = now
+		(pip.ll as Label).visible = true
+		_snd("click", -6.0, 0.5)
+	if float(pip.lost) >= 0.0:
+		var e = now - float(pip.lost)
+		(pip.mat as ShaderMaterial).set_shader_parameter("lost", clampf(e / 0.15, 0.0, 1.0))
+		(pip.ll as Label).modulate.a = 0.6 + 0.4 * sin(e * 30.0)
+		if e > 1.1:
+			(pip.box as Control).modulate.a = clampf(1.0 - (e - 1.1) / 0.3, 0.0, 1.0)
+		if e > 1.4:
+			_pip_end()
