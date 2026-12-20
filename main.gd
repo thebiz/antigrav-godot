@@ -58,7 +58,7 @@ var bld_mm: MultiMesh
 var cam: Camera3D
 var ships: Array = []  # Zustand je Gleiter (Dictionary), [0] = du
 var state = "menu"
-var cfg = {"scol": 0, "pads": 0, "ship": 0, "speed": 1.0, "gfx": 2, "glow": 0.5, "neon": 0.8, "vol": 0.9, "ai": 1.05, "look": 0, "res": 0.85, "fps": 1, "fpsv": 0, "cap": 0, "perf": 0, "pname": "", "tips": 1, "tseen": "", "live": 0, "comic": 1, "hud": 2, "ctrl": 1, "music": 0.6, "voice": 1.0, "vib": 1, "kcam": 0, "mcam": 1, "view": 0, "vmode": 0, "trk": 1, "tmega": 0, "emp": 1, "pwarn": 0, "vtg": 1, "fblur": 1, "osong": "", "osongn": "", "duck": 0.5, "sfx": 1.0, "dvoice": 0.5, "osongl": [], "tsong": 0, "hvj": "", "phys_slots": [null, null, null]}
+var cfg = {"scol": 0, "pads": 0, "ship": 0, "speed": 1.0, "gfx": 2, "glow": 0.5, "neon": 0.8, "vol": 0.9, "ai": 1.05, "look": 0, "res": 0.85, "fps": 1, "fpsv": 0, "cap": 0, "perf": 0, "pname": "", "tips": 1, "tseen": "", "live": 0, "comic": 1, "hud": 2, "ctrl": 1, "music": 0.6, "voice": 1.0, "vib": 1, "kcam": 0, "mcam": 1, "view": 0, "vmode": 0, "trk": 1, "tmega": 0, "emp": 1, "pwarn": 0, "vtg": 1, "fblur": 1, "osong": "", "osongn": "", "duck": 0.5, "sfx": 1.0, "dvoice": 0.5, "osongl": [], "tsong": 0, "hvj": "", "phys_slots": [null, null, null], "psty": -1}
 var neon_mats = []  # [Material, Grundhelligkeit]
 var snd = {}
 var loops = {}
@@ -3049,6 +3049,9 @@ func _load_cfg() -> void:
 	if T.TUBE or _tube_app():
 		cfg.ship = R37   # tubeOut (John): nur noch die eigene R-37, die Fahrer unterscheiden sich durch die Farbe
 	cfg.gfx = clampi(int(cfg.gfx), 0, 2)
+	if (OS.has_feature("tubetest") or _ev("TPUB") != "") and T.TUN_OVR < 0:
+		# öffentliche Version: das Oval im zuletzt gewählten Tunnel (anfangs Raster)
+		T.TUN_OVR = int(cfg.get("psty", -1)) if int(cfg.get("psty", -1)) >= 3 else 7
 	if int(cfg.get("fpsv", 0)) == 0:   # FPS-Anzeige einmalig einschalten (John), danach gilt der Schalter in den Einstellungen
 		cfg.fps = 1
 		cfg.fpsv = 1
@@ -14330,11 +14333,6 @@ func _menu() -> void:
 	var go = _btn("START RACE", true)
 	go.pressed.connect(func():
 		# öffentliche Version, frisch installiert: die gewählte Strecke erst unter dem Ladebild aufbauen lassen
-		if _pub() and tube_fb and not _tsel_list().is_empty():
-			var j = JSON.parse_string(FileAccess.get_file_as_string("user://builder/strecken.json"))
-			if j is Dictionary:
-				_tsel_pick(str(j.get("cur", "")))
-				return
 		_start())
 	box.add_child(go)
 	var frow = HBoxContainer.new()
@@ -27991,8 +27989,9 @@ func _mc_cam(dt: float) -> bool:
 		# Schnitt so viel später, dass die Zeitlupe (Tempo 0,3) 0,5 s kürzer läuft – schneller zur Explosion (John)
 		near = dzi <= maxf(15.0, 50.0 - 0.5 * 0.3 * clo) and dzi < T.LAP * 0.5
 		if T.TUBE:
-			# tubeOut: Schnitt erst so nah, dass die Zeitlupe (Tempo MC_SLO) bis zum Einschlag etwa 1 s dauert (John)
-			near = dzi <= maxf(3.0, clo * MC_SLO * 1.0) and dzi < T.LAP * 0.5
+			# tubeOut (John): kurz vor dem Einschlag Schnitt schräg von vorn – vorn ein Stück vom Gegner, dahinter sieht man
+			# die Rakete ankommen; Zeitlupe so getimt, dass bis zum Einschlag gut 1,3 s vergehen
+			near = dzi <= maxf(4.0, clo * MC_SLO * 1.3) and dzi < T.LAP * 0.5
 	if near and not mc.has("ci"):
 		mc.ci = 0.0
 		mc.side = 1.0 if randf() < 0.5 else -1.0
@@ -28075,6 +28074,13 @@ func _mc_cam(dt: float) -> bool:
 				mc.oa = 0.0
 			var want2 = TP + f3.fw * 4.6 + f3.rr * (1.5 * float(mc.side)) + f3.uu * 0.95
 			var look2 = TP - f3.fw * 2.5 + f3.uu * 0.2
+			if T.TUBE:
+				# Röhre: schräg vorn auf der eigenen Fahrbahn-Seite (bleibt sicher drin), Blick auf die Mitte zwischen Gegner
+				# und anfliegender Rakete – beide im Bild
+				var fc = T.sframe(float(ct.z) + 5.0, float(ct.lat) - 1.1 * float(mc.side))
+				want2 = fc.c + fc.uu * 0.85
+				var RP: Vector3 = (sh.n as Node3D).global_position if (shots.has(sh) and is_instance_valid(sh.n)) else TP - f3.fw * 3.0
+				look2 = TP.lerp(RP, 0.35) + f3.uu * 0.1
 			if float(mc.ci) <= rdt0 + 0.0001:
 				mc.p = want2
 				mc.l = look2
@@ -28132,8 +28138,19 @@ func _mc_cam(dt: float) -> bool:
 					mc.rt0 = Time.get_ticks_msec() / 1000.0
 					rt0 = float(mc.rt0)
 				var since = Time.get_ticks_msec() / 1000.0 - rt0
-				# John: genau hinter der Rakete, Blick stur in Flugrichtung – man sieht Rakete, Düse und Feuerschweif
-				look = P + fw * 9.0 + f.uu * 0.1
+				# John: ganz dicht hinter der Rakete „festgeklemmt“, Blick genau in ihre echte Flugrichtung – nicht nach der
+				# Streckenrichtung, die in Steilkurven schräg nach oben zur Decke zeigte. Oben = Fahrbahn-Normale, aber
+				# rechtwinklig zur Flugrichtung gemacht; so kippt die Kamera mit der Steilkurve mit, statt hochzuschauen
+				var vd: Vector3 = fw
+				if not mc.new and (P - (mc.pm as Vector3)).length() > 0.02:
+					vd = (P - (mc.pm as Vector3)).normalized()
+				var vs: Vector3 = mc.get("vd", vd)
+				vs = vs.lerp(vd, 1.0 - exp(-dt * 12.0)).normalized()
+				mc.vd = vs
+				var up2: Vector3 = (f.uu - vs * f.uu.dot(vs)).normalized()
+				want = P - vs * 2.1 + up2 * 0.32
+				look = P + vs * 12.0 + up2 * 0.05
+				mc.cup = up2
 				if since < 0.55 and ships.size() > 0 and is_instance_valid(ships[0].node):
 					# Ausklinken: kurz seitlich am eigenen Schiff – man sieht die Rakete vom Schiff weg starten
 					var sp0: Vector3 = (ships[0].node as Node3D).global_position
@@ -28160,8 +28177,14 @@ func _mc_cam(dt: float) -> bool:
 				_heat_on(sh.get("tg"))
 			mc.p = want if mc.new else (mc.p as Vector3).lerp(want, 1.0 - exp(-dt * 20.0))
 			mc.l = look if mc.new else (mc.l as Vector3).lerp(look, 1.0 - exp(-dt * 14.0))
+			if T.TUBE and mc.has("cup") and not (float(sh.t) < float(sh.get("drp", 0.0)) + 0.15 and float(sh.get("drp", 0.0)) > 0.0):
+				# festgeklemmt: kein Nachziehen, damit die Kamera in Kurven nicht hinterherschwingt und die Wand trifft
+				var since2 = Time.get_ticks_msec() / 1000.0 - float(mc.get("rt0", 0.0))
+				if since2 >= 0.55:
+					mc.p = want
+					mc.l = look
 			mc.pm = P
-			mc.up = f.uu
+			mc.up = mc.get("cup", f.uu) if T.TUBE else f.uu
 			mc.new = false
 		else:
 			_mcl("HALT rakete_da=%s t=%.2f" % [str(shots.has(sh)), float(mc.t)])
@@ -28189,7 +28212,10 @@ func _mc_cam(dt: float) -> bool:
 		if mc.hold <= 0.0:
 			_mc_end()
 			return false
-	mc.p = _tube_cam_clamp(mc.p, float((mc.sh as Dictionary).get("z", 0.0)))
+	if not (T.TUBE and mc.hold < 0.0 and mc.has("cup") and not mc.has("ci")):
+		# (beim Festklemmen hinter der Rakete nicht: die Rakete ist in der Röhre, die Kamera 2 m dahinter also auch –
+		# das Zurechtrücken zur Röhrenmitte verdrehte sonst den Blick schräg nach oben)
+		mc.p = _tube_cam_clamp(mc.p, float((mc.sh as Dictionary).get("z", 0.0)))
 	cam.global_position = mc.p
 	if ((mc.l as Vector3) - (mc.p as Vector3)).length() > 0.01:
 		cam.look_at(mc.l, mc.up)
@@ -32758,7 +32784,7 @@ var settings_tracks = false   # beim Einfügen kamen Strecken mit → danach in 
 
 func _custom_load(starter := false) -> bool:
 	var cf = CUST_FILE
-	if starter:
+	if starter or _pub():   # öffentliche Version: immer das fest eingebaute Tunnel-Oval
 		cf = "res://tube/start.dat"
 	elif not FileAccess.file_exists(cf):
 		if not T.TUBE:
@@ -33772,6 +33798,20 @@ func _pub() -> bool:
 
 
 func _tsel_list() -> Array:
+	if _pub():
+		# öffentliche Version (John): nur das Tunnel-Oval, dafür in allen Lieblings-Tunneln (+ Noir)
+		var fv = _tun_favs()
+		var out = []
+		var first = [7, 11, 20, 12, 33]   # Johns Lieblinge vorn – die ersten drei sind gleich frei
+		var order = first.duplicate()
+		for e in TUN_SW:
+			if not order.has(int(e[0])):
+				order.append(int(e[0]))
+		for st in order:
+			for e in TUN_SW:
+				if int(e[0]) == st and (fv.has(str(st + 1)) or st == 41):
+					out.append({"id": "t%d" % st, "name": str(e[1]), "sty": st})
+		return out
 	if not FileAccess.file_exists("user://builder/strecken.json"):
 		return []
 	var j = JSON.parse_string(FileAccess.get_file_as_string("user://builder/strecken.json"))
@@ -33813,7 +33853,9 @@ func _tsel_show(on: bool) -> void:
 	sc.add_child(lb)
 	var lst = _tsel_list()
 	var cur = ""
-	if FileAccess.file_exists("user://builder/strecken.json"):
+	if _pub():
+		cur = "t%d" % T.TUN_OVR
+	elif FileAccess.file_exists("user://builder/strecken.json"):
 		var j = JSON.parse_string(FileAccess.get_file_as_string("user://builder/strecken.json"))
 		if j is Dictionary:
 			cur = str(j.get("cur", ""))
@@ -33855,6 +33897,15 @@ func _tsel_show(on: bool) -> void:
 
 
 func _tsel_pick(id: String) -> void:
+	if _pub() and id.begins_with("t"):
+		# öffentliche Version: das Oval (fest in der App) im gewählten Tunnel
+		T.TUN_OVR = int(id.substr(1))
+		cfg.psty = T.TUN_OVR
+		_save_cfg()
+		_tsel_show(false)
+		restart = true
+		_reload()
+		return
 	var j = JSON.parse_string(FileAccess.get_file_as_string("user://builder/strecken.json"))
 	if not (j is Dictionary):
 		return
