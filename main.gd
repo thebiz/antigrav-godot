@@ -33779,6 +33779,22 @@ func _mmap_draw(cv: Control) -> void:
 			cv.draw_circle(q, r * 0.8, Color(col, 0.9))
 			if o == lead:
 				cv.draw_arc(q, r * 1.6, 0.0, TAU, 20, Color(1.0, 0.85, 0.3, 0.9), maxf(1.5, r * 0.3), true)
+	# John: abgefeuerte Raketen auf der Karte – deine hell in Orange mit kurzem Schweif, die der Gegner rot und kleiner
+	for sh in shots:
+		if not (sh is Dictionary) or not sh.has("z"):
+			continue
+		var mine = int(sh.get("own", -1)) == 0
+		var sc: Color = Color(1.0, 0.6, 0.15) if not sh.get("hm", false) else Color(1.0, 0.25, 0.3)
+		if not mine:
+			sc = Color(1.0, 0.2, 0.2, 0.75)
+		var c0: Vector3 = T.frame(T.ZST + fposmod(float(sh.z) - T.ZST, T.LAP)).c
+		var q0 = _mmap_map(Vector2(c0.x, c0.z), area)
+		var c1: Vector3 = T.frame(T.ZST + fposmod(float(sh.z) - 14.0 * float(sh.get("dir", 1.0)) - T.ZST, T.LAP)).c
+		var q1 = _mmap_map(Vector2(c1.x, c1.z), area)
+		cv.draw_line(q1, q0, Color(sc, 0.45 if mine else 0.3), maxf(1.5, r * (0.7 if mine else 0.45)), true)
+		cv.draw_circle(q0, r * (0.75 if mine else 0.5), sc)
+		if mine:
+			cv.draw_circle(q0, r * 0.35, Color(1, 1, 0.9))
 	# Abstand zum Führenden (oder Vorsprung, wenn du vorn bist)
 	var fnt = ThemeDB.fallback_font
 	var fs = int(vp.x * 0.03)
