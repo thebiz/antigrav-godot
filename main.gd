@@ -17334,7 +17334,9 @@ func _fire_w(g: Dictionary, w: String, sup: bool) -> void:
 				_drop_cine(shots[shots.size() - 1])
 		"lenk":
 			_add_shot(g, false, true, 1.0, false, sup)
-			if sup:
+			if sup and T.TUBE:
+				_add_shot(g, false, true, -1.0, false, true)   # tubeOut (John): Super bei allen gleich – eine nach vorn, eine nach hinten
+			elif sup:
 				_braid(shots[shots.size() - 1], 2)
 			# Raketenkamera gibt es nur noch bei der Mega-Lenkrakete (John)
 		"mine":
@@ -17623,6 +17625,7 @@ func _fire_mega(g: Dictionary, w: String) -> void:
 			if g.idx == 0 and w == "lenk":
 				if T.TUBE:
 					_pip_start(ms)   # John: Bild im Bild aus der Raketenspitze, du fährst selbst weiter
+					_add_shot(g, false, true, -1.0, false, false)   # John: Mega kann alles, was Super kann – dazu eine normale Lenkrakete nach hinten
 				else:
 					_mc_start(ms)
 		"mine":
@@ -19518,9 +19521,9 @@ func _weapons(dt: float, racing: bool) -> void:
 				var ik = 1.35 if (sh.get("sup", false) or sh.get("cl", false)) else (0.8 if sh.pl else 1.0)
 				_impact(hit, ilx, ilz, ily, -ilx * 0.6, rdir, ik, true)
 			if sh.get("mega", false):
-				# Mega-Salve: fester Schaden (40 %); jede der drei Raketen reißt ein kleineres schwarzes Loch,
+				# Mega-Salve: fester Schaden (40 %; tubeOut 55 %, John: zwei Treffer statt drei bis zum K.o.); jede der drei Raketen reißt ein kleineres schwarzes Loch,
 				# leicht versetzt – zusammen größer als bei der normalen Rakete (Schaden kommt nur einmal oben)
-				_dmg(hit, 0.4, sh.own, "rocket", true)
+				_dmg(hit, 0.55 if T.TUBE else 0.4, sh.own, "rocket", true)
 				var hz = float(hit.z)
 				var hl = float(hit.lat)
 				var hi = int(hit.idx)
