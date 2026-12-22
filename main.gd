@@ -85,6 +85,15 @@ const WD = {"rak": "Flies straight ahead – aim by steering.", "lenk": "Locks o
 	"beben": "A shock wave rolls ahead and throws rivals off course.", "auto": "Autopilot for 5 seconds – steers for you.",
 	"wand": "An energy wall ahead – rivals flying through it get zapped, and it stops rockets coming from behind.", "orbs": "Glowing orbs circle you and hit anyone close.",
 	"blk": "EMP! An electromagnetic pulse jams all rivals for 3 seconds – their instruments go haywire and they can't fire."}
+# tubeOut: was SUPER und MEGA aus jeder Waffe machen (für „How to play“)
+const WT = {"rak": ["Three rockets side by side.", "Five across the whole track, flying a full lap."],
+	"lenk": ["One missile ahead, one behind you.", "A triple missile that hunts for a whole lap, plus one behind you. Watch it hit on the missile cam."],
+	"mine": ["A carpet of mines across the whole track.", "Two carpets, one after the other."],
+	"orbs": ["Four orbs.", "Six orbs that last longer."],
+	"wand": ["Brakes rivals harder and hurts more.", "Two walls in a row."],
+	"beben": ["One wave ahead, one behind you.", "A second wave ahead on top."],
+	"schild": ["Adds 50 % energy.", "Nothing gets through for 10 seconds, plus 30 % energy."],
+	"turbo": ["Lasts longer and sends a shock wave back.", "Longer still, with a shield and two shock waves."]}
 const WN = {"rak": "ROCKET", "lenk": "HOMING", "mine": "MINES", "schild": "SHIELD", "turbo": "TURBO", "beben": "QUAKE", "auto": "AUTO", "wand": "FORCE FIELD", "orbs": "ORBS", "blk": "EMP"}
 var shots = []
 var mines = []
@@ -3851,7 +3860,6 @@ func _tsty_tick(dt: float) -> void:
 		return
 	_pix_tick(dt)
 	_wcube_tick(dt)
-	_pip_tick()
 	var o: Dictionary = ships[0]
 	var oz = float(o.z)
 	_tun_toast(dt, oz)
@@ -12704,6 +12712,8 @@ func _pixel_burst(o: Dictionary) -> void:
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.extra_cull_margin = 8.0
+	if _pip_near(n0.global_position):
+		mi.layers = PIP_NOT
 	add_child(mi)
 	var xf: Transform3D = n0.global_transform
 	var fw: Vector3 = (T.sframe(float(o.z), float(o.lat)).fw as Vector3)
@@ -15420,6 +15430,8 @@ func _burst(pos: Vector3, mesh: Mesh, amount: int, life: float, vmin: float, vma
 	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	p.visibility_aabb = AABB(Vector3(-12, -12, -12), Vector3(24, 24, 24))
 	p.position = pos
+	if T.TUBE and _pip_near(pos):
+		p.layers = PIP_NOT
 	add_child(p)
 	if fx_age > 0.0:
 		# Vorlauf beim Spulen: begrenzt und in groben Schritten, damit der Grafikchip nicht überlastet
@@ -15535,13 +15547,19 @@ func _fb_mat(key: String) -> ShaderMaterial:
 	return m
 
 
+static var fb_q: QuadMesh = null   # ein Viereck für alle Feuerbälle und Rauchwolken (die Größe steckt im Knoten)
+
+
 func _fb_quad(key: String, pos: Vector3, size: float) -> MeshInstance3D:
 	var mi = MeshInstance3D.new()
-	var q = QuadMesh.new()
-	q.size = Vector2(1, 1)
-	mi.mesh = q
+	if fb_q == null:
+		fb_q = QuadMesh.new()
+		fb_q.size = Vector2(1, 1)
+	mi.mesh = fb_q
 	mi.material_override = _fb_mat(key)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if T.TUBE and _pip_near(pos):
+		mi.layers = PIP_NOT   # Raketenkamera zeigt den Einschlag selbst in passender Größe
 	add_child(mi)
 	mi.global_position = pos
 	mi.scale = Vector3.ONE * size
@@ -15658,9 +15676,18 @@ func _scorch_tex() -> ImageTexture:
 
 
 func _fb_update(dt: float) -> void:
+	# tubeOut: Feuerbälle und Rauch, die schon hinter dir liegen, siehst du nie wieder – sofort weg. In den ersten Sekunden mit
+	# 16 Schiffen hingen sonst bis zu 490 davon in der Röhre und wurden jedes Bild weitergerechnet
+	var weg = T.TUBE and state == "race" and kc.is_empty() and mc.is_empty() and not fx_rebuild and cam != null
+	var cp = cam.global_position if weg else Vector3.ZERO
+	var cb = cam.global_transform.basis.z if weg else Vector3.ZERO   # zeigt nach hinten
 	for i in range(fbs.size() - 1, -1, -1):
 		var e: Dictionary = fbs[i]
 		if not is_instance_valid(e.n):
+			fbs.remove_at(i)
+			continue
+		if weg and ((e.n as Node3D).global_position - cp).dot(cb) > 3.0 + (e.n as Node3D).scale.x:
+			_qf(e.n)
 			fbs.remove_at(i)
 			continue
 		e.t += dt
@@ -15703,6 +15730,10 @@ func _fb_update(dt: float) -> void:
 	for i in range(smk.size() - 1, -1, -1):
 		var e: Dictionary = smk[i]
 		if not is_instance_valid(e.n):
+			smk.remove_at(i)
+			continue
+		if weg and ((e.p as Vector3) - cp).dot(cb) > 3.0 + float(e.sz) * 2.0:
+			_qf(e.n)
 			smk.remove_at(i)
 			continue
 		e.t += dt
@@ -16249,6 +16280,10 @@ func _explode(z: float, lat: float, big := false, sc := 1.0) -> void:
 	lt.light_energy = 38.0 * float(X.light) * (0.3 if _cine() else 1.0)   # Wiederholung: Kamera dicht dran, sonst alles weiß
 	lt.position = pos + f.uu * 0.9
 	add_child(lt)
+	if T.TUBE and _pip_near(pos):
+		lt.layers = PIP_NOT
+		if ring != null:
+			ring.layers = PIP_NOT
 	if T.TUBE:
 		# tubeOut (Leistung, bis zu 11 Fahrer; John): höchstens 2 Explosionslichter gleichzeitig – das neueste gewinnt, das älteste geht aus
 		var lts = []
@@ -16553,18 +16588,44 @@ func _hull_chip(o: Dictionary, lx: float, lz: float, ly: float, k: float) -> voi
 			if am0 != null:
 				bd = d
 				mat = am0
-	var pm: Material = null
+	var pm = _chip_mat(mat)
+	var am = _chip_mesh(k)
+	am.surface_set_material(0, pm)
+	var piece = MeshInstance3D.new()
+	piece.mesh = am
+	piece.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var ch = Node3D.new()
+	ch.set_meta("rfx", true)
+	ch.set_meta("deb", true)
+	add_child(ch)
+	ch.add_child(piece)
+	var out = Vector2(lx, lz)
+	out = out.normalized() if out.length() > 0.01 else Vector2(0.0, -1.0)
+	debris.append({"n": ch, "z": float(o.z) + lz, "lat": float(o.lat) + lx, "h": 0.3 + maxf(0.0, ly),
+		"vz": float(o.spd) * randf_range(0.6, 0.85) + out.y * randf_range(2.0, 5.0), "vl": float(o.get("kl", 0.0)) * 0.6 + out.x * randf_range(3.0, 7.0),
+		"vh": randf_range(3.0, 6.5), "rb": Basis(), "av": Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)).normalized() * randf_range(8.0, 16.0),
+		"r": 0.12, "t": 0.0, "m": null, "sp": 0.0, "hit": false, "kt": 0.0, "wreck": false, "small": true})
+	hshards.append(ch)
+	o.chips = int(o.get("chips", 0)) + 1
+	# an der Bruchstelle: größerer verkohlter Krater
+	_wound(o, lx, lz, ly, 1.6)
+
+
+func _chip_mat(mat: Material) -> Material:
 	if mat is BaseMaterial3D:
-		pm = (mat as BaseMaterial3D).duplicate()
+		var pm = (mat as BaseMaterial3D).duplicate()
 		(pm as BaseMaterial3D).cull_mode = BaseMaterial3D.CULL_DISABLED
-	else:
-		var sm = StandardMaterial3D.new()
-		sm.albedo_color = Color(0.55, 0.56, 0.6)
-		sm.metallic = 0.7
-		sm.roughness = 0.4
-		sm.cull_mode = BaseMaterial3D.CULL_DISABLED
-		pm = sm
-	# zackige Scherbe: Fächer aus 7 Zacken, leicht gewölbt
+		return pm
+	var sm = StandardMaterial3D.new()
+	sm.albedo_color = Color(0.55, 0.56, 0.6)
+	sm.metallic = 0.7
+	sm.roughness = 0.4
+	sm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return sm
+
+
+# zackige Scherbe: Fächer aus 7 Zacken, leicht gewölbt
+func _chip_mesh(k: float) -> ArrayMesh:
 	var vs = PackedVector3Array()
 	var ns = PackedVector3Array()
 	var uv = PackedVector2Array()
@@ -16589,25 +16650,7 @@ func _hull_chip(o: Dictionary, lx: float, lz: float, ly: float, k: float) -> voi
 	arr[Mesh.ARRAY_TEX_UV] = uv
 	var am = ArrayMesh.new()
 	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-	am.surface_set_material(0, pm)
-	var piece = MeshInstance3D.new()
-	piece.mesh = am
-	piece.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var ch = Node3D.new()
-	ch.set_meta("rfx", true)
-	ch.set_meta("deb", true)
-	add_child(ch)
-	ch.add_child(piece)
-	var out = Vector2(lx, lz)
-	out = out.normalized() if out.length() > 0.01 else Vector2(0.0, -1.0)
-	debris.append({"n": ch, "z": float(o.z) + lz, "lat": float(o.lat) + lx, "h": 0.3 + maxf(0.0, ly),
-		"vz": float(o.spd) * randf_range(0.6, 0.85) + out.y * randf_range(2.0, 5.0), "vl": float(o.get("kl", 0.0)) * 0.6 + out.x * randf_range(3.0, 7.0),
-		"vh": randf_range(3.0, 6.5), "rb": Basis(), "av": Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)).normalized() * randf_range(8.0, 16.0),
-		"r": 0.12, "t": 0.0, "m": null, "sp": 0.0, "hit": false, "kt": 0.0, "wreck": false, "small": true})
-	hshards.append(ch)
-	o.chips = int(o.get("chips", 0)) + 1
-	# an der Bruchstelle: größerer verkohlter Krater
-	_wound(o, lx, lz, ly, 1.6)
+	return am
 
 
 func _hull_restore(o: Dictionary, nd: Node3D) -> void:
@@ -17942,7 +17985,7 @@ func _tips_check(g: Dictionary, racing: bool, dt: float) -> void:
 		tip_ic.queue_redraw()
 		if tip_t <= 0.0:
 			tip_box.visible = false
-	elif not tipq.is_empty() and state == "race" and (not T.TUBE or (radio.is_empty() and tun_lbl_t <= 0.0)):   # tubeOut: erst Funkspruch und Tunnelname zu Ende
+	elif not tipq.is_empty() and state == "race" and (not T.TUBE or (radio.is_empty() and pip.is_empty() and tun_lbl_t <= 0.0)):   # tubeOut: erst Funkspruch, Raketenkamera und Tunnelname zu Ende
 		var q = tipq.pop_front()
 		var id: String = q[0]
 		var hd = TIPH.get(id, ["", ""])
@@ -18051,6 +18094,25 @@ func _wicon(c: CanvasItem, p: Vector2, s: float, w: String, col: Color) -> void:
 				var tg = Vector2(-sin(q + PI - 0.35), cos(q + PI - 0.35))
 				c.draw_line(e, e - tg.rotated(0.65) * s * 0.42, col, lw, true)
 				c.draw_line(e, e - tg.rotated(-0.65) * s * 0.42, col, lw, true)
+		"flare":   # drei Leuchtkugeln fliegen auseinander
+			for i in range(3):
+				var a = -PI * 0.5 + (i - 1) * 0.6
+				var q = p + Vector2(0, s * 0.75) + Vector2(cos(a), sin(a)) * s * 1.35
+				c.draw_line(p + Vector2(0, s * 0.8), q, Color(col, 0.5), lw * 0.7, true)
+				c.draw_circle(q, s * 0.2, col)
+		"map":   # Streckenoval mit Punkten: du groß, Gegner klein, der Führende mit Goldring
+			for h in [-1.0, 1.0]:
+				c.draw_line(p + Vector2(h * s * 0.45, -s * 0.45), p + Vector2(h * s * 0.45, s * 0.45), col, lw * 0.7, true)
+				c.draw_arc(p + Vector2(0, h * s * 0.45), s * 0.45, 0.0 if h > 0.0 else PI, PI if h > 0.0 else TAU, 20, col, lw * 0.7, true)
+			c.draw_circle(p + Vector2(s * 0.45, s * 0.3), s * 0.24, Color(1, 1, 1))
+			c.draw_circle(p + Vector2(s * 0.45, s * 0.3), s * 0.15, Color(1.0, 0.6, 0.15))
+			c.draw_circle(p + Vector2(-s * 0.45, s * 0.1), s * 0.13, Color(0.4, 0.6, 1.0))
+			c.draw_circle(p + Vector2(-s * 0.45, -s * 0.4), s * 0.13, Color(1.0, 0.35, 0.4))
+			c.draw_arc(p + Vector2(-s * 0.45, -s * 0.4), s * 0.26, 0.0, TAU, 20, Color(1.0, 0.85, 0.3), lw * 0.5, true)
+		"tunnel":   # Röhre mit Fluchtpunkt
+			for q in [1.0, 0.6, 0.28]:
+				c.draw_arc(p + Vector2(0, s * 0.45), s * q, PI, TAU, 28, col, lw * 0.7, true)
+			c.draw_line(p + Vector2(-s, s * 0.45), p + Vector2(s, s * 0.45), col, lw * 0.7, true)
 		"energy":
 			c.draw_rect(Rect2(p - Vector2(s * 0.9, s * 0.3), Vector2(s * 1.8, s * 0.6)), col, false, lw * 0.7)
 			c.draw_rect(Rect2(p - Vector2(s * 0.8, s * 0.2), Vector2(s * 1.1, s * 0.4)), Color(0.36, 1.0, 0.6))
@@ -18101,6 +18163,26 @@ func _show_help(on: bool) -> void:
 		["super", "Super", "Keep your weapon and fly over 2 more weapon pads – it turns SUPER: stronger and gold."],
 		["mega", "Mega", "One more pad with a Super weapon → MEGA: rockets fly in a fan, homing hits every rival ahead, two mine carpets, two force fields, six orbs, an unbreakable shield …"],
 		["energy", "Energy", "Hits cost energy – at 0 % you are out. Damage you deal refills you, every new lap adds 25 %."]]
+	if T.TUBE:
+		# tubeOut (John: die Seite stammte noch von AntiGrav): Waffenwürfel statt Waffenfelder, Ablage, Flare, Karte
+		rows = [
+			["goal", "Goal", "Race %d laps. Finish first – or be the last one still flying." % T.LAPS],
+			["steer", "Steering", _steer_help()],
+			["boost", "Boost pads", "Arrows on the track. Fly over them for a burst of speed."],
+			["wcube", "Weapon cubes", "Fly through a floating cube to grab the weapon it shows. Every further cube makes the weapon you hold stronger."],
+			["fire", "Fire", "Tap FIRE – the weapon goes off when you lift your finger. Swipe down on FIRE to throw it away and take a new one from the next cube."],
+			["store", "Store", "Tap STORE to put your weapon aside, tap again to swap it back. Cubes only upgrade the weapon on FIRE."],
+			["flare", "Flare", "A homing missile is after you? Tap FLARE and it chases the decoy instead. You carry one per race."],
+			["energy", "Energy", "Hits cost energy – at 0 % you are out. Damage you deal refills yours, every new lap adds 25 %."],
+			["map", "Map", "The big dot is you, rivals have their paint colour, the gold ring marks the leader. Arrows are rockets, diamonds are mines, bars are force fields and quakes."]]
+		if _pub():
+			rows.append(["tunnel", "Tunnels", "Three tunnels are open from the start. Win races and eliminate rivals to unlock the others."])
+		rows += [["#", "Upgrades", ""],
+			["super", "Super", "Your second cube turns the weapon SUPER, no matter what the cube shows."],
+			["mega", "Mega", "Your third cube turns it MEGA. After that, every cube gives you 10 % energy."],
+			["#", "Weapons", ""]]
+		for w in ["rak", "lenk", "mine", "orbs", "wand", "beben", "schild", "turbo"]:
+			rows.append([w, WN[w].capitalize(), WD[w], WT[w]])
 	for r in rows:
 		if r[0] == "#":
 			var hd = _lbl(r[1], 34)
@@ -18124,6 +18206,28 @@ func _show_help(on: bool) -> void:
 		t2.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		t2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		tx.add_child(t2)
+		if r.size() > 3:   # tubeOut: was SUPER und MEGA daraus machen, in zwei bündigen Zeilen
+			tx.add_theme_constant_override("separation", 6)
+			for q in range(2):
+				var hz = HBoxContainer.new()
+				hz.add_theme_constant_override("separation", 14)
+				var k1 = _lbl(["SUPER", "MEGA"][q], 22)
+				k1.custom_minimum_size.x = 92
+				k1.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+				k1.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+				k1.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+				k1.add_theme_color_override("font_color", [Color(1.0, 0.82, 0.35), Color(1.0, 0.5, 0.95)][q])
+				var mg = MarginContainer.new()   # gleiche Grundlinie wie der größere Text daneben
+				mg.add_theme_constant_override("margin_top", 3)
+				mg.add_child(k1)
+				hz.add_child(mg)
+				var k2 = _lbl(r[3][q], 25)
+				k2.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				k2.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+				k2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				k2.modulate.a = 0.85
+				hz.add_child(k2)
+				tx.add_child(hz)
 		row.add_child(tx)
 		lst.add_child(row)
 	var bb = _btn("Back", true)
@@ -19503,6 +19607,7 @@ func _weapons(dt: float, racing: bool) -> void:
 				break
 		var dead = false
 		if hit != null:
+			sh.hidx = int(hit.idx)   # für die Raketenkamera: wen es erwischt hat
 			# tubeOut (John): trifft dich eine Rakete von hinten, blitzt der Bildschirm nicht auf
 			boom_noflash = T.TUBE and int(hit.idx) == 0 and sdir > 0.0
 			if not _prot(hit):
@@ -20739,7 +20844,7 @@ func _warm_step(delta: float) -> void:
 		warm = false
 		# Erster K.o. hing ~0,3 s (gemessen): Trümmer-Modelle und die Fahrerfigur der Rettungskapsel wurden erst dann
 		# von der Platte geladen. Jetzt hier vorladen und einmal sichtbar hinstellen (räumt das Vorwärmen wieder ab)
-		for fi in range(FRAG_F.size()):
+		for fi in range(0 if T.TUBE else FRAG_F.size()):   # tubeOut: Schiffe zerfallen in Pixel – keine Trümmer-Modelle, keine Rettungskapsel
 			if not frag_cache.has(fi):
 				var fp = "res://ships/frag/%s.glb" % FRAG_F[fi]
 				frag_cache[fi] = load(fp) if ResourceLoader.exists(fp) else null
@@ -20747,7 +20852,8 @@ func _warm_step(delta: float) -> void:
 				var fn: Node3D = (frag_cache[fi] as PackedScene).instantiate()
 				add_child(fn)
 				fn.global_position = wf.c + wf.uu * 0.4 + wf.rr * (float(fi) - 2.0) * 0.5
-		_eject(o, zf + 1.0, o.lat, true)
+		if not T.TUBE:
+			_eject(o, zf + 1.0, o.lat, true)
 		for v4 in ["a", "b"]:
 			for f4 in ["c", "o"]:
 				if not demon_tex.has(v4 + f4):
@@ -20758,41 +20864,22 @@ func _warm_step(delta: float) -> void:
 		if T.TUBE:
 			# tubeOut (John: kurzer Ruckler am Start, z. B. bei Platine): alle Tunnel-Shader und die neuen Effekte
 			# (Waffenwürfel, Filmlook der Raketenkamera, Pixel-Zerfall) einmal unter dem Ladebild mitzeichnen
-			var qm = QuadMesh.new()
-			qm.size = Vector2(0.4, 0.4)
-			var kx = 0
-			for mk in mats.keys():
-				if str(mk).begins_with("tsty") and mats[mk] is Material:
-					var qi = MeshInstance3D.new()
-					qi.mesh = qm
-					qi.material_override = mats[mk]
-					add_child(qi)
-					qi.global_position = wf.c + wf.uu * 0.5 + wf.rr * (float(kx % 6) - 2.5) * 0.3 + wf.fw * float(kx / 6) * 0.2
-					kx += 1
-			for k5 in tsty_on:   # dieselben Wände mit LED-Leinwand (Neon Cruise nach dem Rennen)
-				var qc5 = MeshInstance3D.new()
-				qc5.mesh = qm
-				qc5.material_override = _shader_mat(TunSh.code(k5, true))
-				add_child(qc5)
-				qc5.global_position = wf.c + wf.uu * 0.7 + wf.rr * (float(kx % 6) - 2.5) * 0.3
-				kx += 1
-			if wcube_mat != null:
-				var bq = MeshInstance3D.new()
-				bq.mesh = BoxMesh.new()
-				bq.material_override = wcube_mat
-				add_child(bq)
-				bq.global_position = wf.c + wf.uu * 0.9
+			_zap_ship(o)
+			_zap_update(0.0)   # die Blitze bekommen ihr Netz erst beim Aktualisieren
+			_pixel_burst(ships[ships.size() - 1])
+			_wt_build()
 			var cb = _cine_bars("", "")
 			cb.layer = 19   # unter dem Ladebild
-			var pq = ColorRect.new()   # Bildstörung der Raketenkamera
-			pq.size = Vector2(8, 8)
-			pq.material = _shader_mat(PIP_SH)
-			cb.add_child(pq)
 			warm_cb = cb
 		return
 	# ein paar Bilder lang aktualisieren, damit alles wirklich gezeichnet wird
-	_fx_update(delta)
-	if warm_t < 0.7:
+	_fx_update(minf(delta, 0.034) if T.TUBE else delta)   # tubeOut: in kleinen Schritten – das erste Bild dauert auf dem Handy oft über eine Sekunde, da waren alle Proben schon abgelaufen
+	if T.TUBE:
+		_zap_update(0.05)
+		_pix_tick(0.016)
+		if warm_t < 0.66 or _wt_step():
+			return
+	elif warm_t < 0.7:
 		return
 	var g2: Dictionary = ships[0]
 	for n in get_children():
@@ -20822,12 +20909,288 @@ func _warm_step(delta: float) -> void:
 		fbs.clear()
 		smk.clear()
 		scorchs.clear()
+		pix_bursts.clear()
+		pix_clear.clear()
+		wt_h = null
+		wt_l = []
+		wt_d = null
+		wt_seen = {}
+		wt_kc = {}
 	warm_cover.queue_free()
 	warm_t = -1.0
 	_ld_hide()
 	get_tree().create_timer(0.4, true, false, true).timeout.connect(func(): _warm_mute(false))
 	if state == "menu":
 		_race_snap()
+
+
+# ---------------------------------------------------------------- tubeOut: alles einmal unter dem Ladebild zeichnen
+# John (Build 526): Am Rennstart blieb das Bild mehrmals stehen, einmal rund eine Sekunde. Grund: Das Handy baut das
+# Grafikprogramm eines Materials erst, wenn es zum ersten Mal gezeichnet wird – erste Energiebalken, erster Treffer, erste
+# Trümmer, alles in den ersten Sekunden. Deshalb kommt von jeder Bauart (Netzformat + Material), die in der Szene steht –
+# auch unsichtbar – ein winziges Muster vor die Kamera, und zwar in allen Lichtlagen des Rennens: 0, 1 oder mehr Lampen, mit
+# und ohne Brandfleck, ohne Mond (jede Lage ist für die Engine ein eigenes Programm).
+const WT_ST = [[0, false], [1, false], [2, false], [0, true], [1, true], [2, true]]
+static var mat_keep = {}   # je Bauart ein Material festhalten: verschwindet das letzte, wirft Godot das Programm weg und baut es beim nächsten Knall neu
+static var mk_props = {}
+var wt_h: Node3D = null    # Halter der Muster
+var wt_l = []              # zwei Probelampen
+var wt_d: Decal = null     # Probe-Brandfleck
+var wt_c: CanvasLayer = null
+var wt_i = -1              # Bildzähler der Lichtlagen (-1 = noch nicht dran)
+var wt_seen = {}
+var wt_kc = {}
+
+
+# Bauart eines Materials: gleiche Bauart = gleiches Grafikprogramm (Schalter und Auswahlwerte, nicht Farben und Zahlen)
+func _wt_key(m) -> String:
+	if m == null:
+		return "-"
+	if m is ShaderMaterial:
+		return "s%d" % ((m as ShaderMaterial).shader.get_instance_id() if (m as ShaderMaterial).shader != null else 0)
+	var id = (m as Resource).get_instance_id()
+	if wt_kc.has(id):
+		return wt_kc[id]
+	var cl = (m as Resource).get_class()
+	if not mk_props.has(cl):
+		var l = []
+		for p in (m as Resource).get_property_list():
+			if int(p.type) in [TYPE_BOOL, TYPE_INT, TYPE_OBJECT] and not str(p.name) in ["render_priority", "next_pass", "resource_local_to_scene", "script"]:
+				l.append(str(p.name))
+		mk_props[cl] = l
+	var k = PackedStringArray([cl])
+	for p in mk_props[cl]:
+		var v = m.get(p)
+		k.append("0" if v == null else ("1" if v is Object else str(int(v))))
+	wt_kc[id] = ",".join(k)
+	return wt_kc[id]
+
+
+# ein Standard-Material seiner Bauart festhalten (ohne Bilder: die ändern das Programm nicht und sollen nicht im Speicher bleiben)
+func _wt_keep(m) -> void:
+	if not (m is BaseMaterial3D or m is ParticleProcessMaterial):
+		return
+	var k = _wt_key(m)
+	if mat_keep.has(k):
+		return
+	# Schalter einzeln übertragen: duplicate() lässt weg, was gerade nicht einstellbar ist (z. B. Leuchten bei „ohne Licht“) –
+	# das ergäbe eine andere Bauart. Bilder nur bei Partikeln, dort gehören Verläufe und Kurven zur Bauart
+	var d: Material = ClassDB.instantiate((m as Resource).get_class())
+	for p in mk_props[(m as Resource).get_class()]:
+		var v = m.get(p)
+		if v != null and (m is ParticleProcessMaterial or not v is Object):
+			d.set(p, v)
+	d.get_rid()   # erst damit meldet sich das Material bei seinem Programm an
+	mat_keep[k] = d
+
+
+# viel >= 0: Netz in Serie (Partikel, MultiMesh) – 1 = mit Farbe je Stück, 2 = mit Zusatzwerten, 4 = flach (2D-Lage)
+func _wt_add(me: Mesh, ov: Material, ol: Material, sm: Array, viel := -1) -> void:
+	if me == null or me.get_surface_count() == 0:
+		return
+	var neu = false
+	for i in range(me.get_surface_count()):
+		var m = ov if ov != null else (sm[i] if i < sm.size() and sm[i] != null else me.surface_get_material(i))
+		var fk = ("%x_%d" % [(me as ArrayMesh).surface_get_format(i), (me as ArrayMesh).surface_get_primitive_type(i)]) if me is ArrayMesh else me.get_class()
+		for q in [m, ol]:
+			if q == null:
+				continue
+			var k = "%s|%d|%s" % [fk, viel, _wt_key(q)]
+			if not wt_seen.has(k):
+				wt_seen[k] = true
+				neu = true
+				_wt_keep(q)
+	if not neu:
+		return
+	var mi: GeometryInstance3D
+	if viel >= 0:
+		var mm = MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_2D if viel & 4 else MultiMesh.TRANSFORM_3D
+		mm.use_colors = (viel & 1) != 0
+		mm.use_custom_data = (viel & 2) != 0
+		mm.mesh = me
+		mm.instance_count = 1
+		if viel & 4:
+			mm.set_instance_transform_2d(0, Transform2D())
+		else:
+			mm.set_instance_transform(0, Transform3D())
+		if viel & 1:
+			mm.set_instance_color(0, Color(1, 1, 1, 1))
+		mi = MultiMeshInstance3D.new()
+		(mi as MultiMeshInstance3D).multimesh = mm
+	else:
+		mi = MeshInstance3D.new()
+		(mi as MeshInstance3D).mesh = me
+		for i in range(sm.size()):
+			if sm[i] != null:
+				(mi as MeshInstance3D).set_surface_override_material(i, sm[i])
+	mi.material_override = ov
+	mi.material_overlay = ol
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.layers = 1 << 19   # nur die Probelampen sollen sie treffen
+	mi.lod_bias = 0.0     # gröbstes Modell reicht
+	var ab = me.get_aabb()
+	var sc = 0.3 / maxf(0.02, ab.get_longest_axis_size())
+	var n = wt_h.get_child_count()
+	wt_h.add_child(mi)
+	mi.transform = Transform3D(Basis().scaled(Vector3.ONE * sc), Vector3((n % 24) - 11.5, 5.0 - floorf(n / 24.0), 0.0) * 0.5 - ab.get_center() * sc)
+
+
+# Knoten samt Kindern durchgehen: Netze, Partikel und Bildschirm-Materialien
+func _wt_scan(roots: Array) -> void:
+	var st: Array = roots.duplicate()
+	while not st.is_empty():
+		var n = st.pop_back()
+		if n == wt_h or n == wt_c or n is SubViewport:
+			continue
+		for c in n.get_children():
+			st.append(c)
+		if n is MeshInstance3D:
+			if (n as MeshInstance3D).skin == null and (n as MeshInstance3D).mesh != null:
+				var sm = []
+				for i in range((n as MeshInstance3D).get_surface_override_material_count()):
+					sm.append((n as MeshInstance3D).get_surface_override_material(i))
+				_wt_add((n as MeshInstance3D).mesh, n.material_override, n.material_overlay, sm)
+		elif n is GPUParticles3D:
+			_wt_add((n as GPUParticles3D).draw_pass_1, n.material_override, null, [], 3)
+			_wt_keep((n as GPUParticles3D).process_material)
+		elif n is CPUParticles3D:
+			_wt_add((n as CPUParticles3D).mesh, n.material_override, null, [], 3)
+		elif n is MultiMeshInstance3D:
+			var mm: MultiMesh = (n as MultiMeshInstance3D).multimesh
+			if mm != null:
+				_wt_add(mm.mesh, n.material_override, null, [], (1 if mm.use_colors else 0) | (2 if mm.use_custom_data else 0) | (4 if mm.transform_format == MultiMesh.TRANSFORM_2D else 0))
+		elif n is CPUParticles2D:   # Funken und Rauch im Cockpit: eigenes 2D-Programm, erst beim ersten Streifen der Bande sichtbar
+			var k2 = "p2|" + _wt_key(n.material)
+			if not wt_seen.has(k2):
+				wt_seen[k2] = true
+				var q = CPUParticles2D.new()
+				q.texture = (n as CPUParticles2D).texture
+				q.material = n.material
+				q.amount = 4
+				q.lifetime = 0.6
+				q.preprocess = 0.3
+				q.position = Vector2(60, 60)
+				wt_c.add_child(q)
+		elif n is CanvasItem and (n as CanvasItem).material != null:
+			_wt_canvas((n as CanvasItem).material)
+
+
+func _wt_canvas(m: Material) -> void:
+	var k = "2d|" + _wt_key(m)
+	if wt_seen.has(k) or (m is ShaderMaterial and (m as ShaderMaterial).shader == null):
+		return
+	wt_seen[k] = true
+	var r = ColorRect.new()
+	r.position = Vector2(20 + 12 * (wt_c.get_child_count() % 40), 20 + 12 * (wt_c.get_child_count() / 40))
+	r.size = Vector2(8, 8)
+	r.material = m
+	r.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	wt_c.add_child(r)
+
+
+func _wt_build() -> void:
+	wt_i = -1
+	wt_seen = {}
+	wt_kc = {}
+	wt_h = Node3D.new()
+	add_child(wt_h)
+	wt_c = CanvasLayer.new()
+	wt_c.layer = 18   # unter dem Ladebild
+	add_child(wt_c)
+	wt_l = []
+	for i in range(2):
+		var l = OmniLight3D.new()
+		l.omni_range = 60.0
+		l.light_energy = 0.5
+		l.position = Vector3(-3.0 + 6.0 * i, 0.0, 4.0)
+		l.visible = false
+		wt_h.add_child(l)
+		wt_l.append(l)
+	wt_d = Decal.new()
+	wt_d.texture_albedo = _scorch_tex()
+	wt_d.size = Vector3(40, 40, 40)
+	wt_d.visible = false
+	wt_h.add_child(wt_d)
+	_crash_init()
+	for sh in crash_m.shapes:   # Splitter der Hülle
+		_wt_add(sh, crash_m.char, null, [])
+		_wt_add(sh, crash_m.ember, null, [])
+	# Raketenkamera: Anzeige einmal bauen und mitzeichnen, danach wird sie nur ein- und ausgeblendet
+	_pip_make()
+	for k in ["sv", "cl", "sc"]:
+		warm_before.append(pip_n[k])
+	(pip_n.cl as CanvasLayer).layer = 18
+	(pip_n.cl as CanvasLayer).visible = true
+	(pip_n.cam as Camera3D).environment = cam.environment if cam.environment != null else wenv
+	# Stopp-Figur hinter dem eigenen Kraftfeld: kam erst beim ersten Kraftfeld von der Platte (2,5 MB)
+	while wall_figs.size() < 2:
+		var hf = _hfig_make()
+		hf.busy = false
+		wall_figs.append(hf)
+		warm_before.append(hf.n)   # bleibt nach dem Aufräumen stehen
+	# Rumpf-Dreiecke für die Suche nach der Einschlagstelle: beim ersten Treffer gerechnet, stand das Bild kurz
+	for o in ships:
+		for h in _hull_meshes(o.node):
+			if is_instance_valid(h) and (h as MeshInstance3D).mesh != null and not hull_tri.has((h as MeshInstance3D).mesh):
+				hull_tri[(h as MeshInstance3D).mesh] = (h as MeshInstance3D).mesh.generate_triangle_mesh()
+	# Rumpf mit Ruß und mit Zielhülle, dazu die Scherbe im Schiffslack
+	if scorch_ov == null:
+		scorch_ov = _shader_mat(HULLBURN_CODE)
+	for h in _hull_meshes(ships[ships.size() - 1].node):
+		if is_instance_valid(h) and (h as MeshInstance3D).mesh != null:
+			_wt_add((h as MeshInstance3D).mesh, (h as MeshInstance3D).material_override, scorch_ov, [])
+			_wt_add((h as MeshInstance3D).mesh, (h as MeshInstance3D).material_override, _shader_mat(HULL_CODE), [])
+			_wt_add(_chip_mesh(1.0), _chip_mat((h as MeshInstance3D).get_active_material(0)), null, [])   # Blechteil, das beim Treffer herausbricht
+	# Zielzeichen der Lenkrakete
+	var im = ImmediateMesh.new()
+	im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	for v in [Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, 1, 0)]:
+		im.surface_add_vertex(v)
+	im.surface_end()
+	_wt_add(im, _shader_mat(LK_CODE), null, [])
+	# Tunnelwände mit LED-Leinwand (Neon Cruise nach dem Rennen), am echten Wandnetz
+	for k in tsty_on:
+		var cm = _shader_mat(TunSh.code(k, true))
+		for n in find_children("*", "MeshInstance3D", true, false):
+			var mn: MeshInstance3D = n
+			if mn.mesh != null and (mn.material_override == tsty_on[k].m or (mn.mesh.get_surface_count() > 0 and mn.get_active_material(0) == tsty_on[k].m)):
+				_wt_add(mn.mesh, cm, null, [])
+				break
+	for m in [post, post_r]:   # beide Bildfilter: der große springt erst beim ersten Treffer an
+		if m != null:
+			_wt_canvas(m)
+	_wt_scan([self])
+
+
+# ein Bild weiter; true = noch nicht fertig
+func _wt_step() -> bool:
+	if wt_h == null or not is_instance_valid(wt_h):
+		return false
+	wt_i += 1
+	if wt_i == 0:
+		var nw = []   # inzwischen sind auch die verzögerten Teile der Probe-Explosionen da
+		for n in get_children():
+			if not warm_before.has(n):
+				nw.append(n)
+		_wt_scan(nw)
+	var s = wt_i / 2
+	var cb: Basis = cam.global_transform.basis
+	wt_h.global_transform = Transform3D(cb, cam.global_position - cb.z * 60.0 + cb.y * 24.0)
+	if not wall_figs.is_empty() and is_instance_valid(wall_figs[0].n):   # hat ein Skelett, lässt sich nicht als Muster kopieren: steht selbst kurz im Bild
+		var hn: Node3D = wall_figs[0].n
+		hn.visible = s < WT_ST.size()
+		hn.global_transform = wt_h.global_transform * Transform3D(Basis().scaled(Vector3.ONE * 0.2), Vector3(0.0, -3.0, 0.0))
+	if s >= WT_ST.size():
+		(pip_n.cl as CanvasLayer).layer = 55
+		_pip_end()
+		return false
+	(pip_n.cam as Camera3D).global_transform = cam.global_transform
+	(pip_n.sv as SubViewport).render_target_update_mode = SubViewport.UPDATE_ONCE
+	for i in range(wt_l.size()):
+		(wt_l[i] as Light3D).visible = i < int(WT_ST[s][0])
+	wt_d.visible = bool(WT_ST[s][1])
+	return true
 
 
 # ---------------------------------------------------------------- Kill-Cam: Zeitlupe, wenn du einen Gegner erledigst – erst seitlich bis zum Treffer,
@@ -24745,6 +25108,8 @@ func _tunnel(dt: float) -> void:
 		moon.light_energy = me
 	if T.TUBE:
 		var mv = me > 0.002 and float(fx.env.moon) > 0.01
+		if wt_h != null and wt_i >= 0:
+			mv = false   # Probebilder unter dem Ladebild: wie im Rennen, ohne Mond
 		if moon.visible != mv:
 			moon.visible = mv   # in der geschlossenen Röhre ganz aus: kostet sonst je Pixel Rechenzeit, auch mit Helligkeit 0
 	_lamps_cull()
@@ -24933,6 +25298,7 @@ func _pose_all(dt: float) -> void:
 		lt.light_color = jc.lerp(Color(0.3, 0.8, 1.0) if not _noir() else jc2, clampf(s.boost, 0.0, 1.0))
 	if T.TUBE:
 		_tube_lod()
+		_pip_tick(dt)   # nach den Schiffslagen: die Drohne hinkt dem Ziel sonst ein Bild hinterher
 
 
 # tubeOut mit 16 Schiffen: was man auf die Entfernung nicht sieht, zeichnet und beleuchtet das Handy auch nicht.
@@ -24950,12 +25316,15 @@ func _tube_lod() -> void:
 	var cz = cam.global_transform.basis.z   # zeigt nach hinten
 	var near = []
 	var own_in = _ck_on()   # Helm/Cockpit: das eigene Schiff ist nicht im Bild
+	var pz = pip.get("o") if not pip.is_empty() and int(pip.st) < 3 else null   # Ziel der Raketenkamera
 	for s in ships:
 		var nd: Node3D = s.node
 		if not is_instance_valid(nd):
 			continue
 		var d = nd.global_position.distance_to(cp)
 		var own = int(s.idx) == 0
+		if pz != null and s == pz:
+			d = minf(d, nd.global_position.distance_to((pip_n.cam as Camera3D).global_position))
 		if not nd.has_meta("lodb"):
 			nd.set_meta("lodb", true)
 			if not own:
@@ -24981,7 +25350,9 @@ func _tube_lod() -> void:
 			for pj in nd.get_meta("pj"):
 				(pj[0] as Node3D).layers = 1 if jt else 0
 		# Schiffe hinter dir zählen nicht mit: ihr Licht siehst du nicht, es nähme nur denen vor dir den Platz weg
-		if nd.visible and d < LOD_LIGHT and (nd.global_position - cp).dot(cz) < 5.0:
+		if pz != null and s == pz and nd.visible:
+			_vis(nd.get_meta("light"), true)
+		elif nd.visible and d < LOD_LIGHT and (nd.global_position - cp).dot(cz) < 5.0:
 			near.append([d, nd.get_meta("light")])
 		else:
 			_vis(nd.get_meta("light"), false)
@@ -28868,6 +29239,9 @@ func _radio(who: int, kind: String, chance := 1.0) -> void:
 		return
 	if T.TUBE and tip_box != null and is_instance_valid(tip_box) and tip_box.visible:
 		return   # gleiche Stelle im Bild: Hinweis geht vor
+	if not pip.is_empty():
+		pip.rad = [who, kind]   # gleiche Stelle wie die Raketenkamera: er meldet sich, sobald sie weg ist
+		return
 	var k: String = CHARS[who][3]
 	var lines: Array = []
 	if kind == "taunt":
@@ -33820,146 +34194,650 @@ func _mmap_weapons(cv: Control, area: Rect2, r: float) -> void:
 			_mmap_lbl(cv, qd5[0] + qd5[2] * side_off + Vector2(0, fs * 0.35), "HOMING" if hm else "ROCKET", sc, fs)
 
 
-# ---------------------------------------------------------------- tubeOut: Raketenkamera als Bild im Bild (John)
-# Statt die ganze Ansicht zu übernehmen: oben in der Mitte ein Fenster mit dem Blick aus der Spitze der MEGA-Lenkrakete.
-# Du fährst selbst ganz normal weiter. Schlägt sie ein, „stirbt“ die Kamera: Bildstörung, Rauschen, „SIGNAL LOST“.
-var pip = {}
-# Störung/Rauschen, gesteuert über „lost“ (0 = klares Bild, 1 = Signal weg)
+# ---------------------------------------------------------------- Strich-Schrift wie auf einem Kampfjet-Display (John):
+# jedes Zeichen aus bis zu 14 Leuchtstrichen, leicht schräg, grün mit Schein. Je Zeichen und Größe entsteht einmal ein Netz.
+const SEG14 = {"A": "ABCEFGg", "B": "ABCDgIL", "C": "ADEF", "D": "ABCDIL", "E": "ADEFGg", "F": "AEFGg", "G": "ACDEFg", "H": "BCEFGg", "I": "ADIL",
+	"J": "BCDE", "K": "EFGJM", "L": "DEF", "M": "BCEFHJ", "N": "BCEFHM", "O": "ABCDEF", "P": "ABEFGg", "Q": "ABCDEFM", "R": "ABEFGgM", "S": "ACDFGg",
+	"T": "AIL", "U": "BCDEF", "V": "EFJK", "W": "BCEFKM", "X": "HJKM", "Y": "HJL", "Z": "ADJK", "-": "Gg", "#": "ABCDEFGgHIJKLM",
+	"0": "ABCDEF", "1": "BC", "2": "ABDEGg", "3": "ABCDg", "4": "BCFGg", "5": "ACDFGg", "6": "ACDEFGg", "7": "ABC", "8": "ABCDEFGg", "9": "ABCDFGg"}
+const SEG_XY = {"A": [0.0, 0.0, 1.0, 0.0], "B": [1.0, 0.0, 1.0, 0.5], "C": [1.0, 0.5, 1.0, 1.0], "D": [0.0, 1.0, 1.0, 1.0], "E": [0.0, 0.5, 0.0, 1.0],
+	"F": [0.0, 0.0, 0.0, 0.5], "G": [0.0, 0.5, 0.5, 0.5], "g": [0.5, 0.5, 1.0, 0.5], "H": [0.0, 0.0, 0.5, 0.5], "I": [0.5, 0.0, 0.5, 0.5],
+	"J": [1.0, 0.0, 0.5, 0.5], "K": [0.0, 1.0, 0.5, 0.5], "L": [0.5, 0.5, 0.5, 1.0], "M": [1.0, 1.0, 0.5, 0.5]}
+const SEG_W = 0.56      # Zellenbreite (Strichmitte zu Strichmitte) je Schrifthöhe
+const SEG_ADV = 0.86    # Schritt zum nächsten Zeichen je Schrifthöhe
+static var seg_ms = {}
+
+
+func _seg_mesh(ch: String, px: float) -> ArrayMesh:
+	var key = "%s%d" % [ch, int(round(px * 2.0))]
+	if seg_ms.has(key):
+		return seg_ms[key]
+	var ls: String = SEG14.get(ch, "")
+	if ls == "":
+		seg_ms[key] = null
+		return null
+	var P = PackedVector3Array()
+	var C = PackedColorArray()
+	var I = PackedInt32Array()
+	var th = px * (0.043 if px > 40.0 else 0.052)   # halbe Strichstärke
+	var kern = Color(0.72, 1.0, 0.74)
+	var hof = Color(0.12, 1.0, 0.3) if px > 24.0 else Color(0.0, 0.08, 0.03)   # kleine Schrift: dunkler Saum statt Schein, sonst auf hellen Wänden nicht lesbar
+	for hofrunde in [true, false]:   # erst der Schein, darüber die Striche
+		for q in ls:
+			var e: Array = SEG_XY[q]
+			var a = Vector2(e[0] * SEG_W, e[1]) * px
+			var b = Vector2(e[2] * SEG_W, e[3]) * px
+			a.x += (px - a.y) * 0.11
+			b.x += (px - b.y) * 0.11
+			var d = (b - a).normalized()
+			var cut = th * (3.1 if q in ["H", "J", "K", "M"] else 1.3)
+			a += d * cut
+			b -= d * cut
+			var n = Vector2(-d.y, d.x)
+			var w = px * 0.15 if hofrunde else 0.7   # Breite des Scheins bzw. der weichen Kante
+			var i0 = P.size()
+			for r in range(2):
+				var o = w * r
+				var g = th + o
+				var k = th - o * 0.414
+				for v in [a - d * o * 1.414, a + d * k + n * g, b - d * k + n * g, b + d * o * 1.414, b - d * k - n * g, a + d * k - n * g]:
+					P.append(Vector3(v.x, v.y, 0.0))
+					C.append(Color(hof, (0.34 if px > 24.0 else 0.6) * (1.0 - r)) if hofrunde else Color(kern, 1.0 - r))
+			for j in range(6):
+				var j2 = (j + 1) % 6
+				I.append_array([i0 + j, i0 + 6 + j, i0 + 6 + j2, i0 + j, i0 + 6 + j2, i0 + j2])
+			if not hofrunde:
+				I.append_array([i0, i0 + 1, i0 + 2, i0, i0 + 2, i0 + 3, i0, i0 + 3, i0 + 4, i0, i0 + 4, i0 + 5])
+	var arr = []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = P
+	arr[Mesh.ARRAY_COLOR] = C
+	arr[Mesh.ARRAY_INDEX] = I
+	var am = ArrayMesh.new()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	seg_ms[key] = am
+	return am
+
+
+func _seg_len(txt: String, h: float) -> float:
+	return h * (txt.length() * SEG_ADV - (SEG_ADV - SEG_W) + 0.11)
+
+
+# geist = dunkle, nicht leuchtende Striche dahinter (wie bei echten Anzeigen)
+func _seg_text(cv: CanvasItem, txt: String, p: Vector2, h: float, a := 1.0, geist := 0.0) -> void:
+	for i in range(txt.length()):
+		var ch = txt[i]
+		if ch == " ":
+			continue
+		var X = Transform2D(0.0, p + Vector2(h * SEG_ADV * i, 0.0))
+		if geist > 0.0:
+			cv.draw_mesh(_seg_mesh("#", h), null, X, Color(1, 1, 1, geist))
+		var m = _seg_mesh(ch, h)
+		if m != null:
+			cv.draw_mesh(m, null, X, Color(1, 1, 1, a))
+
+
+# ---------------------------------------------------------------- tubeOut: Raketenkamera als Head-up-Display (John)
+# Kein Kasten: das Bild steht wie auf die Scheibe projiziert oben in der Mitte, läuft an den Rändern aus, dazu dünne grüne
+# Striche. Ablauf: Blick aus der Spitze der MEGA-Lenkrakete → kurz vor dem Einschlag wirft sie eine kleine Drohne ab, die am
+# Ziel vorbeizieht → der Einschlag in Zeitlupe, die Drohne kreist dabei eng um das Schiff → ein Splitter erwischt sie, das
+# Bild flackert → „SIGNAL LOST“. Wird die Rakete vorher abgefangen, flackert es sofort. Du fährst die ganze Zeit weiter.
+# Die Zeitlupe ist eine eigene kleine Szene an der echten Einschlagstelle, die nur die Raketenkamera sieht (PIP_L): im
+# Rennen ist das getroffene Schiff da schon weitergeflogen, und der echte Feuerball füllt den ganzen Tunnel.
+var pip = {}      # läuft gerade: sh Rakete, st Stufe (0 Nase, 1 Drohne unterwegs, 2 Orbit, 3 Flackern, 4 Signal weg), t Zeit in der Stufe
+var pip_n = {}    # Bausteine: einmal unter dem Ladebild gebaut, danach nur ein- und ausgeblendet (jedes Mal neu bauen ruckelte)
+const PIP_L = 1 << 17     # Ebene: nur im Bild der Raketenkamera
+const PIP_NOT = 1 << 16   # Ebene: nur im Hauptbild
+const PIP_PRE = 0.9      # so lange vor dem Einschlag löst sich die Drohne (s)
+const PIP_IN = 0.42      # Zeitlupe: die Raketen gleiten die letzten Meter ans Schiff …
+const PIP_ORB = 2.5      # … und so lange kreist die Drohne insgesamt
+const PIP_R = 1.6        # Abstand der Drohne zum Ziel (m)
+const PIP_FLK = 0.55     # Bildflackern
+const PIP_LOST = 1.35    # SIGNAL LOST
 const PIP_SH = """
 shader_type canvas_item;
-uniform float lost=0.;
-uniform float tw=0.;
+uniform float lost=0.;   // 0 = klares Bild … 1 = nur noch Rauschen
+uniform float flk=0.;    // Flackern: Zeilen reißen, Bild springt, Aussetzer
+uniform float fl=0.;     // Blitz, wenn die Drohne hochgeht
+uniform float op=1.;     // Bild geht aus einem Strich auf und fällt am Ende wieder zusammen
 float hh(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
 void fragment(){
-	vec2 uv=UV;
-	float t=floor(TIME*30.);
-	float band=step(.7,hh(vec2(floor(uv.y*28.),t)))*lost;
-	uv.x+=(hh(vec2(floor(uv.y*60.),t+3.))-.5)*.25*band+(hh(vec2(t,1.))-.5)*.02*lost;
-	vec3 c=texture(TEXTURE,uv).rgb;
-	vec3 cr=vec3(texture(TEXTURE,uv+vec2(.008*lost,0.)).r,c.g,texture(TEXTURE,uv-vec2(.008*lost,0.)).b);
-	c=mix(c,cr,lost);
+	vec2 q=UV*2.-1.;
+	float oy=max(op,.012);
+	vec2 uv=vec2(UV.x,(UV.y-.5)/oy+.5);
+	float t=floor(TIME*24.);
+	float st=max(flk,lost*.45);
+	float zl=hh(vec2(floor(uv.y*22.),t));
+	float band=step(1.-.55*st,zl);
+	uv.x+=(hh(vec2(floor(uv.y*48.),t+3.))-.5)*.34*band*st;
+	uv.y+=(hh(vec2(t,5.))-.5)*.35*step(.55,hh(vec2(t,9.)))*flk;
+	uv=mix(uv,fract(uv),step(.001,st));
+	float ca=.012*st+.0015;
+	vec3 c=vec3(texture(TEXTURE,uv+vec2(ca,0.)).r,texture(TEXTURE,uv).g,texture(TEXTURE,uv-vec2(ca,0.)).b);
+	float l=dot(c,vec3(.3,.55,.15));
+	c=mix(c,l*vec3(.55,1.15,.65),.16+.5*st);                 // Hauch vom Grün der Anzeige, beim Ausfall ganz grün
 	float n=hh(floor(FRAGCOORD.xy*.5)+t*7.31);
-	c=mix(c,vec3(n),clamp(lost*1.4-.2,0.,1.));
-	c+=(n-.5)*.06;
-	c*=.92+.08*sin(uv.y*400.);
-	float v=length(UV-.5);c*=1.-v*v*.8;
-	COLOR=vec4(c,1.);
+	float rs=step(.62,hh(vec2(t,6.)))*flk;                      // einzelne Bilder nur Rauschen
+	c=mix(c,vec3(.32,1.,.45)*n*n*(.62+.5*rs),clamp(lost+flk*.6*band+rs,0.,1.));
+	c+=vec3(.4,1.,.55)*step(.955,hh(vec2(floor(uv.y*70.),t+1.)))*flk*.75;   // helle Reißzeilen
+	c*=1.-.8*flk*step(.78,hh(vec2(t,2.)));                    // Aussetzer: ganze Bilder fallen aus
+	c*=.9+.1*sin(uv.y*540.);                                  // feine Bildzeilen
+	c+=vec3(1.,.72,.38)*fl*fl*1.1;
+	c+=vec3(.35,1.,.5)*(1.-smoothstep(0.,.35,op))*1.4;        // zum Strich zusammengefallen leuchtet es grün
+	// kein Rand: das Bild läuft weich aus, dunkle Stellen lassen den Tunnel durchscheinen
+	float e=pow(pow(abs(q.x),3.2)+pow(min(abs(q.y)/oy,4.),3.2),1./3.2);
+	float m=1.-smoothstep(.66,1.,e);
+	float d=max(c.r,max(c.g,c.b));
+	float mi=1.-smoothstep(.25,.95,e);                        // zur Mitte hin deckender, damit man etwas erkennt
+	COLOR=vec4(c,m*mix(mix(.66,.9,mi),.97,smoothstep(.02,.4,d))*(1.-.22*lost));
 }"""
 
 
-func _pip_start(sh: Dictionary) -> void:
-	if int(cfg.get("mcam", 1)) != 1:
+func _pip_make() -> void:
+	if not pip_n.is_empty() and is_instance_valid(pip_n.sv):
 		return
-	_pip_end()
 	var vps = get_viewport().get_visible_rect().size
-	var w = vps.x * 0.64
+	var w = vps.x * 0.7   # etwas größer als früher, weil die Ränder ausblenden
 	var h = w * 9.0 / 16.0
 	var sv = SubViewport.new()
 	sv.size = Vector2i(512, 288)
-	sv.world_3d = get_viewport().world_3d
 	sv.msaa_3d = Viewport.MSAA_DISABLED
-	sv.render_target_update_mode = SubViewport.UPDATE_ONCE
+	sv.positional_shadow_atlas_size = 0
+	sv.gui_disable_input = true
+	sv.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	var pc = Camera3D.new()
 	pc.fov = 78.0
 	pc.near = 0.05
 	pc.far = 600.0
-	# gleiche Umgebung, nur viel weniger Leuchtschein: auf dem kleinen Bild reichte er sonst übers halbe Fenster (alles weiß)
-	var pe: Environment = (cam.environment if cam != null and cam.environment != null else wenv).duplicate()
-	pe.glow_intensity *= 0.22
-	pc.environment = pe
+	pc.cull_mask = 0xFFFFF & ~PIP_NOT
 	sv.add_child(pc)
 	add_child(sv)
+	if cam != null:
+		cam.cull_mask &= ~PIP_L
+	# Zeitlupen-Szene: Rumpf und Flammen des Ziels, Splitter, Funken, Pixel (beim K.o.), ein Feuerlicht
+	_crash_init()
+	_fx_res()
+	var sc = Node3D.new()
+	sc.visible = false
+	add_child(sc)
+	var hull = []
+	for i in range(3):
+		hull.append(MeshInstance3D.new())
+	var shd = []
+	for i in range(20):
+		var q = MeshInstance3D.new()
+		q.mesh = crash_m.shapes[i % 3]
+		q.material_override = crash_m.ember if i % 3 == 0 else crash_m.char
+		shd.append(q)
+	for q in hull + shd:
+		q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		sc.add_child(q)
+	var spk = _dmg_emitter(fxr.spark, 70, 2.0, 5.0, 16.0, 180.0, Vector3(0, -7, 0), 0.25, 0.7,
+		_ramp([[0.0, Color(9, 6, 2.5, 1)], [0.5, Color(4, 1.3, 0.25, 1)], [1.0, Color(1, 0.2, 0.05, 0)]]), null, true, Vector3(0.15, 0.1, 0.3), 1.0)
+	spk.one_shot = true
+	spk.speed_scale = 0.3
+	sc.add_child(spk)
+	var mm = MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	var bm = BoxMesh.new()
+	bm.size = Vector3(0.075, 0.075, 0.075)
+	mm.mesh = bm
+	mm.instance_count = 130
+	var pm = StandardMaterial3D.new()
+	pm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	pm.vertex_color_use_as_albedo = true
+	pm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var px = MultiMeshInstance3D.new()
+	px.multimesh = mm
+	px.material_override = pm
+	px.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	px.custom_aabb = AABB(Vector3(-9, -9, -9), Vector3(18, 18, 18))
+	sc.add_child(px)
+	var lt = OmniLight3D.new()
+	lt.light_color = Color(1.0, 0.62, 0.3)
+	lt.omni_range = 9.0
+	sc.add_child(lt)
+	# Scheinwerfer der Drohne: trifft nur das Ziel, sonst steht es schwarz vor dem Feuer
+	var key = OmniLight3D.new()
+	key.light_color = Color(0.86, 0.93, 1.0)
+	key.omni_range = 7.0
+	key.omni_attenuation = 0.6
+	key.light_energy = 8.0
+	key.light_cull_mask = PIP_L
+	sc.add_child(key)
+	_pip_lay(sc, PIP_L)
 	var cl = CanvasLayer.new()
 	cl.layer = 55
+	cl.visible = false
 	var box = Control.new()
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	box.position = Vector2((vps.x - w) * 0.5, vps.y * 0.135)
+	box.position = Vector2((vps.x - w) * 0.5, vps.y * 0.127)
 	box.size = Vector2(w, h)
-	var fr = ColorRect.new()
-	fr.color = Color(1.0, 0.25, 0.2, 0.9)
-	fr.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	fr.position = Vector2(-3, -3)
-	fr.size = Vector2(w + 6, h + 6)
-	box.add_child(fr)
 	var tr = TextureRect.new()
 	tr.texture = sv.get_texture()
 	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	tr.stretch_mode = TextureRect.STRETCH_SCALE
 	tr.size = Vector2(w, h)
 	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var sm = _shader_mat(PIP_SH)
-	tr.material = sm
+	tr.material = _shader_mat(PIP_SH)
 	box.add_child(tr)
-	var lb = Label.new()
-	lb.text = "●  MISSILE CAM"
-	lb.add_theme_font_size_override("font_size", int(h * 0.09))
-	lb.add_theme_color_override("font_color", Color(1.0, 0.3, 0.25))
-	lb.add_theme_constant_override("outline_size", 6)
-	lb.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
-	lb.position = Vector2(h * 0.05, h * 0.03)
-	box.add_child(lb)
-	var lost_l = Label.new()
-	lost_l.text = "SIGNAL LOST"
-	lost_l.visible = false
-	lost_l.add_theme_font_size_override("font_size", int(h * 0.17))
-	lost_l.add_theme_color_override("font_color", Color(1, 1, 1))
-	lost_l.add_theme_constant_override("outline_size", 10)
-	lost_l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
-	lost_l.size = Vector2(w, h)
-	lost_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lost_l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	box.add_child(lost_l)
+	var hd = Control.new()
+	hd.size = Vector2(w, h)
+	hd.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hd.draw.connect(_pip_draw.bind(hd))
+	box.add_child(hd)
 	cl.add_child(box)
 	add_child(cl)
-	box.modulate.a = 0.0
-	box.create_tween().tween_property(box, "modulate:a", 1.0, 0.2)
-	pip = {"sh": sh, "sv": sv, "cam": pc, "cl": cl, "box": box, "mat": sm, "lost": -1.0, "ll": lost_l, "pm": Vector3.ZERO, "vd": Vector3.ZERO, "t0": Time.get_ticks_msec() / 1000.0}
+	pip_n = {"sv": sv, "cam": pc, "cl": cl, "box": box, "mat": tr.material, "hd": hd, "sc": sc, "hull": hull, "shd": shd, "spk": spk, "px": px, "lt": lt, "key": key}
+
+
+func _pip_lay(n: Node, lay: int) -> void:
+	if n is VisualInstance3D:
+		(n as VisualInstance3D).layers = lay
+	for c in n.get_children():
+		_pip_lay(c, lay)
+
+
+# Trifft es gerade das Ziel der Raketenkamera? Dann bleibt der echte (tunnelfüllende) Feuerball dem Hauptbild vorbehalten
+func _pip_near(pos: Vector3) -> bool:
+	if pip.is_empty() or int(pip.st) > 2 or pip.get("o") == null:
+		return false
+	var c: Vector3 = (pip.XF as Transform3D).origin if pip.has("XF") else ((pip.o.node as Node3D).global_position if is_instance_valid(pip.o.node) else Vector3.INF)
+	return pos.distance_to(c) < 12.0
+
+
+func _pip_start(sh: Dictionary) -> void:
+	if int(cfg.get("mcam", 1)) != 1:
+		return
+	_pip_end()
+	_pip_make()
+	# gleiche Umgebung, nur viel weniger Leuchtschein: auf dem kleinen Bild reichte er sonst übers halbe Fenster (alles weiß)
+	var pe: Environment = (cam.environment if cam != null and cam.environment != null else wenv).duplicate()
+	pe.glow_intensity *= 0.22
+	(pip_n.cam as Camera3D).environment = pe
+	(pip_n.cam as Camera3D).fov = 78.0
+	(pip_n.cam as Camera3D).far = 260.0
+	for k in ["lost", "flk", "fl", "op"]:
+		(pip_n.mat as ShaderMaterial).set_shader_parameter(k, 0.0)
+	(pip_n.cl as CanvasLayer).visible = true
+	pip = {"sh": sh, "st": 0, "t": 0.0, "all": 0.0, "pm": Vector3.ZERO, "vd": Vector3.ZERO, "o": sh.get("tg"), "side": 1.0, "ph": 0.0, "gl": 0.0, "lm": 0.0}
+	hud.msg.offset_top = (pip_n.box as Control).position.y + (pip_n.box as Control).size.y + 6.0   # Treffermeldungen solange darunter
+	radio = {}   # Funkspruch und Hinweis stehen an derselben Stelle
+	if tip_box != null and is_instance_valid(tip_box):
+		tip_box.visible = false
+		tip_t = 0.0
+	# die drei Raketen für die Zeitlupe jetzt schon kopieren, dann muss beim Einschlag nichts mehr gebaut werden
+	pip.rk = []
+	for k in range(3):
+		var h = Node3D.new()
+		for c in (sh.n as Node3D).get_children():
+			if not (c is Light3D or c is AudioStreamPlayer3D):
+				var d = c.duplicate()
+				h.add_child(d)
+				if d is MeshInstance3D and (d as MeshInstance3D).mesh is CylinderMesh:
+					var fh: float = ((d as MeshInstance3D).mesh as CylinderMesh).height
+					(d as Node3D).position.y -= fh * 1.4   # Düse bleibt, wo sie ist
+					(d as Node3D).scale = Vector3(2.2, 4.0, 2.2)   # Feuerstrahl lang und hell: auf dem kleinen Bild sieht man die Rakete sonst nicht
+		h.visible = false
+		_pip_lay(h, PIP_L)
+		add_child(h)
+		pip.rk.append(h)
 
 
 func _pip_end() -> void:
-	if pip.is_empty():
-		return
-	for k in ["sv", "cl"]:
-		if pip.has(k) and is_instance_valid(pip[k]):
-			(pip[k] as Node).queue_free()
+	if not pip_n.is_empty() and is_instance_valid(pip_n.sv):
+		(pip_n.cl as CanvasLayer).visible = false
+		(pip_n.sv as SubViewport).render_target_update_mode = SubViewport.UPDATE_DISABLED
+		(pip_n.sc as Node3D).visible = false
+	if not pip.is_empty() and hud.has("msg") and is_instance_valid(hud.msg):
+		hud.msg.offset_top = 280
+	for h in pip.get("rk", []):
+		_qf(h)
+	for h in pip.get("fb", []):
+		_qf(h)
+	var rad = pip.get("rad")
 	pip = {}
+	if rad != null and state == "race":
+		_radio(rad[0], rad[1])   # der Getroffene schimpft, wenn das Bild weg ist
 
 
-func _pip_tick() -> void:
+func _pip_st(st: int) -> void:
+	pip.st = st
+	pip.t = 0.0
+	if st == 1:
+		# Drohne löst sich: sie überholt die Rakete auf der Seite, auf der neben dem Ziel mehr Platz ist
+		pip.side = -1.0 if float(pip.o.lat) > 0.0 else 1.0
+		pip.lm = float(pip.o.lat) * 0.4
+		pip.gl = 1.0
+		_snd("click", -3.0, 1.6)
+	elif st == 3:
+		pip.fl = 1.0
+		_snd("holozap", -4.0, 1.15)
+
+
+# Ort und Blick der Drohne: ein Kreis ums Ziel, in Streckenkoordinaten um die Tunnelmitte gelegt – so bleibt sie auch in
+# Kurven im Tunnel. ph 0 = hinter dem Ziel, PI = genau davor; ab = Abstand, ho = Höhe über der Fahrbahn
+func _pip_drone(cz: float, L: Vector3, ph: float, ab: float, ho: float) -> void:
+	var lm = T.TW * T.cwidth(cz) - 0.45
+	var f = T.sframe(cz - cos(ph) * ab, clampf(float(pip.lm) + sin(ph) * float(pip.side) * minf(ab, PIP_R + 0.4), -lm, lm))
+	var P: Vector3 = f.c + f.uu * ho
+	if pip.has("P0") and int(pip.st) == 1:   # weicher Übergang von der Raketenspitze in die Drohnenbahn
+		P = (pip.P0 as Vector3).lerp(P, smoothstep(0.0, 0.22, float(pip.t)))
+	if (L - P).length() < 0.05:
+		return
+	var up: Vector3 = (f.uu as Vector3).rotated((L - P).normalized(), 0.13 * float(pip.side))   # liegt in der Kurve
+	var pc: Camera3D = pip_n.cam
+	pc.global_position = P
+	pc.look_at(L, up)
+
+
+# echter Treffer: Lage des Ziels merken, Rumpf und Flammen in die Zeitlupen-Szene kopieren
+func _pip_hit(o: Dictionary) -> void:
+	var nd: Node3D = o.node
+	pip.o = o
+	(pip_n.cam as Camera3D).far = 130.0   # steht jetzt am Ort und schaut quer: weiter weg sieht man auf dem kleinen Bild nichts
+	pip.ko = bool(o.out)
+	pip.XF = nd.global_transform
+	pip.hz = float(o.z)
+	pip.hl = float(o.lat)
+	pip.lm = float(o.lat) * 0.4
+	var f = T.sframe(float(o.z), float(o.lat))
+	pip.hy = ((pip.XF as Transform3D).origin - (f.c as Vector3)).dot(f.uu)
+	var inv = nd.global_transform.affine_inverse()
+	var src = _hull_meshes(nd).slice(0, 1)
+	for pj in nd.get_meta("pj", []).slice(0, 2):
+		src.append(pj[0])
+	for i in range(3):
+		var c: MeshInstance3D = pip_n.hull[i]
+		c.visible = i < src.size() and is_instance_valid(src[i])
+		if not c.visible:
+			continue
+		var q: MeshInstance3D = src[i]
+		c.mesh = q.mesh
+		c.material_override = q.material_override
+		for j in range(q.get_surface_override_material_count()):
+			c.set_surface_override_material(j, q.get_surface_override_material(j))
+		c.set_meta("rel", inv * q.global_transform)
+	# Splitter: Startpunkt am Rumpf, Richtung vom Einschlag weg (von hinten nach vorn und zu allen Seiten)
+	pip.sd = []
+	for i in range((pip_n.shd as Array).size()):
+		var v = Vector3(randf_range(-1.0, 1.0), randf_range(-0.15, 1.0), randf_range(-0.7, 1.2)).normalized() * randf_range(1.2, 4.2)
+		pip.sd.append([Vector3(randf_range(-0.3, 0.3), randf_range(0.05, 0.25), randf_range(-0.7, 0.2)), v, Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)).normalized(), randf_range(3.0, 9.0), randf_range(0.45, 1.25)])
+		(pip_n.shd[i] as Node3D).visible = false
+	(pip_n.px as Node3D).visible = false
+	pip.pd = []
+	if pip.ko:
+		var bb: AABB = nd.get_meta("bb", AABB(Vector3(-0.4, 0, -0.75), Vector3(0.8, 0.3, 1.5)))
+		for i in range((pip_n.px as MultiMeshInstance3D).multimesh.instance_count):
+			var lp = Vector3(randf_range(bb.position.x, bb.end.x), randf_range(bb.position.y, bb.end.y), randf_range(bb.position.z, bb.end.z))
+			pip.pd.append([lp, (lp - bb.get_center()).normalized() * randf_range(0.3, 1.0) + Vector3(randf_range(-0.6, 0.6), randf_range(-0.1, 0.9), randf_range(-0.2, 0.9)), randf() * TAU, randf_range(0.7, 1.4)])
+	(pip_n.lt as OmniLight3D).light_energy = 0.0
+	(pip_n.sc as Node3D).visible = true
+	pip.ph0 = clampf(float(pip.ph), 1.2, 2.3) if float(pip.ph) > 0.0 else 2.0
+	pip.fl = 0.55
+
+
+# Zeitlupe weiterdrehen; t = Sekunden seit dem echten Treffer
+func _pip_scene(t: float) -> void:
+	var e = maxf(0.0, t - PIP_IN)          # seit dem Knall in der Zeitlupe
+	var k = 1.0 - exp(-2.4 * e)             # schießt los und wird dann immer langsamer
+	var sd = float(pip.side)
+	var z = float(pip.hz) + 0.9 * minf(t, PIP_IN) + 0.5 * k + 0.14 * e
+	var la = lerpf(float(pip.hl), float(pip.hl) * 0.4, smoothstep(0.0, 1.2, t))   # wird zur Tunnelmitte gedrückt
+	var f = T.sframe(z, la)
+	var f0 = T.sframe(float(pip.hz), float(pip.hl))
+	var B0: Basis = (pip.XF as Transform3D).basis
+	var C: Vector3 = f.c + f.uu * (float(pip.hy) + 0.42 * k)
+	# Heck hoch, Rolle und Dreher
+	var B = Basis(f.fw, sd * (1.05 * k + 0.35 * e)) * Basis(f.uu, -sd * (0.35 * k + 0.12 * e)) * Basis(f.rr, 0.38 * k) * B0
+	var zit = 0.035 * exp(-5.0 * e) if e > 0.0 else 0.0
+	C += Vector3(randf_range(-zit, zit), randf_range(-zit, zit), randf_range(-zit, zit))
+	pip.C = C
+	var pk: Camera3D = pip_n.cam
+	(pip_n.key as Node3D).global_position = pk.global_position + pk.global_transform.basis.y * 0.7 + pk.global_transform.basis.x * 0.8
+	var X = Transform3D(B, C)
+	for i in range(3):
+		var c: MeshInstance3D = pip_n.hull[i]
+		if c.mesh != null and c.has_meta("rel"):
+			c.global_transform = X * (c.get_meta("rel") as Transform3D)
+			if i > 0 and e > 0.0:
+				c.visible = false   # Triebwerke aus
+			if i == 0 and pip.ko and e > 0.1:
+				c.visible = false   # zerfällt in Pixel
+	# Raketen gleiten die letzten Meter heran
+	var rz = lerpf(-3.6, -0.8, clampf(t / PIP_IN, 0.0, 1.0))
+	for i in range(pip.rk.size()):
+		var h: Node3D = pip.rk[i]
+		h.visible = e <= 0.0
+		if h.visible:
+			var a = t * 9.0 + TAU * i / 3.0
+			h.global_transform = Transform3D(Basis(f0.rr, f0.fw, -f0.uu).scaled(Vector3.ONE * 1.7), C + f0.fw * rz + f0.rr * cos(a) * 0.16 + f0.uu * (0.18 - 0.09 * (rz + 0.75) + sin(a) * 0.16))
+	if e <= 0.0:
+		return
+	if not pip.has("fb"):
+		# Knall: Feuerball aus denselben Bildfolgen, aber in passender Größe
+		pip.fb = []
+		pip.fl = 1.0
+		var hk: Vector3 = C - f0.fw * 0.45 + f0.uu * 0.12
+		for q in [["boom0", hk, 2.6, 0.0], ["boom2", hk + f0.rr * 0.2 * sd + f0.uu * 0.2 + f0.fw * 0.2, 2.0, 0.04], ["boom1", hk + f0.fw * 0.6 - f0.rr * 0.2 * sd + f0.uu * 0.1, 1.6, 0.16]]:
+			var m = _fb_quad(q[0], q[1], 0.01)
+			m.layers = PIP_L
+			m.set_instance_shader_parameter("em", 0.9)
+			m.set_meta("p", q[1])
+			m.set_meta("s", q[2])
+			m.set_meta("t", q[3])
+			pip.fb.append(m)
+		(pip_n.spk as Node3D).global_position = hk
+		(pip_n.spk as GPUParticles3D).restart()
+		for q in pip_n.shd:
+			(q as Node3D).visible = true
+		(pip_n.px as Node3D).visible = pip.ko
+	for m in pip.fb:
+		if not is_instance_valid(m):
+			continue
+		var em = e - float(m.get_meta("t"))
+		m.visible = em > 0.0
+		m.set_instance_shader_parameter("fr", 2.6 * (1.0 - exp(-9.0 * maxf(0.0, em))) + 2.7 * maxf(0.0, em))   # springt auf, dann Zeitlupe
+		m.set_instance_shader_parameter("al", clampf(em * 14.0, 0.0, 1.0))
+		m.scale = Vector3.ONE * float(m.get_meta("s")) * (0.45 + 0.45 * (1.0 - exp(-6.0 * maxf(0.0, em))) + 0.09 * maxf(0.0, em))
+		m.global_position = (m.get_meta("p") as Vector3) + f0.uu * 0.1 * maxf(0.0, em) + f0.fw * (0.35 * k + 0.1 * e)
+	var lt: OmniLight3D = pip_n.lt
+	lt.global_position = C - f0.fw * 0.5 + f0.uu * 0.6
+	lt.light_energy = (7.0 * exp(-2.0 * e) + 1.6 * exp(-0.7 * e)) * (0.85 + 0.3 * randf())
+	# Splitter fliegen auseinander; der erste erwischt am Ende die Drohne
+	var pc: Camera3D = pip_n.cam
+	var fin = clampf((t - (PIP_ORB - 0.22)) / 0.22, 0.0, 1.0)
+	for i in range((pip_n.shd as Array).size()):
+		var s4: Array = pip.sd[i]
+		var v: Vector3 = s4[1]
+		var wv: Vector3 = f0.rr * v.x + f0.uu * v.y + f0.fw * v.z
+		var p: Vector3 = (pip.XF as Transform3D).origin + B0 * (s4[0] as Vector3) + f0.fw * 0.3 + wv * (1.0 - exp(-1.5 * e)) / 1.5
+		if i == 0 and fin > 0.0:
+			p = p.lerp(pc.global_position - pc.global_transform.basis.z * 0.12, fin * fin)
+		(pip_n.shd[i] as Node3D).global_transform = Transform3D(Basis(s4[2] as Vector3, float(s4[3]) * e).scaled(Vector3.ONE * float(s4[4])), p)
+	if pip.ko:
+		var mm: MultiMesh = (pip_n.px as MultiMeshInstance3D).multimesh
+		(pip_n.px as Node3D).global_transform = Transform3D(Basis(), C)
+		var tint = _racer_tint(int(pip.o.idx))
+		var col = Color(0.4, 0.9, 1.0) if tint.a <= 0.0 else tint
+		var kp = (1.0 - exp(-1.6 * e)) / 1.6
+		for i in range(mm.instance_count):
+			var q: Array = pip.pd[i]
+			var pp: Vector3 = B * (q[0] as Vector3) + B0 * (q[1] as Vector3) * kp * 1.5
+			mm.set_instance_transform(i, Transform3D(Basis(Vector3(1, 1, 0).normalized(), float(q[2]) + e * 2.5).scaled(Vector3.ONE * float(q[3]) * (1.0 - 0.25 * e)), pp))
+			mm.set_instance_color(i, Color(col.r * 2.2, col.g * 2.2, col.b * 2.2, 1.0 if randf() > 0.08 else 0.3))
+
+
+func _pip_tick(dt: float) -> void:
 	if pip.is_empty():
 		return
-	var now = Time.get_ticks_msec() / 1000.0
-	var sh: Dictionary = pip.sh
-	var alive = shots.has(sh) and is_instance_valid(sh.get("n"))
-	if not state in ["race", "count", "done"] or now - float(pip.t0) > 14.0:
+	if not state in ["race", "count", "done"] or not is_instance_valid(pip_n.get("sv")):
 		_pip_end()
 		return
-	if alive and float(pip.lost) < 0.0:
-		var P: Vector3 = (sh.n as Node3D).global_position
-		var f = T.sframe(float(sh.z), float(sh.lat))
-		var vd: Vector3 = f.fw * float(sh.get("dir", 1.0))
-		if (pip.pm as Vector3) != Vector3.ZERO and (P - (pip.pm as Vector3)).length() > 0.02:
-			vd = (P - (pip.pm as Vector3)).normalized()
-		var vs: Vector3 = pip.vd if (pip.vd as Vector3) != Vector3.ZERO else vd
-		vs = vs.lerp(vd, 0.35).normalized()
-		pip.vd = vs
-		pip.pm = P
-		var up: Vector3 = (f.uu - vs * f.uu.dot(vs)).normalized()
-		var pc: Camera3D = pip.cam
-		pc.global_position = P + vs * 0.45 + up * 0.08
-		pc.look_at(P + vs * 20.0, up)
-		if Engine.get_process_frames() % 2 == 0:
-			(pip.sv as SubViewport).render_target_update_mode = SubViewport.UPDATE_ONCE   # jedes zweite Bild reicht (sonst die ganze Szene doppelt)
-	elif float(pip.lost) < 0.0:
-		# eingeschlagen (oder verpufft): Kamera tot – Störung, Rauschen, SIGNAL LOST
-		pip.lost = now
-		(pip.ll as Label).visible = true
-		_snd("click", -6.0, 0.5)
-	if float(pip.lost) >= 0.0:
-		var e = now - float(pip.lost)
-		(pip.mat as ShaderMaterial).set_shader_parameter("lost", clampf(e / 0.15, 0.0, 1.0))
-		(pip.ll as Label).modulate.a = 0.6 + 0.4 * sin(e * 30.0)
-		if e > 1.1:
-			(pip.box as Control).modulate.a = clampf(1.0 - (e - 1.1) / 0.3, 0.0, 1.0)
-		if e > 1.4:
-			_pip_end()
+	pip.t = float(pip.t) + dt
+	pip.all = float(pip.all) + dt
+	pip.dt = dt
+	var t = float(pip.t)
+	var sh: Dictionary = pip.sh
+	var alive = shots.has(sh) and is_instance_valid(sh.get("n"))
+	var pc: Camera3D = pip_n.cam
+	var mat: ShaderMaterial = pip_n.mat
+	var bild = false   # neues Kamerabild nötig?
+	# getroffen (ob mit oder ohne vorher abgeworfene Drohne): ab in den Orbit
+	if int(pip.st) <= 1 and not alive:
+		if sh.has("hidx"):
+			if int(pip.st) == 0:
+				pip.side = -1.0 if float(ships[int(sh.hidx)].lat) > 0.0 else 1.0
+			_pip_hit(ships[int(sh.hidx)])
+			_pip_st(2)
+		else:
+			_pip_st(3)   # abgefangen oder verpufft: Verbindung reißt sofort ab
+		t = 0.0
+	match int(pip.st):
+		0:
+			var P: Vector3 = (sh.n as Node3D).global_position
+			var f = T.sframe(float(sh.z), float(sh.lat))
+			var vd: Vector3 = f.fw * float(sh.get("dir", 1.0))
+			if (pip.pm as Vector3) != Vector3.ZERO and (P - (pip.pm as Vector3)).length() > 0.02:
+				vd = (P - (pip.pm as Vector3)).normalized()
+			var vs: Vector3 = pip.vd if (pip.vd as Vector3) != Vector3.ZERO else vd
+			vs = vs.lerp(vd, 0.35).normalized()
+			pip.vd = vs
+			pip.pm = P
+			var up: Vector3 = (f.uu - vs * f.uu.dot(vs)).normalized()
+			pc.global_position = P + vs * 0.45 + up * 0.08
+			pc.look_at(P + vs * 20.0, up)
+			bild = true
+			var tg = sh.get("tg")
+			if tg != null and not tg.out:
+				pip.o = tg
+				var dz = fposmod(float(tg.z) - float(sh.z), T.LAP)
+				pip.dz = dz
+				var rv = maxf(8.0, float(sh.get("vs", 100.0)) - float(tg.spd))
+				if dz < 320.0 and dz / rv < PIP_PRE and float(pip.all) > 0.12:
+					pip.P0 = pc.global_position
+					pip.d0 = maxf(3.0, dz)
+					pip.tp = maxf(0.2, dz / rv)
+					_pip_st(1)
+			if float(pip.all) > 14.0:
+				_pip_end()
+				return
+		1:
+			var u = t / float(pip.tp)
+			var u1 = minf(u / 0.6, 1.0)   # erst schnell heran, dann einen Moment neben dem Schiff her, bis die Rakete kommt
+			var k = smoothstep(0.0, 1.0, u1)
+			pip.ph = 1.35 * k + 0.6 * clampf((u - 0.45) / 0.55, 0.0, 1.6)
+			pc.fov = lerpf(78.0, 58.0, k)
+			var zn: Node3D = pip.o.node
+			_pip_drone(float(pip.o.z), zn.global_position + zn.global_transform.basis.y * 0.12, float(pip.ph), lerpf(float(pip.d0), PIP_R, 1.0 - pow(1.0 - u1, 2.2)), lerpf(0.35, 0.8, k))
+			bild = true
+			if t > float(pip.tp) + 1.0 or pip.o.out:   # kommt nicht an (Ziel weg, ausgewichen): zurück in die Raketenspitze
+				pc.fov = 78.0
+				pip.erase("P0")
+				pip.gl = 1.0
+				_pip_st(0)
+		2:
+			var w = clampf(t / PIP_ORB, 0.0, 1.0)
+			_pip_scene(t)
+			var k2 = 1.0 - pow(1.0 - w, 1.35)
+			pip.ph = float(pip.ph0) + 2.65 * k2   # knapp ein halber Kreis: von der Seite vorn herum bis auf die andere Seite
+			pc.fov = 58.0
+			var hin: Vector3 = (pip.XF as Transform3D).basis.z * lerpf(0.55, 0.3, smoothstep(PIP_IN - 0.1, PIP_IN + 0.35, t))   # erst Richtung Rakete schauen, dann auf Schiff und Feuer
+			_pip_drone(float(pip.hz) + 0.7, (pip.C as Vector3) - hin, float(pip.ph), lerpf(PIP_R, PIP_R + 0.5, k2), lerpf(0.8, 1.2, k2))
+			bild = true
+			if w >= 1.0:
+				_pip_st(3)
+		3:
+			mat.set_shader_parameter("flk", clampf(t / 0.08, 0.0, 1.0))
+			mat.set_shader_parameter("lost", smoothstep(0.25, 1.0, t / PIP_FLK) * 0.85)
+			if t >= PIP_FLK:
+				_pip_st(4)
+				_snd("click", -4.0, 0.5)
+		4:
+			mat.set_shader_parameter("flk", 0.0)
+			mat.set_shader_parameter("lost", 1.0)
+			if t > PIP_LOST:
+				mat.set_shader_parameter("op", clampf(1.0 - (t - PIP_LOST) / 0.16, 0.0, 1.0))
+			if t > PIP_LOST + 0.24:
+				_pip_end()
+				return
+	if int(pip.st) < 4:
+		mat.set_shader_parameter("op", smoothstep(0.0, 0.18, float(pip.all)))
+	pip.gl = maxf(0.0, float(pip.gl) - dt / 0.16)   # kurzer Bildsprung, wenn sich die Drohne löst
+	if int(pip.st) < 3:
+		mat.set_shader_parameter("flk", float(pip.gl) * 0.7)
+	pip.fl = maxf(0.0, float(pip.get("fl", 0.0)) - dt / 0.22)
+	mat.set_shader_parameter("fl", float(pip.fl))
+	if bild and Engine.get_process_frames() % 2 == 0:
+		(pip_n.sv as SubViewport).render_target_update_mode = SubViewport.UPDATE_ONCE   # jedes zweite Bild reicht (sonst die ganze Szene doppelt)
+		# Lage des Ziels in genau diesem Bild (sonst laufen die Klammern dem Bild voraus)
+		pip.erase("q")
+		var o = pip.o
+		if int(pip.st) < 2 and o != null and is_instance_valid(o.node) and not o.out:
+			var wp: Vector3 = (o.node as Node3D).global_position + (o.node as Node3D).global_transform.basis.y * 0.12
+			if not pc.is_position_behind(wp):
+				pip.q = pc.unproject_position(wp) / Vector2(512, 288)
+				pip.qd = pc.global_position.distance_to(wp)
+	(pip_n.hd as Control).queue_redraw()
+
+
+# die grünen Striche der Anzeige
+func _pip_draw(cv: Control) -> void:
+	var W = cv.size.x
+	var H = cv.size.y
+	if pip.is_empty():
+		if warm_t >= 0.0:   # Vorwärmen: Schrift einmal zeichnen
+			_seg_text(cv, "SIGNAL LOST", Vector2(4, 4), H * 0.15, 1.0, 0.07)
+		return
+	var st = int(pip.st)
+	var t = float(pip.t)
+	var gr = Color(0.4, 1.0, 0.5)
+	var lw = maxf(1.2, H * 0.006)
+	if st == 4:
+		# erst zweimal aufflackern, dann steht die Schrift, ganz am Ende fällt das Bild zusammen
+		var an = t < PIP_LOST and not (t < 0.07 or (t > 0.14 and t < 0.21) or (t > 0.62 and t < 0.7))
+		if an:
+			var h = H * 0.15
+			_seg_text(cv, "SIGNAL LOST", Vector2((W - _seg_len("SIGNAL LOST", h)) * 0.5, (H - h) * 0.5), h, 1.0, 0.07)
+		return
+	if st == 3 or float(pip.all) < 0.12:
+		return
+	var hs = H * 0.066
+	var x0 = W * 0.13
+	var y0 = H * 0.13
+	_seg_text(cv, "MISSILE CAM" if st == 0 else "DRONE CAM", Vector2(x0 + hs * 1.25, y0), hs)
+	if fmod(float(pip.all), 0.8) < 0.5:   # Aufnahme-Punkt
+		cv.draw_circle(Vector2(x0 + hs * 0.45, y0 + hs * 0.5), hs * 0.32, Color(1.0, 0.28, 0.2, 0.95))
+	# kurze Winkel an den vier Ecken – kein Rahmen
+	var ln = PackedVector2Array()
+	var ex = W * 0.09
+	var ey = H * 0.09
+	var el = H * 0.06
+	for sx in [-1.0, 1.0]:
+		for sy in [-1.0, 1.0]:
+			var c = Vector2(W * 0.5 + sx * (W * 0.5 - ex), H * 0.5 + sy * (H * 0.5 - ey))
+			ln.append_array([c, c - Vector2(sx * el, 0.0), c, c - Vector2(0.0, sy * el)])
+	cv.draw_multiline(ln, Color(gr, 0.55), lw)
+	# Klammern ums Ziel, dazu die Entfernung
+	if pip.has("q"):
+		var q: Vector2 = (pip.q as Vector2) * Vector2(W, H)
+		var r = clampf(H * 0.8 / maxf(0.5, float(pip.qd)), H * 0.045, H * 0.3)
+		if Rect2(Vector2(W, H) * 0.08, Vector2(W, H) * 0.84).has_point(q):
+			var kl = PackedVector2Array()
+			for sx in [-1.0, 1.0]:
+				for sy in [-1.0, 1.0]:
+					var c = q + Vector2(sx * r * 1.35, sy * r)
+					kl.append_array([c, c - Vector2(sx * r * 0.45, 0.0), c, c - Vector2(0.0, sy * r * 0.45)])
+			cv.draw_multiline(kl, Color(gr, 0.95), lw * 1.15)
+	if st == 0 and pip.has("dz"):
+		var tx = "%d M" % int(float(pip.dz))
+		_seg_text(cv, tx, Vector2(W - x0 - _seg_len(tx, hs), H - y0 - hs), hs)
+	elif st >= 1:
+		# kleiner Lageplan: das Ziel in der Mitte, die Drohne kreist
+		var rc = H * 0.075
+		var m = Vector2(W - x0 - rc, H - y0 - rc)
+		cv.draw_arc(m, rc, 0.0, TAU, 28, Color(gr, 0.6), lw, true)
+		cv.draw_colored_polygon(PackedVector2Array([m + Vector2(0, -rc * 0.38), m + Vector2(rc * 0.24, rc * 0.3), m + Vector2(-rc * 0.24, rc * 0.3)]), Color(gr, 0.85))
+		var dp = m + Vector2(sin(float(pip.ph)) * float(pip.side), cos(float(pip.ph))) * rc
+		cv.draw_circle(dp, rc * 0.24, Color(0.8, 1.0, 0.82))
