@@ -14,12 +14,14 @@ static var dg_trail: Array = []
 static var dg_init = false
 static var dg_logger = null
 static var dg_cpf: FileAccess = null
+static var dg_fine = 0           # so viele App-Starts wird noch jeder Haltepunkt einzeln mitgeschrieben (nach einem Absturz)
 static var dg_report = ""        # Bericht vom letzten Absturz (leer = keiner)
 static var dg_shown = false
 static var dg_reloading = false
 static var bench_req = false   # Leistungstest: nach dem Neuladen direkt starten   # „Race again“: nach dem Neuladen direkt losfahren
 
 const T = preload("res://track.gd")
+const TunSh = preload("res://tunshader.gd")   # tubeOut: Tunnelwände, je Stil ein eigener Shader
 # Gleiter: Datei, Name, Nase zeigt im Modell nach hinten (wird umgedreht), Herkunft
 const SHIPS = [
 	["res://ships/qirex.glb", "Qirex", false, "“WipeOut – Qirex” by Nobby76, CC BY 4.0"],
@@ -513,7 +515,15 @@ func _ready() -> void:
 	if _ev("LAPDBG") != "":
 		print("LAPDBG C=", T.C, " LAP=", T.LAP, " note=", tube_note)
 	if tube_note != "":
-		get_tree().create_timer(1.2).timeout.connect(func(): _toast(tube_note))
+		get_tree().create_timer(1.2).timeout.connect(func():
+			if T.TUBE and not tube_fb:
+				if _pub():
+					return   # öffentliche Version: es gibt nur das Oval, der Name sagt niemandem etwas
+				if state in ["intro", "count", "race"]:
+					_msg(tube_note, Color(1, 1, 1))   # nur die kleine Zeile oben – die Tafel lag beim Start mitten vor der Strecke
+					msg_t = 2.0
+					return
+			_toast(tube_note))
 	if custom_on and not T.C:
 		custom_on = false
 	T.M = _moon()   # eigene Streckenführung auf dem Mond
@@ -1175,19 +1185,25 @@ func _led_tick(dt: float) -> void:
 	led_t += dt
 	led_cv.queue_redraw()
 	var tex = led_vp.get_texture()
-	for k in range(3, 42):
-		var m: ShaderMaterial = mats.get("tsty%d" % k)
-		if m != null:
-			m.set_shader_parameter("cru", chill_cru)
-			m.set_shader_parameter("led_t", tex)
+	for k in tsty_on:
+		var e: Dictionary = tsty_on[k]
+		if not e.cru:
+			e.cru = true
+			var cc = TunSh.code(k, true)
+			e.p = TunSh.params(cc)   # die LED-Wand fährt mit dir mit: braucht deine Position, auch wenn das Muster sie sonst nicht nutzt
+			(e.m as ShaderMaterial).shader = _shader_mat(cc).shader
+			(e.m as ShaderMaterial).set_shader_parameter("led_t", tex)
+		(e.m as ShaderMaterial).set_shader_parameter("cru", chill_cru)
 
 
 func _led_off() -> void:
 	chill_cru = 0.0
-	for k in range(3, 42):
-		var m: ShaderMaterial = mats.get("tsty%d" % k)
-		if m != null:
-			m.set_shader_parameter("cru", 0.0)
+	for k in tsty_on:
+		if tsty_on[k].cru:
+			tsty_on[k].cru = false
+			var cc = TunSh.code(k)
+			tsty_on[k].p = TunSh.params(cc)
+			(tsty_on[k].m as ShaderMaterial).shader = _shader_mat(cc).shader
 
 
 # Ablauf: Spiel 16 s → Ergebnis 7 s → tanzende Menge 9 s → Spiel …
@@ -2250,11 +2266,14 @@ func _ship_sounds() -> void:
 shader_type spatial;
 render_mode unshaded,cull_disabled,depth_draw_never,shadows_disabled;
 instance uniform float fill = 1.0;
+uniform float br = 1.8;
 void vertex(){MODELVIEW_MATRIX=VIEW_MATRIX*mat4(INV_VIEW_MATRIX[0],INV_VIEW_MATRIX[1],INV_VIEW_MATRIX[2],MODEL_MATRIX[3]);}
 void fragment(){
 	vec3 c=fill>.5?vec3(.3,1.,.55):(fill>.25?vec3(1.,.85,.25):vec3(1.,.3,.25));
-	ALBEDO=mix(vec3(.3),c*1.8,step(UV.x,fill));ALPHA=.85;
+	ALBEDO=mix(vec3(.3)*min(br,1.),c*br,step(UV.x,fill));ALPHA=.85;
 }""")
+		if T.TUBE:
+			bar_mat.set_shader_parameter("br", 0.55)   # im dunklen Tunnel leuchtete der Balken immer weiß – jetzt sieht man grün, gelb, rot
 	for i in range(1, ships.size()):
 		var nd: Node3D = ships[i].node
 		if nd.has_meta("eng"):
@@ -2274,6 +2293,7 @@ void fragment(){
 		bar.mesh = q
 		bar.material_override = bar_mat
 		bar.position = Vector3(0, 0.85, 0)
+		bar.visible = not T.TUBE   # erst im Rennen (_weapons) – im Menü standen sonst 15 grüne Striche in der Luft
 		bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		nd.add_child(bar)
 		nd.set_meta("bar", bar)
@@ -2670,9 +2690,125 @@ void fragment(){
 	r.material = post
 	post_rect = r
 	cl.add_child(r)
+	if T.TUBE:
+		post_r = _shader_mat(POST_R)
+
+
+# tubeOut im Rennen: der große Bildfilter kann viel, was dort fast nie läuft (Wärmebild, Neon Cruise, Bombe, EMP …).
+# Solange nichts davon an ist, übernimmt diese kleine Fassung – gleiches Bild, weniger Arbeit pro Pixel. Das Helmvisier
+# rechnet sie gleich mit (vorher eine eigene Fläche über dem ganzen Bild); unter dem dunklen Visierrand spart sie sich alles.
+var post_r: ShaderMaterial = null
+const POST_R = """
+shader_type canvas_item;
+render_mode unshaded;
+uniform sampler2D scr:hint_screen_texture,filter_linear;
+uniform float spd=0.;uniform float bst=0.;uniform float asp=.46;uniform float shp=.6;uniform float grn=.035;
+uniform float vz=0.;uniform float vbo=0.;uniform float vbr=0.;uniform float vdm=0.;   // Helmvisier: an, Boost, Beschlag, Schaden
+float h21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float hg(vec2 p){vec3 p3=fract(vec3(p.xyx)*.1031);p3+=dot(p3,p3.yzx+33.33);return fract((p3.x+p3.y)*p3.z);}
+void fragment(){
+	vec2 uv=SCREEN_UV;
+	mediump vec4 vs=vec4(0.);   // Visier: Farbe, Deckung
+	if(vz>.5){
+		vec2 q=(uv-vec2(.5,.47))*2.;
+		// abgerundetes Fenster (Superellipse), außen das dunkle Helminnere
+		vec2 qa=abs(q)/vec2(.99,.95);qa*=qa;qa*=qa;
+		float d=sqrt(sqrt(qa.x+qa.y));
+		float fr=smoothstep(.955,1.,d);
+		float rim=smoothstep(.88,.955,d)*(1.-fr);
+		// Tunnelblick: beim Boost zieht sich das Bild zusammen
+		float r=length(q*vec2(1.,.82));
+		float tv=smoothstep(.75-.42*vbo,1.25-.45*vbo,r)*(.25+.7*vbo);
+		// Spiegelungen: zwei weiche, schräge Lichtbahnen, die langsam wandern
+		float rf=smoothstep(.92,1.,sin((uv.x*1.3+uv.y*.7)*5.5+TIME*.25))*.06+smoothstep(.97,1.,sin((uv.x*.8-uv.y*1.1)*7.+1.7-TIME*.18))*.05;
+		// Atem beschlägt das Visier unten, stärker bei wenig Energie
+		float fog=uv.y>.62?smoothstep(.62,1.,uv.y)*smoothstep(.75,.15,abs(uv.x-.5))*vbr*(.75+.25*h21(floor(uv*60.))):0.;
+		float tb=smoothstep(.42,1.,abs(q.y))*.62;
+		vs.rgb=vec3(.015,.018,.03)*fr+vec3(.25,.75,1.)*rim*.5+vec3(.85,.92,1.)*(rf+fog*.6);
+		vs.a=clamp(max(max(max(fr,tv),rim*.45),tb)+rf+fog*.45,0.,1.);
+		if(vdm>0.)vs.a=max(vs.a,vdm*step(.97,h21(floor(uv*vec2(40.,80.))+floor(TIME*12.)))*smoothstep(.6,1.,d));
+	}
+	vec3 col=vec3(0.);
+	if(vs.a<.996){
+		// Geschwindigkeit: Unschärfe entlang der Fluchtlinien, Bildmitte bleibt scharf
+		vec2 cd=uv-vec2(.5,.47);float cl=length(cd*vec2(2.,1.6));float e=smoothstep(.4,.98,cl);
+		float mb=spd*e*.11+bst*smoothstep(.25,.95,cl)*.13;
+		vec2 pix=floor(uv/SCREEN_PIXEL_SIZE);
+		if(mb<.003){col=texture(scr,uv).rgb;}
+		else{
+			// 7 Proben Richtung Fluchtpunkt, pro Pixel leicht versetzt; außen rötlich, innen bläulich gewichtet → Farbsaum ohne Mehrkosten
+			float j=hg(pix)*.7;vec3 ws=vec3(0.);
+			for(int i=0;i<7;i++){float k=(float(i)+j)/7.;vec3 w=vec3(.55+k*.9,1.,1.45-k*.9);
+				col+=texture(scr,vec2(.5,.47)+cd*(1.-mb*k)).rgb*w;ws+=w;}
+			col/=ws;
+		}
+		// Speed-Linien am Bildrand
+		if(spd*e>.004){
+			float an=atan(cd.y,cd.x*asp);float lane=floor(an*90.);float hl=h21(vec2(lane,3.));
+			if(hl>1.-.035-.13*spd){
+				float fa=fract(an*90.);float thin=smoothstep(0.,.3,fa)*smoothstep(1.,.7,fa);
+				float ph=fract(length(cd*vec2(asp,1.))*1.7-TIME*(2.2+hl*2.6)*(.6+spd)+hl*7.);
+				float lw=.2+.45*spd;
+				col+=vec3(.72,.88,1.)*thin*smoothstep(.0,.06,ph)*smoothstep(lw,lw*.25,ph)*e*e*(.25+.75*spd);
+			}
+		}
+		// Kanten schärfen – nur dort, wo nichts verwischt ist
+		if(mb<.0333){
+			vec2 o=SCREEN_PIXEL_SIZE*vec2(1.,.5);
+			vec3 c0=mb<.003?col:texture(scr,uv).rgb;
+			vec3 bl=(texture(scr,uv+o).rgb+texture(scr,uv-o).rgb)*.5;
+			col+=(c0-bl)*shp*(1.-mb*30.);
+		}
+		col=max(col,vec3(0.));
+		// feines Filmkorn
+		col+=(hg(pix+floor(fract(TIME*7.3)*91.)*17.)-.5)*grn*(.5+.5*(1.-clamp(dot(col,vec3(.33)),0.,1.)));
+		// Vignette bei Tempo
+		col*=1.-spd*.25*smoothstep(.3,.9,length(cd*vec2(asp,1.))*1.4);
+	}
+	COLOR=vec4(mix(col,vs.rgb,vs.a),1.);
+}"""
+
+
+# welcher Bildfilter dran ist: die kleine Fassung, solange kein Sondereffekt läuft
+func _post_pick() -> void:
+	if post_r == null or post_rect == null:
+		return
+	var lean = int(post.get_shader_parameter("vm")) == 0 if post.get_shader_parameter("vm") != null else true
+	if state == "bench" and bool(bench.get("postf", false)):
+		lean = false   # Leistungstest: alter Bildfilter zum Vergleich
+	if lean:
+		for p in ["gl", "bo", "gs", "neo", "gold", "cdy"]:
+			var v = post.get_shader_parameter(p)
+			if v != null and absf(float(v)) > 0.0001:
+				lean = false
+				break
+	if lean:
+		var gr = post.get_shader_parameter("gr")
+		var wb = post.get_shader_parameter("wbv")
+		lean = (gr == null or float(gr) < 0.0) and (wb == null or (wb as Vector2).length() < 0.002)
+	var vis: bool = ck.has("visor") and is_instance_valid(ck.visor) and ck.get("vis_on", false) and (ck.root as CanvasItem).visible
+	if lean:
+		for p in ["spd", "bst", "asp", "shp", "grn"]:
+			var v = post.get_shader_parameter(p)
+			if v != null:
+				_sp(post_r, p, v)
+		_sp(post_r, "vz", 1.0 if vis else 0.0)
+	if vis:
+		(ck.visor as CanvasItem).visible = not lean
+		if ck.has("hud") and is_instance_valid(ck.hud):
+			# Tempo und Energie im Helm verschwanden beim Boost fast ganz hinter dem Tunnelblick – jetzt bleiben sie lesbar
+			(ck.hud as CanvasItem).modulate.a = 1.0 - 0.4 * clampf(float(post_r.get_shader_parameter("vbo")) if lean and post_r.get_shader_parameter("vbo") != null else 0.0, 0.0, 1.0)
+	var m = post_r if lean else post
+	if post_rect.material != m:
+		post_rect.material = m
 
 
 func _post_update(dt: float) -> void:
+	_post_vals(dt)
+	_post_pick()
+
+
+func _post_vals(dt: float) -> void:
 	_chill_step(rdt_g if rdt_g > 0.0 else dt)
 	if post == null:
 		return
@@ -3296,6 +3432,8 @@ func _apply_cfg() -> void:
 		wenv.set_glow_level(2, wenv.get_glow_level(2) + wenv.get_glow_level(1) * 0.5)
 		wenv.set_glow_level(1, 0.0)
 		RenderingServer.environment_glow_set_use_bicubic_upscale(false)
+	for e in tsty_on.values():
+		_sp(e.m, "sf", 1.0 if int(cfg.get("fblur", 1)) == 1 else 0.0)
 	for nm in neon_mats:
 		nm[0].emission_energy_multiplier = nm[1] * float(cfg.neon)
 	for b in lights_nodes:
@@ -3526,6 +3664,34 @@ func _tex_wall(nm: String, su: float, sv: float, flip: float) -> StandardMateria
 	return m
 
 
+# tubeOut: Metall mit Textur und dem Tunnel-Licht (tunshader.gd) – Farbe, Rauheit (Alpha), Struktur, auf Wunsch Leuchtbild
+func _tube_metal(nm: String, sc: Vector2, of: Vector2, c: Color, em: bool) -> ShaderMaterial:
+	var m = _shader_mat("""
+shader_type spatial;
+render_mode cull_disabled;
+uniform sampler2D tcr : source_color, filter_linear_mipmap, repeat_enable;
+uniform sampler2D tn : hint_normal, filter_linear_mipmap, repeat_enable;
+uniform sampler2D te : source_color, filter_linear_mipmap, repeat_enable, hint_default_black;
+uniform vec2 us=vec2(1.);uniform vec2 uo=vec2(0.);uniform vec3 col=vec3(1.);uniform float ek=0.;
+void fragment(){
+	vec2 uv=UV*us+uo;
+	vec4 t=texture(tcr,uv);
+	ALBEDO=t.rgb*col;ROUGHNESS=t.a;METALLIC=.3;
+	NORMAL_MAP=texture(tn,uv).rgb;NORMAL_MAP_DEPTH=.6;
+	EMISSION=ek>0.?texture(te,uv).rgb*ek:vec3(0.);
+}
+""" + TunSh.LIGHT)
+	m.set_shader_parameter("tcr", load("res://tex/%s_cr.png" % nm))
+	m.set_shader_parameter("tn", load("res://tex/%s_n.png" % nm))
+	if em:
+		m.set_shader_parameter("te", load("res://tex/%s_e.jpg" % nm))
+		m.set_shader_parameter("ek", 2.4 * (0.75 if _noir() else 1.0))
+	m.set_shader_parameter("us", sc)
+	m.set_shader_parameter("uo", of)
+	m.set_shader_parameter("col", Vector3(c.r, c.g, c.b))
+	return m
+
+
 # Werbetafel mit einem der vier Motive (Atlas 2x2), zur Strecke gewandt, ungespiegelt
 func _board(z: float, sd: float, k: int) -> void:
 	st_z = z
@@ -3560,10 +3726,9 @@ func _rset(p: StringName, v) -> void:
 	mats.road.set_shader_parameter(p, v)
 	if mats.has("pipe") and String(p).begins_with("q"):
 		(mats.pipe as ShaderMaterial).set_shader_parameter(p, v)   # Bebenwelle auch in der Röhre
-	if T.TUBE and String(p).begins_with("q"):
-		for k in range(3, 42):   # tubeOut: der Tunnelboden ersetzt die Fahrbahn – die Bebenwelle muss auch dort laufen
-			if mats.has("tsty%d" % k):
-				(mats["tsty%d" % k] as ShaderMaterial).set_shader_parameter(p, v)
+	if String(p).begins_with("q"):
+		for e in tsty_on.values():   # tubeOut: der Tunnelboden ersetzt die Fahrbahn – die Bebenwelle muss auch dort laufen
+			_sp(e.m, p, v)
 	if road_wet != null and (String(p).begins_with("qz") or String(p).begins_with("qs")):
 		road_wet.set_shader_parameter(p, v)
 
@@ -3680,13 +3845,22 @@ var ts_flow = 0.0
 var ts_t = 0.0
 var ts_kill = 0.0
 var ts_mood = 0.0
+var tsty_on = {}   # benutzte Tunnelstile: Stil → {"m": Material, "p": [Namen der laufenden Werte], "cru": LED-Leinwand an}
 func _tsty_tick(dt: float) -> void:
-	if not mats.has("tsty8") or ships.is_empty():
+	if ships.is_empty():
 		return
+	_pix_tick(dt)
+	_wcube_tick(dt)
+	_pip_tick()
 	var o: Dictionary = ships[0]
+	var oz = float(o.z)
+	_tun_toast(dt, oz)
+	ts_t += dt
+	ts_kill = maxf(0.0, ts_kill - dt * 1.4)
+	if tsty_on.is_empty() and basalt_mat == null and prop_mats.is_empty():
+		return
 	var sp = absf(float(o.get("spd", 0.0)))
 	var bo = clampf((float(o.get("boost", 1.0)) - 1.0) * 2.0 + (1.0 if float(o.get("turbo", 0.0)) > 0.0 else 0.0), 0.0, 1.0)
-	ts_t += dt
 	var ph = fmod(ts_t, 14.0)
 	var rate = 0.0
 	if state == "race":
@@ -3697,71 +3871,40 @@ func _tsty_tick(dt: float) -> void:
 		elif bo > 0.3:
 			rate = -sp * 0.8 * bo
 	ts_flow += rate * dt
-	ts_kill = maxf(0.0, ts_kill - dt * 1.4)
+	# Platz, Nähe des nächsten Verfolgers, Luft nach vorn (für die Rückmelde-Tunnel)
 	var place = 1
-	var near = 0.0
-	for o2 in ships:
-		if o2 != o and not o2.out:
-			if float(o2.z) > float(o.z):
-				place += 1
-			if absf(float(o2.z) - float(o.z)) < 10.0:
-				near = 1.0
-	var moodv = clampf(float(place - 1) / maxf(1.0, float(ships.size() - 1)) * 0.7 + near * 0.4, 0.0, 1.0)
-	ts_mood = lerpf(ts_mood, moodv, 1.0 - exp(-dt * 1.5))
-	# Takt: eigener Song mit bekanntem Tempo → genau im Beat, sonst 125 Schläge pro Minute
-	var gl: Array = cfg.get("osongl", [])
-	var bpm = float(gl[0]) if gl.size() > 0 and float(gl[0]) > 40.0 else 125.0
-	var mpos = music_p.get_playback_position() if music_p != null and music_p.playing else ts_t
-	var beatv = fposmod((mpos - (float(gl[1]) if gl.size() > 1 else 0.0)) * bpm / 60.0, 1.0)
-	# Verfolger-Nähe und Luft nach vorn (für die Rückmelde-Tunnel)
 	var bgap = 99.0
 	var fgap = 99.0
-	for o3 in ships:
-		if o3 != o and not o3.out:
-			var dz3 = float(o3.z) - float(o.z)
-			if dz3 < 0.0:
-				bgap = minf(bgap, -dz3)
+	for o2 in ships:
+		if o2 != o and not o2.out:
+			var dz2 = float(o2.z) - oz
+			if dz2 > 0.0:
+				place += 1
+				fgap = minf(fgap, dz2)
 			else:
-				fgap = minf(fgap, dz3)
-	var chasev = clampf(1.0 - bgap / 30.0, 0.0, 1.0)
-	var gapv = clampf(fgap / 60.0, 0.0, 1.0)
-	var tlv = float(cfg.neon) / 0.8   # Neon-Regler: 80 % = wie gebaut
-	_pix_tick(dt)
-	_wcube_tick(dt)
-	_pip_tick()
-	_tun_toast(dt, float(o.z))
-	if basalt_mat != null:
-		basalt_mat.set_shader_parameter("tl", tlv)
-	for k2 in range(3, 42):
-		var m2: ShaderMaterial = mats.get("tsty%d" % k2)
-		if m2 != null:
-			m2.set_shader_parameter("tl", tlv)
-	for pm in prop_mats.values():
-		(pm as ShaderMaterial).set_shader_parameter("tl", tlv)
-		(pm as ShaderMaterial).set_shader_parameter("boost", bo)
-		(pm as ShaderMaterial).set_shader_parameter("kill", ts_kill)
-		(pm as ShaderMaterial).set_shader_parameter("pz", fposmod(float(o.z) - 20.0, T.LAP) + 20.0)
-	if basalt_mat != null:
-		basalt_mat.set_shader_parameter("boost", bo)
-		basalt_mat.set_shader_parameter("kill", ts_kill)
-		basalt_mat.set_shader_parameter("pz", fposmod(float(o.z) - 20.0, T.LAP) + 20.0)
-	for k in range(8, 41):
-		var m: ShaderMaterial = mats.get("tsty%d" % k)
-		if m == null:
-			continue
-		m.set_shader_parameter("spd", sp)
-		m.set_shader_parameter("flow", ts_flow)
-		m.set_shader_parameter("boost", bo)
-		m.set_shader_parameter("kill", ts_kill)
-		m.set_shader_parameter("pz", fposmod(float(o.z) - 20.0, T.LAP) + 20.0)
-		if k >= 20:
-			m.set_shader_parameter("mood", ts_mood)
-			m.set_shader_parameter("beat", beatv)
-			m.set_shader_parameter("plat", clampf(float(o.lat) / maxf(1.0, T.lim(float(o.z))), -1.0, 1.0))
-			m.set_shader_parameter("pcol", Vector3(0.2, 0.9, 1.0))
-			m.set_shader_parameter("place", float(place))
-			m.set_shader_parameter("chase", chasev)
-			m.set_shader_parameter("gapf", gapv)
+				bgap = minf(bgap, -dz2)
+	var near = 1.0 if minf(bgap, fgap) < 10.0 else 0.0
+	var moodv = clampf(float(place - 1) / maxf(1.0, float(ships.size() - 1)) * 0.7 + near * 0.4, 0.0, 1.0)
+	ts_mood = lerpf(ts_mood, moodv, 1.0 - exp(-dt * 1.5))
+	var vals = {"tl": float(cfg.neon) / 0.8, "boost": bo, "kill": ts_kill, "pz": fposmod(oz - 20.0, T.LAP) + 20.0,   # Neon-Regler: 80 % = wie gebaut
+		"spd": sp, "flow": ts_flow, "mood": ts_mood, "place": float(place), "chase": clampf(1.0 - bgap / 30.0, 0.0, 1.0), "gapf": clampf(fgap / 60.0, 0.0, 1.0)}
+	for e in tsty_on.values():
+		var m: ShaderMaterial = e.m
+		_sp(m, "tl", vals.tl)
+		for p in e.p:
+			if p == "beat":
+				# Takt: eigener Song mit bekanntem Tempo → genau im Beat, sonst 125 Schläge pro Minute
+				var gl: Array = cfg.get("osongl", [])
+				var bpm = float(gl[0]) if gl.size() > 0 and float(gl[0]) > 40.0 else 125.0
+				var mpos = music_p.get_playback_position() if music_p != null and music_p.playing else ts_t
+				m.set_shader_parameter("beat", fposmod((mpos - (float(gl[1]) if gl.size() > 1 else 0.0)) * bpm / 60.0, 1.0))
+			elif p == "plat":
+				m.set_shader_parameter("plat", clampf(float(o.lat) / maxf(1.0, T.lim(oz)), -1.0, 1.0))
+			else:
+				_sp(m, p, vals[p])
+	for pm in prop_mats.values() + ([basalt_mat] if basalt_mat != null else []):
+		for p in ["tl", "boost", "kill", "pz"]:
+			_sp(pm, p, vals[p])
 
 
 # Abschuss im Themen-Tunnel: Wand blitzt rot auf, und im Datenstrom läuft der Name des Ausgeschalteten über die Wand
@@ -3799,598 +3942,6 @@ func _tfloor(z: float) -> int:
 		if tu.size() > 2 and int(tu[2]) >= 3 and z >= float(tu[0]) and z <= float(tu[1]):
 			return int(tu[2])
 	return -1
-
-
-const TSTY_SH = """
-shader_type spatial;
-render_mode cull_disabled;
-uniform int sty = 3;
-// vom Spiel jedes Bild gesetzt: Tempo (m/s), Musterversatz (Datenstrom), Boost 0..1, Abschuss-Blitz 0..1, Spieler-z
-uniform float spd = 0.;uniform float flow = 0.;uniform float boost = 0.;uniform float kill = 0.;uniform float pz = 0.;
-// Stimmung (0 ruhig/vorn … 1 eng/hinten), Takt-Phase der Musik 0..1, Spieler-Querlage (-1..1), Spielerfarbe
-uniform float mood = 0.;uniform float beat = 0.;uniform float plat = 0.;uniform vec3 pcol = vec3(.2,.9,1.);
-// Platz im Rennen, Nähe des nächsten Verfolgers (0 weit … 1 dicht dran), Abstand zum Vordermann (0 dicht … 1 weit)
-uniform float place = 1.;uniform float chase = 0.;uniform float gapf = 1.;
-// Neon Cruise: Wände werden zur LED-Leinwand (Bild aus dem Spiel, grob gerastert)
-uniform float cru = 0.;uniform sampler2D led_t : filter_nearest;
-uniform float tl = 1.;   // Tunnel-Licht (Neon-Regler in den Einstellungen)
-// Bebenwelle wie auf der Fahrbahn – nur der Tunnelboden (UV.y > 1.5) hebt sich und glüht
-uniform float qz=-1000.;uniform float qs=0.;uniform float qz2=-1000.;uniform float qs2=0.;uniform vec3 qc=vec3(1.,.42,.08);uniform float qg=1.;uniform float cq=0.;
-float qw(float d,float s){return s*(1.6*exp(-pow(abs(d/2.6),2.))-.5*exp(-pow(abs((d+6.)/2.6),2.))+.22*exp(-pow(abs((d+12.)/2.4),2.)));}
-float quake(float z){return qw(z-qz,qs)+qw(qz2-z,qs2);}
-varying vec3 wp;
-varying float qh;
-void vertex(){wp=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;qh=0.;if(UV.y>1.5){float wz=cq>.5?UV2.x:wp.z;qh=quake(wz);VERTEX+=NORMAL*qh;}
-	else if(sty==22){float zz=abs(UV.x);VERTEX+=NORMAL*(.35+.45*boost)*(.5+.5*sin(TIME*2.2-zz*.08))*smoothstep(.95,.6,UV.y);}
-	else if(sty==37){float zz=abs(UV.x);float b=sin(3.14159*fract(zz/3.));VERTEX+=NORMAL*.34*pow(b,.6)*smoothstep(.97,.75,UV.y);}}
-// 7-Segment-Ziffer (für die Platzanzeige an der Wand): p in 0..1 × 0..1
-float seg7(int dg,vec2 p){
-	int m=0;
-	if(dg==0)m=119;else if(dg==1)m=36;else if(dg==2)m=93;else if(dg==3)m=109;else if(dg==4)m=46;
-	else if(dg==5)m=107;else if(dg==6)m=123;else if(dg==7)m=37;else if(dg==8)m=127;else m=111;
-	float r=0.;float w=.14;
-	if((m&1)!=0)r=max(r,step(abs(p.y-.92),w*.5)*step(abs(p.x-.5),.32));
-	if((m&2)!=0)r=max(r,step(abs(p.x-.12),w*.5)*step(abs(p.y-.72),.2));
-	if((m&4)!=0)r=max(r,step(abs(p.x-.88),w*.5)*step(abs(p.y-.72),.2));
-	if((m&8)!=0)r=max(r,step(abs(p.y-.5),w*.5)*step(abs(p.x-.5),.32));
-	if((m&16)!=0)r=max(r,step(abs(p.x-.12),w*.5)*step(abs(p.y-.28),.2));
-	if((m&32)!=0)r=max(r,step(abs(p.x-.88),w*.5)*step(abs(p.y-.28),.2));
-	if((m&64)!=0)r=max(r,step(abs(p.y-.08),w*.5)*step(abs(p.x-.5),.32));
-	return r;
-}
-// LED-Punkt wie bei LED 1: weiche runde Diode im Raster
-float led(vec2 p,float cell){vec2 g=fract(p/cell)-.5;return 1.-smoothstep(.18,.27,length(g));}
-float h2(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
-float glyph(vec2 c,vec2 f){vec2 g=floor(f*vec2(3.,4.));return step(.45,h2(c*7.31+g));}
-float sdSeg(vec2 p,vec2 a,vec2 b){vec2 pa=p-a,ba=b-a;float h=clamp(dot(pa,ba)/dot(ba,ba),0.,1.);return length(pa-ba*h);}
-// Daumenkino: Strichfigur/Ball als Einzelbild f (0..11); Abstand zur nächsten Linie
-float flick(vec2 p,int an,float f){
-	float ph=f/12.*6.2832;float d=1e3;
-	if(an==0){
-		float bob=.05*abs(sin(ph));
-		vec2 hip=vec2(0.,-.1+bob);vec2 nk=hip+vec2(.1,.5);
-		d=min(d,sdSeg(p,hip,nk));d=min(d,abs(length(p-(nk+vec2(.06,.17)))-.12));
-		for(int i=0;i<2;i++){float sg=i==0?1.:-1.;float a=sg*.75*sin(ph);
-			vec2 kn=hip+vec2(sin(a),-cos(a))*.32;float a2=a-.5-.5*sg*cos(ph);vec2 ft=kn+vec2(sin(a2),-cos(a2))*.3;
-			d=min(d,sdSeg(p,hip,kn));d=min(d,sdSeg(p,kn,ft));
-			float b=-sg*.85*sin(ph);vec2 el=nk+vec2(sin(b),-cos(b))*.25;vec2 hd=el+vec2(sin(b+1.2),-cos(b+1.2))*.2;
-			d=min(d,sdSeg(p,nk,el));d=min(d,sdSeg(p,el,hd));}
-	}else if(an==1){
-		float hgt=abs(sin(ph*.5));float y=-.62+hgt*1.1;
-		float sq=1.+.45*(1.-smoothstep(0.,.2,hgt));
-		vec2 q=(p-vec2(0.,y))*vec2(1./sq,sq);d=abs(length(q)-.2);
-		d=min(d,abs(p.y+.84));
-	}else{
-		float o=.5+.5*sin(ph);vec2 hip=vec2(0.,-.15);vec2 nk=vec2(0.,.35);
-		d=min(d,sdSeg(p,hip,nk));d=min(d,abs(length(p-vec2(0.,.52))-.13));
-		for(int i=0;i<2;i++){float sg=i==0?1.:-1.;
-			d=min(d,sdSeg(p,hip,hip+vec2(sg*(.08+.3*o),-.6)));
-			d=min(d,sdSeg(p,nk,nk+vec2(sg*(.25+.15*o),-.2+.75*o)));}
-	}
-	return d;
-}
-float vn(vec2 p){vec2 i=floor(p);vec2 f=fract(p);f=f*f*(3.-2.*f);
-	return mix(mix(h2(i),h2(i+vec2(1.,0.)),f.x),mix(h2(i+vec2(0.,1.)),h2(i+vec2(1.,1.)),f.x),f.y);}
-float fbm(vec2 p){return vn(p)*.55+vn(p*2.1)*.28+vn(p*4.3)*.17;}
-float ln(float d,float w){float f=fwidth(d)+.0005;return 1.-smoothstep(w,w+f*1.5,d);}
-vec4 hexc(vec2 uv){vec2 r=vec2(1.,1.732);vec2 h=r*.5;vec2 a=mod(uv,r)-h;vec2 b=mod(uv-h,r)-h;vec2 g=dot(a,a)<dot(b,b)?a:b;return vec4(g,uv-g);}
-float hexd(vec2 p){p=abs(p);return max(dot(p,normalize(vec2(1.,1.732))),p.x);}
-void fragment(){
-	float z=abs(UV.x);float v=UV.y;float s=v*9.;
-	vec3 alb=vec3(.05);vec3 em=vec3(0.);float rg=.6;float mt=0.;
-	if(v>1.5){
-		// Boden gehört zum Tunnel (John): Grundfläche in der Tunnelfarbe, feste Querfugen alle 4 m und Spurlinien
-		// bleiben stur stehen – daran sieht man das Tempo, egal was die Wände machen
-		float lt=v-2.;
-		vec3 ac=vec3(.2,1.,.9);
-		if(sty==3)ac=vec3(.1);else if(sty==5)ac=vec3(1.,.75,.1);else if(sty==6)ac=vec3(1.,.5,.12);else if(sty==7||sty==13)ac=vec3(.85,.3,1.);
-		else if(sty==8)ac=vec3(.7,.3,1.);else if(sty==9)ac=vec3(.5,.7,1.);else if(sty==10)ac=vec3(.9);else if(sty==11)ac=vec3(.1,.9,1.);
-		else if(sty==12)ac=vec3(1.,.15,.2);else if(sty==14)ac=vec3(1.,.75,.25);
-		else if(sty==15)ac=vec3(.95);else if(sty==16)ac=vec3(.6,.9,1.);else if(sty==17)ac=vec3(.3,1.,.6);
-		else if(sty==18)ac=vec3(1.,.45,.15);else if(sty==19)ac=vec3(.35,.5,1.);
-		else if(sty==20)ac=mix(vec3(.2,1.,.5),vec3(1.,.15,.1),mood);else if(sty==21)ac=vec3(.1,.9,1.);
-		else if(sty==22)ac=vec3(.6,.4,1.);else if(sty==23)ac=vec3(1.,.2,.35);else if(sty==24)ac=pcol;
-		else if(sty==25)ac=mix(vec3(.2,1.,.5),vec3(1.,.15,.1),mood);else if(sty==26)ac=vec3(1.,.8,.2);
-		else if(sty==27)ac=vec3(.7,.4,1.);else if(sty==28)ac=mix(vec3(.2,1.,.5),vec3(1.,.15,.1),chase);
-		else if(sty==29)ac=vec3(1.,.9,.55);else if(sty==30)ac=vec3(1.,.08,.02);else if(sty==31)ac=.6+.4*cos(6.2832*(z*.01+vec3(0.,.33,.67)));
-		else if(sty==32)ac=vec3(1.,.78,.35);else if(sty==33)ac=vec3(1.,.35,.06);
-		else if(sty==34)ac=vec3(1.,.85,.1);else if(sty==35)ac=vec3(1.,.2,.8);else if(sty==36)ac=vec3(1.,.05,.05);
-		else if(sty==37)ac=vec3(.15,.85,1.);else if(sty==38)ac=vec3(1.,.1,.12);else if(sty==39)ac=vec3(1.,.55,.2);
-		else if(sty==40)ac=vec3(.3,.9,1.);else if(sty==41)ac=vec3(1.);
-		alb=(sty==3)?vec3(.8,.81,.83):vec3(.025,.027,.035);rg=.35;mt=.4;
-		float bar=ln(abs(fract(z/4.)-.5)*4.,.06);
-		float lane=max(ln(abs(abs(lt)-.5),.012),ln(abs(abs(lt)-.97),.02));
-		float chev=0.;
-		if(sty==8||sty==9||sty==12){float cz=fract(z/8.)*8.;chev=ln(abs(cz-4.-abs(lt)*3.),.12)*step(abs(lt),.35);}
-		float k=max(bar,max(lane,chev));
-		if(sty==41){
-			// Noir (John): Boden schwarz, nur alle 16 m ein weißer Punkt in der Mitte und versetzt zwei an den Seiten
-			float fz=(fract(z/16.)-.5)*16.;float fz2=(fract((z+8.)/16.)-.5)*16.;
-			float c1=ln(length(vec2(fz,lt*2.4)),.42);
-			float c2=ln(length(vec2(fz2,(abs(lt)-.72)*2.4)),.3);
-			k=max(c1,c2);
-		}
-		if(sty==3){alb=mix(alb,vec3(.02),k);em=vec3(.12)*(1.-k);}
-		else if(sty==41){alb=vec3(.004);rg=.25;em=vec3(1.)*k*(1.6+boost*1.2);}
-		else{em=ac*k*(1.1+boost*1.5)+ac*.04;}
-		if(sty==13){float g=max(ln(abs(fract(z/2.)-.5)*2.,.03),ln(abs(fract(lt*4.)-.5)/4.,.006));em=max(em,vec3(1.,.2,.8)*g*1.4);}
-		if(sty==14){float tr=ln(abs(fract(lt*3.+.5)-.5)/3.,.008)*step(.6,h2(vec2(floor(lt*3.+.5),floor(z/6.))));
-			float pl=exp(-pow(fract((z-TIME*40.)/30.)*30.,2.)/8.);em=max(em,ac*tr*(.4+3.*pl));}
-		em+=vec3(1.,.1,.1)*kill*.6;
-		em+=qc*qg*clamp(abs(qh)*1.6,0.,3.);   // Bebenkamm glüht
-	}else if(sty==8){
-		// Datenstrom: Zeichenkolonnen in Lila (John: Grün gefiel nicht); das Muster liegt auf zz = z - flow (das Spiel lässt es mal stehen, mal mitfahren)
-		float zz=z-flow;
-		vec2 cs=vec2(.42,.55);vec2 c=floor(vec2(s,zz)/cs);vec2 f=fract(vec2(s,zz)/cs);
-		float col=h2(vec2(c.x,7.));
-		float head=fract(col*3.7-zz*(.02+col*.03)-TIME*(.25+col*.5));
-		float tr=pow(head,6.);
-		float gl=glyph(c+floor(TIME*(2.+col*6.)*step(.85,h2(c))),f)*step(.08,f.x)*step(.08,f.y)*step(f.x,.92)*step(f.y,.92);
-		alb=vec3(.015,.008,.02);rg=.4;
-		em=vec3(.7,.25,1.)*gl*(.12+1.6*tr)*(1.+1.5*boost)+vec3(.95,.85,1.)*gl*step(.985,head)*2.;
-		em+=vec3(.45,.15,.7)*ln(abs(fract(z/8.)-.5)*8.,.03)*.8;   // feste Fugen fürs Tempo
-		em=mix(em,vec3(1.,.15,.1)*max(gl,.2)*1.8,kill*.7);
-	}else if(sty==9){
-		// Hyperraum: Lichtstreifen, die mit dem Tempo länger werden
-		float lnI=floor(s/.22);float r=h2(vec2(lnI,3.));
-		float L=2.+spd*.12+boost*25.;float per=18.+r*30.;
-		float zz=fract((z+r*100.)/per)*per;
-		float st=step(zz,L)*smoothstep(0.,L,zz);
-		float w=ln(abs(fract(s/.22)-.5)*.22,.018);
-		// John: normal ruhig (wenige, farbige Streifen), erst bei Turbo/Boost das volle weiße Feuerwerk
-		float on=mix(step(.72,r),1.,smoothstep(.15,.7,boost));
-		vec3 calm=mix(vec3(.35,.45,1.),vec3(.7,.35,1.),r);
-		alb=vec3(.005,.006,.012);rg=.3;
-		em=mix(calm*.75,mix(vec3(.5,.7,1.),vec3(1.),r)*2.,smoothstep(.1,.8,boost))*st*w*on*(1.+boost)+vec3(.05,.08,.2)*.15;
-		em+=vec3(.3,.45,1.)*ln(abs(fract(z/10.)-.5)*10.,.02)*.5;
-	}else if(sty==10){
-		// Dunkel mit aufblitzenden Zeichen
-		vec2 cs=vec2(.5,.7);vec2 c=floor(vec2(s,z)/cs);vec2 f=fract(vec2(s,z)/cs);
-		float t=floor(TIME*7.+h2(c)*13.);
-		float on=step(.988,h2(c+t*.37));
-		float gl=glyph(c+t,f)*step(.1,f.x)*step(.1,f.y)*step(f.x,.9)*step(f.y,.9);
-		alb=vec3(.008);rg=.8;
-		em=vec3(1.)*gl*on*2.5+vec3(.06)*ln(abs(fract(z/6.)-.5)*6.,.02);
-	}else if(sty==11){
-		// LED-Matrix: Punktraster, über das Lichtwellen und Streifen wandern
-		vec2 g=fract(vec2(s,z)/.25)-.5;float dot0=1.-smoothstep(.18,.26,length(g));
-		vec2 c=floor(vec2(s,z)/.25);
-		float w1=exp(-pow(fract((z-TIME*55.)/70.)*70.-6.,2.)/10.);
-		float w2=exp(-pow(fract((s*6.+z*.4+TIME*9.)/40.)*40.-3.,2.)/3.);
-		float top=step(v,.18)*exp(-pow(fract((z+TIME*30.)/25.)*25.-2.,2.)/6.);
-		float lv=.05+1.6*w1+1.1*w2+2.*top+.6*step(.993,h2(c+floor(TIME*5.)));
-		alb=vec3(.01);rg=.5;
-		em=mix(vec3(.1,.9,1.),vec3(1.,.25,.8),step(.5,fract(z/90.)))*dot0*lv*(1.+boost);
-	}else if(sty==12){
-		// Scanner: ein roter Laserring läuft vor dir durch die Röhre und macht das Gitter kurz sichtbar
-		float zr=pz+45.-fract(TIME*.7)*70.;
-		float d=abs(z-zr);
-		float ringL=exp(-d*d*3.);
-		float reveal=exp(-d/6.);
-		float g=max(ln(abs(fract(z/1.5)-.5)*1.5,.025),ln(abs(fract(s/1.)-.5),.025));
-		alb=vec3(.012);rg=.4;mt=.6;
-		em=vec3(1.,.1,.15)*ringL*4.+vec3(.2,.9,1.)*g*reveal*1.4+vec3(.08,.3,.4)*g*.06;
-	}else if(sty==13){
-		// Synthwave-Röhre: Farbverlauf Magenta → Violett, feines Neon-Raster, Sonnenstreifen an der Decke
-		vec3 a=mix(vec3(.5,.05,.4),vec3(.05,.02,.15),v);
-		float g=max(ln(abs(fract(z/3.)-.5)*3.,.03),ln(abs(fract(s/1.2)-.5)*1.2,.02));
-		float sun=step(v,.25)*step(.5,fract(v*24.))*(1.-v*3.);
-		alb=a*.25;rg=.3;
-		em=a*.35+vec3(.1,.9,1.)*g*.9+vec3(1.,.55,.2)*sun*.8;
-	}else if(sty==14){
-		// Platine: Leiterbahnen längs und quer, Lichtimpulse rasen nach vorn
-		float tx=floor(s/.6);float r=h2(vec2(tx,1.));
-		float tr=ln(abs(fract(s/.6)-.5)*.6,.03)*step(.35,r);
-		float seg=floor(z/(6.+r*10.));float jog=step(.7,h2(vec2(tx,seg)))*ln(abs(fract(z/(6.+r*10.))-.02)*(6.+r*10.),.03)*step(abs(fract(s/.6)-.5),.5);
-		float pad=1.-smoothstep(.06,.1,length(vec2(fract(s/.6)-.5,fract(z/3.)-.5)*vec2(.6,3.)));
-		float pl=exp(-pow(fract((z-TIME*(50.+r*40.)+r*200.)/(40.+r*30.))*(40.+r*30.),2.)/12.);
-		alb=vec3(.01,.03,.04);rg=.5;mt=.3;
-		em=vec3(1.,.72,.25)*(tr+jog)*(.18+3.*pl)*(1.+boost)+vec3(.2,.9,.8)*pad*step(.5,r)*.5;
-	}else if(sty==20){
-		// Lebendiger Tunnel: LED-Haut, die auf das Rennen reagiert – ruhig grün, wenn du vorn bist, unruhig rot,
-		// wenn es eng wird; ein Auge an der Decke folgt dir mit dem Blick; bei Abschuss zuckt alles
-		float d=led(vec2(s,z),.25);
-		float jit=kill*sin(TIME*60.)*.5;
-		float calm=.5+.5*sin(TIME*(1.2+mood*5.)-z*.05+jit);
-		float flick=step(.97-mood*.12,h2(floor(vec2(s,z)/.25)+floor(TIME*(4.+mood*14.))));
-		vec3 col=mix(vec3(.15,1.,.45),vec3(1.,.12,.08),mood);
-		float ez=floor((z+30.)/60.)*60.;   // alle 60 m ein Auge
-		vec2 ep=vec2(s-4.5,(z-ez)*.18);
-		float er=length(ep);
-		vec2 pp=vec2(plat*.9,clamp((pz-ez)*.04,-1.,1.));
-		float pupil=1.-smoothstep(.55,.7,length(ep-pp));
-		float iris=(1.-smoothstep(1.3,1.45,length(ep-pp*.6)))*(1.-pupil);
-		float eyem=step(er,2.35)*step(.5,1.-step(.93,fract(TIME*.3)));
-		alb=vec3(.006);rg=.5;
-		em=col*d*(.08+.9*calm*.4+flick*1.4)*(1.+kill*3.);
-		em=mix(em,d*(vec3(1.)*.9*(1.-iris-pupil)+col*2.2*iris),eyem*step(abs(s-4.5),2.5));
-	}else if(sty==21){
-		// Fake-3D: LED-Würfel scheinen aus der Wand zu ragen (Seitenflächen je nach Blickrichtung, wie 3D-Leinwände)
-		vec2 c=floor(vec2(s,z)/1.6);vec2 f=fract(vec2(s,z)/1.6);
-		float on=step(.55,h2(c));
-		float hgt=.25+.55*h2(c+3.1);
-		float dz=(c.y*1.6+.8)-pz;float ds=(c.x*1.6+.8)-6.5;
-		vec2 o=vec2(-clamp(ds*.06,-.4,.4),-clamp(dz*.025,-.45,.45))*hgt;
-		vec2 fr=f-.5;
-		float front=step(max(abs(fr.x-o.x),abs(fr.y-o.y)),.3);
-		float sidev=0.;
-		for(int i=1;i<6;i++){float t=float(i)/6.;sidev=max(sidev,step(max(abs(fr.x-o.x*t),abs(fr.y-o.y*t)),.3));}
-		float side=sidev*(1.-front);
-		float d=led(vec2(s,z),.2);
-		vec3 ca=mix(vec3(.1,.9,1.),vec3(1.,.25,.8),step(.5,h2(c+7.)));
-		alb=vec3(.006);rg=.5;
-		em=on*(ca*front*1.5+ca*side*.35)*d+(1.-on)*vec3(.04,.12,.16)*d+ca*on*front*boost;
-	}else if(sty==22){
-		// Atmender Tunnel: die Röhre zieht sich zusammen und weitet sich wieder (Wände bewegen sich wirklich),
-		// LEDs leuchten im Atemrhythmus; auf Boost wird sie enger
-		float br=.5+.5*sin(TIME*2.2-z*.08);
-		float d=led(vec2(s,z),.24);
-		float rings=ln(abs(fract((z-TIME*6.)/4.)-.5)*4.,.08);
-		alb=vec3(.008);rg=.45;
-		em=mix(vec3(.4,.3,1.),vec3(.1,.9,1.),br)*d*(.12+1.2*br*br)+vec3(.6,.5,1.)*rings*d*.8;
-	}else if(sty==23){
-		// Herzschlag: im Takt der Musik schießt ein Lichtpuls von vorne nach hinten über alle LEDs
-		float d=led(vec2(s,z),.25);
-		float zp=pz+70.-beat*110.;
-		float hp=exp(-pow((z-zp)/3.,2.))+.5*exp(-pow((z-zp-14.)/2.5,2.));
-		float base=.06+.05*sin(z*.3);
-		alb=vec3(.006);rg=.5;
-		em=vec3(1.,.18,.32)*d*(base+2.6*hp)*(1.+boost)+vec3(1.,.6,.7)*d*hp*.6;
-	}else if(sty==24){
-		// Spiegeltunnel: schwarze LED-Wände, auf denen dein Gleiter als Pixelbild neben dir mitfliegt
-		vec2 cell=vec2(.22,.22);vec2 c=floor(vec2(s,z)/cell);
-		float d=led(vec2(s,z),.22);
-		vec2 q=vec2((c.x*.22-5.6)/1.6,(c.y*.22-(pz+5.))/3.2);   // Gleiter-Raum: x quer, y längs (vorn = +)
-		q.x-=plat*.15;
-		float body=step(abs(q.x),.5*(1.-clamp(q.y,0.,1.)))*step(-.9,q.y)*step(q.y,1.);
-		float wing=step(abs(q.x),.95)*step(abs(q.y+.45),.18);
-		float glow=step(abs(q.x),.25)*step(abs(q.y+1.15),.25);
-		float shp=max(body,wing);
-		float bg=step(.992,h2(c+floor(TIME*3.)));
-		alb=vec3(.005);rg=.5;
-		em=d*(pcol*shp*1.6+vec3(1.,.7,.3)*glow*(1.2+boost*2.)+vec3(.08)*bg+vec3(.02,.04,.05));
-	}else if(sty==25){
-		// Wächter: LED-Haut voller kleiner Augen, die sich öffnen, wenn du kommst, und dir alle nachschauen
-		float d=led(vec2(s,z),.22);
-		vec2 c=floor(vec2(s,z)/vec2(1.5,3.));vec2 f=fract(vec2(s,z)/vec2(1.5,3.))-.5;
-		float has=step(.45,h2(c));
-		float dz=(c.y*3.+1.5)-pz;
-		float open=smoothstep(30.,8.,dz)*smoothstep(-25.,-5.,dz);   // öffnen sich vor dir, schließen sich hinter dir
-		float blink=step(.97,fract(TIME*.4+h2(c+2.)));
-		vec2 ef=f*vec2(1.5,3.)/vec2(.65,.38*max(.05,open*(1.-blink)));
-		float lidm=step(length(ef),1.);
-		vec2 look=vec2(plat*.25,clamp(-dz*.02,-.5,.5));
-		float pup=1.-smoothstep(.13,.19,length(f*vec2(1.5,3.)-look*vec2(.65,.38)));
-		vec3 col=mix(vec3(.15,1.,.45),vec3(1.,.12,.08),mood);
-		alb=vec3(.006);rg=.5;
-		em=d*(col*.06+has*lidm*(vec3(.85)*(1.-pup)+col*pup*2.4)*open);
-		em*=1.+kill*2.;
-	}else if(sty==26){
-		// Stadion: die LED-Wand ist das Publikum – eine La-Ola-Welle läuft mit dir, deine Platzierung steht groß
-		// an den Wänden, bei Abschüssen und im Boost tobt die Menge (Lichtgewitter)
-		float d=led(vec2(s,z),.2);
-		vec2 c=floor(vec2(s,z)/.2);
-		float wave=exp(-pow((z-pz-6.)/7.,2.));
-		float crowd=step(.6,h2(c))*(.15+.35*h2(c+floor(TIME*2.)));
-		float storm=step(.9-.4*max(kill,boost),h2(c+floor(TIME*12.)))*max(kill,boost*.7);
-		vec3 cc=mix(vec3(1.,.75,.2),vec3(1.,1.,1.),h2(c+5.));
-		float pl=0.;
-		float dz=fract((z+18.)/50.)*50.;
-		vec2 dp=vec2(dz-5.,s-2.);
-		int pv=int(clamp(place,1.,99.));
-		if(dp.x>0.&&dp.x<6.&&dp.y>0.&&dp.y<3.5){pl=seg7(pv>9?pv/10:pv,vec2(dp.x/3.,dp.y/3.5)*vec2(1.,1.));}
-		if(pv>9&&dp.x>3.2&&dp.x<6.2&&dp.y>0.&&dp.y<3.5){pl=max(pl,seg7(pv-(pv/10)*10,vec2((dp.x-3.2)/3.,dp.y/3.5)));}
-		alb=vec3(.006);rg=.5;
-		em=d*(cc*crowd*(.4+2.2*wave)+vec3(1.)*storm*2.+mix(vec3(.2,1.,.5),vec3(1.,.3,.2),clamp((place-1.)/5.,0.,1.))*pl*2.5);
-	}else if(sty==27){
-		// Neuronen: dunkles Netz aus Leitungen, über das Impulse auf dich zufeuern – je enger das Rennen, desto mehr
-		float d=led(vec2(s,z),.2);
-		vec2 g=vec2(s*1.3,z*.25);
-		float n1=abs(sin(g.x+sin(g.y*1.7)*1.4+h2(floor(g/4.))*6.));
-		float n2=abs(sin(g.x*.7-g.y*1.3+sin(g.x*.5)*2.));
-		float line=max(1.-smoothstep(.0,.12,n1),1.-smoothstep(.0,.1,n2));
-		float rate=1.+mood*3.+boost*2.;
-		float fire=exp(-pow(fract((z-pz)*.02+TIME*.35*rate+h2(floor(g/3.)))*8.-4.,2.));
-		alb=vec3(.006);rg=.5;
-		em=d*(vec3(.25,.15,.5)*line*.35+mix(vec3(.7,.4,1.),vec3(1.,.9,1.),fire)*line*fire*2.5)+vec3(1.,.2,.3)*d*kill*.8;
-	}else if(sty==28){
-		// Verfolger: die Wand zeigt das Rennen um dich – hinter dir glüht sie rot, je dichter einer dran ist,
-		// vor dir grün, je mehr Luft du nach vorn hast; dazwischen läuft ein Lichtband mit dir
-		float d=led(vec2(s,z),.22);
-		float dz=z-pz;
-		float back=smoothstep(2.,-30.,dz)*step(dz,2.)*chase;
-		float fwd=smoothstep(-2.,40.,dz)*step(-2.,dz)*smoothstep(80.,40.,dz)*(1.-gapf*.0)*(.25+.75*gapf);
-		float scan=exp(-pow(fract((dz+TIME*30.)/12.)*12.-6.,2.)/1.5);
-		float me=exp(-dz*dz/6.);
-		alb=vec3(.006);rg=.5;
-		em=d*(vec3(1.,.12,.08)*back*(1.2+.8*sin(TIME*10.*chase))+vec3(.2,1.,.45)*fwd*(.3+scan)+vec3(.5,.8,1.)*me*.8+vec3(.03));
-	}else if(sty==29){
-		// Himmel: nachtblauer Himmel (dunkel, damit Säulen und Gegner gut sichtbar bleiben), darin goldene Lichtstrahlen,
-		// die längs der Röhre auf dich zuschießen, Heiligenschein-Ringe, die vorbeiziehen, und funkelnde Sterne
-		vec3 sky=mix(vec3(.015,.03,.10),vec3(.06,.10,.28),smoothstep(.0,.9,v));
-		float cl=fbm(vec2(s*.3,z*.05+TIME*.05));
-		sky+=vec3(.10,.14,.30)*smoothstep(.45,.8,cl)*.6;
-		// Strahlen: feste Bahnen rundherum (längs, also auch bei Tempo klar), Lichtpakete rasen darin entlang
-		float lane=pow(max(0.,sin(s*1.25+sin(z*.015)*.6)),28.);
-		float pk=fract((z+TIME*55.)/22.);
-		float pulse=smoothstep(.0,.08,pk)*exp(-pk*4.);
-		float rays=lane*(.12+1.6*pulse);
-		// Heiligenschein-Ringe: kommen dir entgegen, glühen golden
-		float rz=fract((z+TIME*18.)/28.);
-		float ring=ln(abs(rz-.5)*28.,.18)+.4*exp(-pow((rz-.5)*28./1.2,2.));
-		float star=pow(h2(floor(vec2(s,z)*3.)),60.)*(.5+.5*sin(TIME*6.+h2(floor(vec2(s,z)*3.)+3.)*30.));
-		alb=sky*.5;rg=.5;
-		em=sky+vec3(1.,.85,.45)*rays+vec3(1.,.8,.4)*ring*(.7+.3*sin(TIME*3.))+vec3(.9,.95,1.)*star*2.+vec3(1.,.9,.6)*boost*lane*.6;
-	}else if(sty==30){
-		// Dämonisch: fast schwarz, glühende Risse wie Adern, die im Herzschlag pulsieren, rote Augen in der
-		// Dunkelheit, die dich anstarren und blinzeln; Bild liegt fast still, damit man es erkennt
-		float zz=z-pz*.9;
-		float n=fbm(vec2(s*.5,zz*.12));
-		float crack=1.-smoothstep(.0,.035,abs(n-.5));
-		float puls=.55+.45*pow(abs(sin(TIME*2.6)),6.);
-		vec2 ec=floor(vec2(s,zz)/vec2(2.2,7.));vec2 ef=(fract(vec2(s,zz)/vec2(2.2,7.))-.5)*vec2(2.2,7.);
-		float eh=step(.7,h2(ec));
-		float bl=step(.9,fract(TIME*.25+h2(ec+1.)));
-		float eye=0.;
-		for(int i=-1;i<2;i+=2){vec2 q=ef-vec2(float(i)*.35,0.);eye=max(eye,1.-smoothstep(.1,.16,length(q*vec2(1.,2.6+bl*20.))));}
-		float smoke=fbm(vec2(s*.8,zz*.2-TIME*.4))*.12;
-		alb=vec3(.02,.005,.005);rg=.9;
-		em=vec3(1.,.12,.02)*crack*puls*1.8+vec3(1.,.05,.0)*eye*eh*3.+vec3(.25,.02,.02)*smoke+vec3(1.,.1,.05)*kill*.8;
-	}else if(sty==31){
-		// Happy: kräftige, harmonische Regenbogenbänder, dazu große Punkte und Herzchen, alles fröhlich bunt;
-		// liegt fast still, die Farben wandern sanft
-		float zz=z-pz*.9;
-		vec3 band=.55+.45*cos(6.2832*(s*.09+zz*.004+TIME*.05+vec3(0.,.33,.67)));
-		vec2 c=floor(vec2(s,zz)/vec2(1.5,2.2));vec2 f=(fract(vec2(s,zz)/vec2(1.5,2.2))-.5);
-		vec3 dc=.6+.4*cos(6.2832*(h2(c)+vec3(0.,.33,.67)));
-		float hh=h2(c+3.);
-		vec2 hp=f*vec2(1.5,2.2)*2.2;hp.y=-hp.y+.25;
-		float heart=step(pow(hp.x*hp.x+hp.y*hp.y-.5,3.)-hp.x*hp.x*hp.y*hp.y*hp.y,0.);
-		float dotm=1.-smoothstep(.28,.32,length(f*vec2(1.5,2.2)));
-		float shape=hh>.75?heart:(hh>.4?dotm:0.);
-		alb=band*.5;rg=.4;
-		em=band*.55+dc*shape*1.1*(1.+.3*sin(TIME*3.+hh*6.));
-	}else if(sty==32){
-		// Edel: schwarzer Samt, goldenes Rauten-Gitter (Art déco), in jeder Raute ein geschliffener Diamant.
-		// Ein Glanzlicht wandert über das Gold, die Diamanten blitzen mit Sternfunkeln und Regenbogen-Feuer
-		float zz=z-pz*.55;
-		vec2 q=vec2(s,zz)/vec2(2.2,4.4);
-		vec2 qr=vec2(q.x+q.y,q.x-q.y);                  // um 45° gedreht: Rauten
-		vec2 c=floor(qr);vec2 f=fract(qr)-.5;
-		float lat=max(ln(.5-abs(f.x),.035),ln(.5-abs(f.y),.035));
-		float lat2=max(ln(abs(.5-abs(f.x))-.09,.012),ln(abs(.5-abs(f.y))-.09,.012));
-		float dm=abs(f.x)+abs(f.y);
-		float dia=1.-smoothstep(.27,.29,dm);
-		float facet=dia*(.55+.45*sin(atan(f.y,f.x)*4.+TIME*1.5+h2(c)*6.));
-		vec3 fire=.6+.4*cos(6.2832*(h2(c)+TIME*.15+atan(f.y,f.x)*.16+vec3(0.,.33,.67)));
-		float tw=step(.82,h2(c+floor(TIME*2.5+h2(c+4.)*3.)));
-		float sp=tw*(ln(abs(f.x),.008)*smoothstep(.45,.0,abs(f.y))+ln(abs(f.y),.008)*smoothstep(.45,.0,abs(f.x))+exp(-dm*dm*90.)*2.);
-		float sweep=exp(-pow((fract((z-TIME*22.)/36.)-.5)*36./3.,2.));
-		float gold=max(lat,lat2*.8);
-		vec3 gc=vec3(1.,.74,.28);
-		alb=mix(vec3(.008,.006,.01),gc,gold);mt=mix(.1,1.,gold);rg=mix(.7,.22,gold);
-		em=gc*gold*(.35+1.2*sweep)+mix(vec3(.75,.85,1.),fire,.5)*facet*(.25+.5*sweep)+vec3(1.)*sp*2.2+vec3(.03,.02,.04);
-	}else if(sty==33){
-		// Basalt: hinter den echten 3D-Säulen (eigene Körper) – dunkler Stein, in den Fugen glüht Lava
-		float n=fbm(vec2(s*1.3,z*.5));
-		float crack=1.-smoothstep(.0,.05,abs(n-.5));
-		float puls=.6+.4*sin(TIME*1.7+z*.05);
-		alb=vec3(.02,.018,.02);rg=.8;
-		em=vec3(1.,.3,.04)*(crack*puls*.9+.12)+vec3(1.,.4,.1)*kill*.5;
-	}else if(sty==34){
-		// Hypnose: „rotierende Schlangen“ (Kitaoka) – Ringe aus Elementen in der Helligkeitsfolge
-		// Schwarz → Blau → Weiß → Gelb. Das Bild steht fast still, trotzdem scheinen die Ringe sich zu drehen,
-		// abwechselnd links- und rechtsherum (das Auge erzeugt die Bewegung selbst)
-		float zz=z-pz*.93;
-		float rh=1.25;
-		float row=floor(zz/rh);
-		float fy=fract(zz/rh)-.5;
-		float u=s/2.6+row*.37;
-		float dir=mod(row,2.)<1.?1.:-1.;
-		float el=u*4.;
-		float idx=mod(floor(el),4.);
-		if(dir<0.)idx=3.-idx;
-		vec3 c0=vec3(0.);
-		if(idx<.5)c0=vec3(.0,.0,.0);else if(idx<1.5)c0=vec3(.05,.15,.95);else if(idx<2.5)c0=vec3(1.);else c0=vec3(1.,.85,.05);
-		// jedes Element ein abgerundeter Baustein, dazwischen grünliche Fuge
-		float ex=abs(fract(el)-.5);
-		float shp=1.-smoothstep(.40,.46,length(vec2(ex,fy*.9)));
-		vec3 bgc=vec3(.05,.45,.15);
-		vec3 col=mix(bgc*.5,c0,shp);
-		alb=col*.4;rg=.6;
-		em=col*(.85+.25*boost);
-	}else if(sty==35){
-		// Spirale: leuchtende Schraubenbänder winden sich um dich und drehen sich – die Röhre scheint zu rotieren
-		// und zieht dich hinein; bei Boost dreht sie schneller
-		float rot=TIME*(2.2+3.*boost);
-		float ph=s*1.1+z*.22-rot;
-		float b1=.5+.5*sin(ph);
-		float band=smoothstep(.72,.97,b1);
-		float edge=ln(abs(b1-.75),.04);
-		float ph2=s*1.1-z*.11+rot*.6;
-		float b2=smoothstep(.85,.98,.5+.5*sin(ph2*2.));
-		vec3 ca=vec3(1.,.15,.75);vec3 cb=vec3(.1,.9,1.);
-		alb=vec3(.01);rg=.5;
-		em=ca*band*.6+vec3(1.,.7,.95)*edge*1.1+cb*b2*.55;
-	}else if(sty==36){
-		// Tiefe: reines Rot und Blau auf Schwarz – das Auge sieht sie auf verschiedenen Ebenen schweben
-		// (Rot springt nach vorn, Blau liegt dahinter); große rote Ringe und blaue Punkte, die sanft pulsieren
-		float zz=z-pz*.6;
-		vec2 c=floor(vec2(s,zz)/vec2(1.6,2.4));vec2 f=(fract(vec2(s,zz)/vec2(1.6,2.4))-.5)*vec2(1.6,2.4);
-		float chk=mod(c.x+c.y,2.);
-		float r=length(f);
-		float pul=.5+.5*sin(TIME*2.+h2(c)*6.2832);
-		float red=chk<1.?(ln(abs(r-.52),.07)+(1.-smoothstep(.16,.2,r))*.9):0.;
-		float blu=chk>=1.?(1.-smoothstep(.3+.08*pul,.34+.08*pul,r)):0.;
-		float bl2=ln(abs(r-.62),.02)*step(1.,chk);
-		alb=vec3(0.);rg=.6;
-		em=vec3(1.,.0,.0)*red*(.8+.4*pul)+vec3(.0,.12,1.)*(blu*.9+bl2*.6);
-	}else if(sty==37){
-		// Rippen: hinter den 3D-Spanten dunkle Metallpaneele mit feinen Fugen, die Lichtwelle spiegelt sich mit
-		float g=max(ln(abs(fract(z/1.5)-.5)*1.5,.015),ln(abs(fract(s/1.)-.5),.015));
-		float wz=pz+mod(TIME*55.,110.);
-		float wave=exp(-pow((z-wz)/5.,2.));
-		// Michelin-Polster: zwischen den Spanten wölbt sich die Wand nach innen (Vertex), hier die Schattierung dazu
-		float pb=sin(3.14159*fract(z/3.));
-		alb=vec3(.03,.034,.04)*mix(.35,1.4,pb);mt=.7;rg=.35;
-		em=vec3(.15,.85,1.)*(g*(.05+.6*wave)*pb+wave*.08*pb+.03*pow(pb,6.));
-	}else if(sty==38){
-		// Laser: fast schwarze Röhre, feines Raster, rote Glut wo die Strahlen die Wand treffen würden (oben)
-		float g=max(ln(abs(fract(z/2.)-.5)*2.,.012),ln(abs(fract(s/.9)-.5)*.9,.012));
-		float top=smoothstep(.55,.0,v);
-		float pul=.5+.5*sin(TIME*3.+z*.3);
-		alb=vec3(.012);rg=.3;mt=.5;
-		em=vec3(1.,.1,.12)*(g*.18+top*.05*pul)+vec3(.1,1.,.3)*g*.04;
-	}else if(sty==39){
-		// Monolith: hinter den Platten warmes Licht, das aus den Fugen dringt
-		float pul=.7+.3*sin(TIME*1.3+z*.08);
-		float low=smoothstep(.62,.8,v);
-		alb=vec3(.02);rg=.6;
-		em=vec3(1.,.55,.2)*(.28*pul*(1.-low)+.03);
-	}else if(sty==40){
-		// Daumenkino (John): an der Wand hängt alle 2 m ein Einzelbild – durch die Fahrt laufen sie wie ein Film ab
-		// (Läufer, springender Ball, Hampelmann – wechselt alle 120 m). Nahe Bilder leuchten hell, ferne nur schwach
-		// John: viel größer und langsamer – Bilder alle 4 m, fast wandhoch; jedes Bild hängt zweimal hintereinander
-		float sp=4.;float fi=floor(z/sp);
-		float fx=(fract(z/sp)-.5)*sp;
-		float py=5.-s;
-		vec2 p=vec2(fx/1.75,py/2.4);
-		int an=int(mod(floor(z/240.),3.));
-		float frm=mod(floor(fi/2.),12.);
-		float inside=step(abs(p.x),1.)*step(abs(p.y),1.);
-		float d=flick(p*1.05,an,frm);
-		float ln0=1.-smoothstep(.03,.055,d);
-		float glow=exp(-d*18.)*.35;
-		float frame=max(ln(abs(abs(p.x)-1.)*1.75,.03),ln(abs(abs(p.y)-1.)*2.4,.03))*step(abs(p.x),1.02)*step(abs(p.y),1.02);
-		float near=.35+.65*exp(-abs(z-pz-6.)/14.);
-		alb=vec3(.012);rg=.6;
-		em=(vec3(.3,.9,1.)*(ln0+glow)*1.6*inside+vec3(.25,.35,.5)*frame*.6)*near+vec3(.02,.03,.05)*inside;
-		em+=vec3(.2,.5,.8)*ln(abs(fract(z/4.)-.5)*4.,.015)*.25*(1.-inside);
-	}else if(sty==41){
-		// Noir (John): ganz schwarz, nur große weiße Lichtpunkte in weiten Abständen – auch bei Höchsttempo bleiben es
-		// Punkte, die vorbeihuschen, keine Striche. Gerade weil so wenig da ist, spürt man die Geschwindigkeit
-		float sp=14.;
-		float fz=(fract(z/sp)-.5)*sp;
-		float row=floor(z/sp);
-		float so=mod(row,2.)*1.125;   // jede zweite Reihe um eine halbe Teilung versetzt
-		float fs=(fract((s+so)/2.25)-.5)*2.25;
-		float d=length(vec2(fz*.9,fs));
-		float dot0=ln(d,.36);
-		float halo=exp(-d*3.)*.18;
-		alb=vec3(.004);rg=.3;mt=.2;
-		em=vec3(1.)*(dot0*(1.8+boost*1.4)+halo);
-	}else if(sty==18){
-		// LED 2: große runde LEDs in Bernstein bis Pink; von Punkten vor dir laufen Kreiswellen über die Röhre,
-		// die Farbe wandert mit; dazu ein heller Lauf-Schriftbalken oben
-		vec2 cell=vec2(.32,.32);vec2 c=floor(vec2(s,z)/cell);vec2 g=fract(vec2(s,z)/cell)-.5;
-		float d0=1.-smoothstep(.22,.34,length(g));
-		vec2 cp=(c+.5)*cell;
-		float e=0.;
-		for(int i=0;i<3;i++){
-			float fi=float(i);
-			float per=2.2+fi*.7;float tt=TIME/per+fi*.37;float ph=fract(tt);
-			vec2 o=vec2(4.5+sin(floor(tt)*3.1+fi)*3.,pz+25.+fi*18.+h2(vec2(floor(tt),fi))*20.);
-			float r=length((cp-o)*vec2(1.,.5));
-			e+=exp(-pow(r-ph*26.,2.)/2.)*(1.-ph);
-		}
-		float top=step(v,.16)*step(.5,fract((z-TIME*24.)/3.));
-		vec3 col=.5+.5*cos(6.2832*(z*.01+TIME*.08+vec3(0.,.15,.35))+vec3(0.,0.,0.));
-		col=mix(vec3(1.,.45,.1),vec3(1.,.15,.6),col.x);
-		alb=vec3(.008);rg=.5;
-		em=col*d0*(.05+2.4*e+1.2*top)*(1.+boost);
-	}else if(sty==19){
-		// LED 3: eckige Pixel; Plasma-Farbfeld wie in alten Demos, dazu große Pfeile, die schnell nach vorn rasen
-		vec2 cell=vec2(.28,.28);vec2 c=floor(vec2(s,z)/cell);vec2 g=abs(fract(vec2(s,z)/cell)-.5);
-		float sq=step(max(g.x,g.y),.38);
-		vec2 q=c*.35;
-		float pl=sin(q.x+TIME*1.3)+sin(q.y*.5+TIME*.9)+sin((q.x+q.y)*.4+TIME*1.7)+sin(length(q-vec2(8.,pz*.17))*.6-TIME*2.);
-		vec3 col=.5+.5*cos(pl*1.4+vec3(0.,2.1,4.2));
-		col=mix(vec3(.1,.2,1.),vec3(.2,1.,.9),col.y)*mix(1.,1.6,col.z);
-		float zz=z-TIME*90.;float az=fract(zz/14.)*14.;float y=abs(s-4.5);
-		float arr=step(abs(az-7.+y*1.1),.6)*step(y,2.4);
-		alb=vec3(.006);rg=.45;
-		em=sq*(col*(.12+.35*step(.6,fract(pl)))+vec3(1.,.95,.8)*arr*1.8)*(1.+boost*1.5);
-	}else if(sty==15){
-		// Glitch: schwarz, weiße Strichcode-Balken quer zur Röhre, die immer wieder springen, mit Farbversatz
-		float t=floor(TIME*9.);float band=floor(z/2.5);
-		float gl=step(.82,h2(vec2(band,t)));
-		float bw=h2(vec2(floor(z*6.+gl*t*13.),band));
-		float bar=step(.55,bw)*step(abs(fract(z/2.5)-.5),.42);
-		float sh=gl*.08;
-		float r=step(.55,h2(vec2(floor((z+sh)*6.+gl*t*13.),band)))*step(abs(fract(z/2.5)-.5),.42);
-		alb=vec3(.005);rg=.6;
-		em=vec3(r,bar,bar)*(.25+gl*1.6)+vec3(.15)*ln(abs(fract(z/10.)-.5)*10.,.02);
-	}else if(sty==16){
-		// Hologramm: schillernde Folie, deren Farbe mit dem Blickwinkel wandert, feine Scanlinien laufen durch
-		float fr=1.-abs(dot(normalize(NORMAL),normalize(VIEW)));
-		vec3 ir=.5+.5*cos(6.2832*(fr*1.6+z*.02+vec3(0.,.33,.67)));
-		float scan=.7+.3*step(.5,fract(s*14.-TIME*2.));
-		float rib=ln(abs(fract(z/5.)-.5)*5.,.03);
-		alb=vec3(.02);rg=.15;mt=.8;
-		em=ir*(.18+fr*1.1)*scan+vec3(.7,.9,1.)*rib*.9;
-	}else if(sty==17){
-		// Equalizer: Balken wachsen an beiden Wänden von unten nach oben, wie eine Musikanzeige
-		float bx=floor(z/1.2);float f=fract(z/1.2);
-		float hgt=.15+.75*abs(sin(TIME*(2.+h2(vec2(bx,1.))*5.)+bx*.7))*(.6+.4*boost+.3*kill);
-		float on=step(1.-v,hgt)*step(.12,f)*step(f,.88);
-		float seg=step(.25,fract((1.-v)*14.));
-		vec3 col=mix(vec3(.2,1.,.5),vec3(1.,.2,.3),smoothstep(.3,.9,1.-v));
-		alb=vec3(.01);rg=.5;
-		em=col*on*seg*1.6+vec3(.1,.4,.25)*ln(abs(fract(z/6.)-.5)*6.,.02);
-	}else if(sty==3){
-		float k=0.;
-		k=max(k,ln(abs(fract(z/6.)-.5)*6.,.04));
-		k=max(k,ln(abs(s-3.1),.025));k=max(k,ln(abs(s-5.7),.025));
-		float y=s-4.4;float cz=(fract(z/2.)-.5)*2.;
-		float ch=ln(abs(cz+abs(y)*1.4-.35),.09)*step(abs(y),.55)*step(fract(z/24.),.34);
-		k=max(k,ch);
-		alb=mix(vec3(.86,.87,.89),vec3(.02),k);rg=.35;em=vec3(.16)*(1.-k);
-	}else if(sty==4){
-		alb=vec3(.02,.03,.04);rg=.35;mt=.5;
-		float ring=ln(abs(fract(z/5.)-.5)*5.,.12);
-		float d=fract((z-TIME*75.)/120.)*120.;float dw=min(d,120.-d);
-		float pl=exp(-dw*dw/70.);
-		em=vec3(.2,1.,.9)*ring*(.35+3.2*pl);
-	}else if(sty==5){
-		alb=vec3(.33,.32,.3);mt=.6;rg=.45;
-		alb*=1.-.6*ln(abs(fract(z/4.)-.5)*4.,.03);
-		float inb=step(6.7,s)*step(s,7.7);
-		float stp=step(.5,fract((z+s)*.5));
-		alb=mix(alb,mix(vec3(.02),vec3(1.,.78,.05),stp),inb);
-		vec2 p=vec2((fract(z/20.)-.5)*20.,s-2.2);float r=length(p);
-		float a=TIME*6.+floor(z/20.)*1.7;
-		float sw=pow(max(0.,cos(atan(p.y,p.x)-a)),10.)*(1.-smoothstep(.3,3.,r));
-		em=vec3(1.,.45,.05)*(ln(r,.28)*2.6+sw*1.1);
-	}else if(sty==6){
-		vec4 hc=hexc(vec2(z,s)*.9);
-		float e=smoothstep(.38,.47,hexd(hc.xy));
-		float nr=exp(-max(0.,distance(wp,CAMERA_POSITION_WORLD)-3.)/12.);
-		alb=vec3(.08,.06,.05);rg=.5;
-		em=vec3(1.,.5,.12)*(e*(.08+2.2*nr)+(1.-e)*nr*.12);
-	}else{
-		float g=max(ln(abs(fract(z/2.)-.5)*2.,.03),ln(abs(fract(s/1.5)-.5)*1.5,.03));
-		alb=vec3(.01);rg=.3;
-		em=mix(vec3(.75,.3,1.),vec3(.1,.9,1.),step(.5,fract(z/40.)))*g*1.8;
-	}
-	if(v<1.5)em*=tl;
-	if(cru>.001&&v<1.5){
-		// LED-Leinwand an beiden Seiten: wandert mit dir mit (48 m pro Bild), von innen lesbar
-		float uu=UV.x-sign(UV.x)*(pz-16.);
-		float lu=fract(uu/48.);
-		float ly=(v-.1)/.8;
-		vec2 lg=vec2(192.,72.);
-		vec2 cell=floor(vec2(lu,ly)*lg);
-		vec2 fr=fract(vec2(lu,ly)*lg)-.5;
-		float dotm=1.-smoothstep(.28,.45,length(fr));
-		vec3 lc=texture(led_t,(cell+.5)/lg).rgb;
-		float ins=step(0.,ly)*step(ly,1.);
-		float fr2=max(ln(abs(lu)*48.,.08),ln(abs(lu-1.)*48.,.08));
-		vec3 led=lc*dotm*1.9*ins+vec3(.02,.02,.03)*dotm*ins+vec3(.6,.2,1.)*fr2*.4*ins;
-		em=mix(em,led,cru);alb=mix(alb,vec3(.01),cru);mt=mix(mt,.2,cru);rg=mix(rg,.5,cru);
-	}
-	ALBEDO=alb;ROUGHNESS=rg;METALLIC=mt;EMISSION=em;
-}
-"""
 
 
 func _shader_mat(code: String) -> ShaderMaterial:
@@ -4490,7 +4041,7 @@ func _basalt_make(n: Node3D) -> void:
 	if basalt_pts.is_empty():
 		return
 	if basalt_mat == null:
-		basalt_mat = _shader_mat(BASALT_SH)
+		basalt_mat = _shader_mat(BASALT_SH + TunSh.LIGHT)
 	var bm = BoxMesh.new()
 	bm.size = Vector3(BAS_W, BAS_D, BAS_W)
 	for ci in basalt_pts.keys():
@@ -4557,7 +4108,7 @@ void fragment(){
 	}
 	// weit hinten nur noch weich glühen, sonst flimmern die feinen Kanten
 	float dist=length(VERTEX);
-	em*=mix(.35,1.,smoothstep(45.,12.,dist));
+	em=mix(em*mix(.35,1.,smoothstep(45.,12.,dist)),lava*(.03+.07*hh),smoothstep(16.,42.,dist));
 	ALBEDO=alb;ROUGHNESS=.8;METALLIC=0.;SPECULAR=.2;
 	EMISSION=em*tl;
 }
@@ -4580,9 +4131,6 @@ const TUN_SW = [[3, "Labor", Color(0.95, 0.95, 0.95)], [4, "Puls", Color(0.2, 1.
 	[36, "Tiefe", Color(1.0, 0.05, 0.1)], [37, "Rippen", Color(0.15, 0.85, 1.0)], [38, "Laser", Color(1.0, 0.1, 0.12)],
 	[39, "Monolith", Color(1.0, 0.55, 0.2)], [40, "Daumenkino", Color(0.3, 0.9, 1.0)], [41, "Noir", Color(1.0, 1.0, 1.0)]]
 const TUN_FAV_PATH = "user://builder/tun_fav.json"
-var tun_ovr = -1
-var trk_n0: Node3D
-var trk_povr = -2   # für welchen Stil die 3D-Teile von trk_n0 gerade gebaut sind
 
 
 func _tun_favs() -> Dictionary:
@@ -4605,36 +4153,6 @@ func _tun_fav_toggle(sty: int) -> void:
 	if f:
 		f.store_string(JSON.stringify(fv))
 		f.close()
-
-
-# Shader-Stil aller Tunnel-Materialien setzen; 3D-Teile (Basalt, Rippen, Laser, Monolith) passend neu bauen
-func _tun_apply() -> void:
-	for k in range(3, 42):
-		var m: ShaderMaterial = mats.get("tsty%d" % k)
-		if m != null:
-			m.set_shader_parameter("sty", tun_ovr if tun_ovr >= 3 else k)
-	if trk_n0 == null or not is_instance_valid(trk_n0) or trk_povr == tun_ovr:
-		return
-	trk_povr = tun_ovr
-	for c in trk_n0.get_children():
-		if c.has_meta("tprop"):
-			c.queue_free()
-	basalt_pts = {}
-	prop_pts = {}
-	for tu in T.tuns():
-		var st = int(tu[2]) if tu.size() > 2 else 0
-		if st < 3:
-			continue
-		if tun_ovr >= 3:
-			st = tun_ovr
-		var am = acos(maxf(-1.0, -0.56 / (T.TW + 0.25)))
-		match st:
-			33: _basalt_collect(tu, am)
-			37: _rib_collect(tu, am)
-			38: _laser_collect(tu, am)
-			39: _mono_collect(tu, am)
-	_basalt_make(trk_n0)
-	_tprops_make(trk_n0)
 
 
 func _tun_sw_ui(bx: VBoxContainer) -> void:
@@ -4823,7 +4341,7 @@ func _laser_collect(tu: Array, am0: float) -> void:
 func _tprops_make(n: Node3D) -> void:
 	for kind in prop_pts.keys():
 		if not prop_mats.has(kind):
-			prop_mats[kind] = _shader_mat({"rib": RIB_SH, "mono": MONO_SH, "laser": LASER_SH}[kind])
+			prop_mats[kind] = _shader_mat({"rib": RIB_SH + TunSh.LIGHT, "mono": MONO_SH + TunSh.LIGHT, "laser": LASER_SH}[kind])
 		var bm = BoxMesh.new()
 		match kind:
 			"rib": bm.size = Vector3(1.0, 0.34, 0.22)
@@ -5085,6 +4603,7 @@ func _graffiti(tu: Array, R0: float, am: float) -> void:
 		lb.double_sided = false
 		lb.no_depth_test = false
 		lb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		lb.visibility_range_end = 130.0   # weiter weg nur noch ein paar Pixel (gezeichnet wurden bisher alle bis ans Ende der Strecke)
 		var tilt = randf_range(-0.18, 0.18)
 		var bs = Basis(x, y, n).rotated(n, tilt)
 		lb.transform = Transform3D(bs, pos)
@@ -5771,6 +5290,8 @@ void fragment(){
 	// Spiegelstahl: die Neonbänder spiegeln sich breit und klar, dazu ein heller Glanzstreifen in der Mitte
 	EMISSION+=chr*((x<0.?ncl:ncr)*(exp(-dl*.7)*.5+exp(-dl*3.)*.8)*(.25+frn*1.5)*nk*.35);
 }""", [["vec3(.75,.62,.08)", "vec3(.8,.3,.02)"]]))
+	if T.TUBE:
+		mats.road = _shader_mat((mats.road as ShaderMaterial).shader.code + TunSh.LIGHT)
 	mats.road.set_shader_parameter("tcr", load("res://tex/road2_cr.png" if not _jungle() else "res://tex/mud_cr.png"))
 	mats.road.set_shader_parameter("tn", load("res://tex/road2_n.png" if not _jungle() else "res://tex/mud_n.png"))
 	if not _jungle():
@@ -5784,6 +5305,10 @@ void fragment(){
 	# Leitplanken: zerkratzter Stahl „Metal 038“, Tunnel: „Metal Plates 006“ (beide ambientCG, CC0)
 	mats["wall"] = _tex_wall("barrier", 1.0 / (4.0 * 0.43), 1.0 / 0.52, 1.0) if not _jungle() else _tex_metal("bark", Color(0.42, 0.38, 0.32), 0.8, 0.85, 0.0)
 	mats["wallcap"] = _tex_metal("rail", Color(0.36, 0.37, 0.4), 0.7, 0.22, 0.85, 0.07)
+	if T.TUBE:
+		# Leitplanke im Tunnel: gleiche Bilder, aber mit dem begrenzten Licht – die Triebwerke brannten dort weiße Flächen hinein
+		mats["wall"] = _tube_metal("barrier", Vector2(1.0 / (4.0 * 0.43), -1.0 / 0.52), Vector2(0.0, 1.0), mats.wall.albedo_color, true)
+		mats["wallcap"] = _tube_metal("rail", Vector2(0.7, 0.7), Vector2.ZERO, mats.wallcap.albedo_color * 2.0, false)
 	mats["metal"] = _metal(Color(0.09, 0.095, 0.11), 0.3)
 	mats["tube"] = _tex_wall("tunnel", 1.0 / (5.0 * 3.6), 1.0, 0.0) if not _jungle() else _tex_metal("mud", Color(0.38, 0.31, 0.22), 0.35, 0.95, 0.0)
 	if _jungle():
@@ -5812,10 +5337,16 @@ void fragment(){
 	td.metallic_specular = 0.0
 	td.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mats["tdark"] = td
-	for ks in range(3, 42):
-		var tsm = _shader_mat(TSTY_SH)
-		tsm.set_shader_parameter("sty", ks)
+	# tubeOut-Themen: nur die Stile, die auf dieser Strecke vorkommen
+	tsty_on = {}
+	for tu in T.tuns():
+		var ks = int(tu[2]) if (T.C and tu.size() > 2) else 0
+		if ks < 3 or ks > 41 or tsty_on.has(ks):
+			continue
+		var cd: String = TunSh.code(ks)
+		var tsm = _shader_mat(cd)
 		mats["tsty%d" % ks] = tsm
+		tsty_on[ks] = {"m": tsm, "p": TunSh.params(cd), "cru": false}
 	mats["efield"] = _shader_mat(EF_SHADER)
 	mats["ringA"] = _shader_mat("""
 shader_type spatial;
@@ -5848,8 +5379,11 @@ void fragment(){
 	vec2 u=UV;float ch=step(abs(fract(u.x*3.-TIME*2.5)-.5-abs(u.y-.5)*.9),.2);
 	float bd=step(.4,abs(u.y-.5))+step(.46,abs(u.x-.5));
 	vec3 b2=mix(vec3(.05,.6,1.),vec3(1.,.85,.15),ch);
-	ALBEDO=b2*(1.0+ch*2.8)*.9+b2*bd*2.5;
+	ALBEDO=b2*(1.0+ch*2.8)*.9+b2*bd*2.5;/*NAH*/
 }""", [["vec3(.05,.6,1.),vec3(1.,.85,.15)", "vec3(.8),vec3(1.,.36,.03)"]]))
+	if T.TUBE:
+		# von weitem hell wie bisher, aus der Nähe gedämpft: sonst war das Feld nur ein weißer Fleck, jetzt sieht man die Pfeile
+		mats["pad"] = _shader_mat((mats.pad as ShaderMaterial).shader.code.replace("/*NAH*/", "ALBEDO*=mix(.3,1.,smoothstep(5.,32.,length(VERTEX)));"))
 	mats["wpad"] = _shader_mat(_nz("""
 shader_type spatial;
 render_mode unshaded,cull_disabled;
@@ -5918,8 +5452,6 @@ void fragment(){vec3 c=texture(tx,vec2(UV.y*2.,UV.x)).rgb;ALBEDO=mix(c,vec3(dot(
 		if i == 0:
 			_basalt_make(n)
 			_tprops_make(n)
-			trk_n0 = n
-			trk_povr = -1   # gebaut wie in der Strecke gespeichert
 		add_child(n)
 		# Lichtsäulen über den Waffenfeldern (schon von Weitem zu sehen)
 		if beam_mat == null:
@@ -11709,6 +11241,12 @@ var race_ca: CameraAttributesPractical
 
 
 func _dof_race() -> void:
+	if T.TUBE and (state in ["race", "count"] or (state == "bench" and not bool(bench.get("dofon", false)))) and mc.is_empty():
+		# tubeOut im Rennen: die Ferne macht der Tunnel-Shader weich (sf). Die Tiefenunschärfe der Engine rechnete dafür
+		# mehrmals über das ganze Bild, obwohl nur ein kleiner Fleck am Tunnelende unscharf wurde
+		if cam.attributes != null:
+			cam.attributes = null
+		return
 	var want = (state in ["race", "count", "replay", "kill"] or (state == "bench" and not bool(bench.get("nodof", false)))) and int(cfg.get("fblur", 1)) == 1 and party.is_empty() and _ev("NODOF") == ""
 	if race_ca == null:
 		race_ca = CameraAttributesPractical.new()
@@ -12746,6 +12284,7 @@ void fragment(){
 
 func _rings_build(root: Node3D, idx: int) -> Array:
 	var out = []
+	var rgl = []
 	var hm = StandardMaterial3D.new()
 	hm.albedo_color = Color(0.05, 0.05, 0.06)
 	hm.metallic = 1.0
@@ -12798,6 +12337,7 @@ func _rings_build(root: Node3D, idx: int) -> Array:
 			gl.shadow_enabled = false
 			gl.position = Vector3(p.x, -0.06, p.z)
 			root.add_child(gl)
+			rgl.append(gl)
 		out.append([rm, pm, pl, signf(p.x), hs, rg])
 	if not out.is_empty():
 		var ol = OmniLight3D.new()
@@ -12808,6 +12348,8 @@ func _rings_build(root: Node3D, idx: int) -> Array:
 		ol.shadow_enabled = false
 		root.add_child(ol)
 		root.set_meta("rlight", ol)
+		rgl.append(ol)
+	root.set_meta("rgl", rgl)
 	return out
 
 
@@ -13933,7 +13475,7 @@ void fragment(){
 	bdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bsc.add_child(bdr)
 	hud.bscroll = bsc
-	for i in range(11):
+	for i in range(16 if T.TUBE else 11):   # tubeOut fährt mit bis zu 16 – vorher fehlten die Plätze 12 bis 16
 		var row = HBoxContainer.new()
 		row.visible = i < 4
 		bdr.add_child(row)
@@ -14105,6 +13647,7 @@ func _steer_glow(dt: float, steer: float) -> void:
 		var tg = maxf(intro, (0.25 + 0.45 * absf(steer)) if on and state == "race" and ships[0].auto <= 0.0 else 0.0)
 		sg_a[sd] += (tg - sg_a[sd]) * (1.0 - exp(-dt / (0.06 if tg > sg_a[sd] else 0.25)))
 		hud.sglow[sd].modulate.a = sg_a[sd]
+		hud.sglow[sd].visible = sg_a[sd] > 0.012   # unsichtbar = auch nicht zeichnen (liegt über dem halben Bild)
 
 
 # Ergebnis-Knöpfe zeigen – aber erst nach kurzer Pause und erst, wenn kein Finger mehr auf dem Bildschirm liegt.
@@ -14665,6 +14208,9 @@ func _menu() -> void:
 	bbn.pressed.connect(func():
 		bench_req = true
 		_reload())
+	bbn.visible = not _pub()   # Entwickler-Messung, nicht in der öffentlichen Version
+	if T.TUBE:
+		bbn.text = "Performance test (45 s)"
 	sp.add_child(bbn)
 	var trow = HBoxContainer.new()
 	trow.add_theme_constant_override("separation", 12)
@@ -16020,7 +15566,7 @@ func _fb_boom(pos: Vector3, k: float, hu := 0.0) -> void:
 		var off = Vector3(randf_range(-0.5, 0.5), randf_range(0.0, 0.5), randf_range(-0.5, 0.5)) * k * (0.0 if i == 0 else 1.0)
 		var sz = k * (3.0 if i == 0 else randf_range(1.8, 2.6))
 		var mi = _fb_quad(keys[i], pos + off + Vector3(0, sz * 0.18, 0), sz)
-		mi.set_instance_shader_parameter("em", 0.6 if kl else 1.3)
+		mi.set_instance_shader_parameter("em", 0.6 if kl else (0.7 if T.TUBE else 1.3))   # in der Röhre dichter dran: Flammen statt weißer Ball
 		fbs.append({"n": mi, "t": -0.06 * i, "dur": randf_range(1.5, 2.1) * (1.0 + 0.15 * k), "n0": 25.0, "g": randf_range(0.25, 0.6) * k})
 	# Staub-/Rauchball aus der Bildfolge ohne Feuer, etwas später und breiter: macht die Explosion „voll“
 	var sm = _fb_quad("smoke5", pos + Vector3(0, k * 0.4, 0), k * 3.6)
@@ -16147,7 +15693,11 @@ func _fb_update(dt: float) -> void:
 		if o.out or not is_instance_valid(o.node):
 			continue
 		var nd: Node3D = o.node
-		if absf(float(o.z) - cam.global_position.z) > 80.0:
+		if T.TUBE:
+			# eigene Strecken liegen beliebig im Raum: hier echten Abstand nehmen; das eigene Schiff zieht im Helm keinen Rauch mit vor die Augen
+			if nd.global_position.distance_squared_to(cam.global_position) > 3000.0 or (o.idx == 0 and int(cfg.get("view", 0)) > 0):
+				continue
+		elif absf(float(o.z) - cam.global_position.z) > 80.0:
 			continue
 		near.append([nd.global_position, T.frame(float(o.z)).fw, float(o.spd)])
 	for i in range(smk.size() - 1, -1, -1):
@@ -16692,7 +16242,7 @@ func _explode(z: float, lat: float, big := false, sc := 1.0) -> void:
 		add_child(ring)
 	# Lichtblitz
 	var lt = OmniLight3D.new()
-	lt.light_color = _hs(Color(1.0, 0.92, 0.8), hu)
+	lt.light_color = _hs(Color(1.0, 0.92, 0.8) if not T.TUBE else Color(1.0, 0.68, 0.38), hu)   # in der Röhre: Wände leuchten feuerfarben
 	var rg0 = (16.0 if int(cfg.gfx) >= 2 else 10.0) * k
 	lt.omni_range = rg0
 	lt.omni_attenuation = 0.7
@@ -16720,7 +16270,10 @@ func _explode(z: float, lat: float, big := false, sc := 1.0) -> void:
 	# Lichtschein der Explosion auf Fahrbahn und Wänden (das Licht oben), der nach außen ausläuft und verglimmt
 	var behind = T.TUBE and (pos - cam.global_position).dot(-cam.global_transform.basis.z) < 0.0
 	if not behind and not boom_noflash:
-		_flash(_hs(Color(1.0, 0.7, 0.4), hu), (0.55 if big else 0.35) * near * float(X.flash) * (0.35 if _cine() else 1.0))
+		var fla = (0.55 if big else 0.35) * near * float(X.flash) * (0.35 if _cine() else 1.0)
+		if T.TUBE:
+			fla = minf(fla, 0.5 if big else 0.42)   # nie mehr ganz weiß: warmer Blitz, durch den man Feuerball und Strecke noch sieht
+		_flash(_hs(Color(1.0, 0.7, 0.4), hu), fla)
 
 
 # Schaden: Schild schützt; leer = ausgeschieden; Meldung oben
@@ -18287,7 +17840,8 @@ func _tip(id: String, text: String) -> void:
 
 # Titel und Symbol je Hinweis
 const TIPH = {"steer": ["STEERING", "steer"], "boost": ["BOOST PAD", "boost"], "wpad": ["WEAPON PAD", "wpad"], "energy": ["ENERGY", "energy"],
-	"lap": ["LAP 2", "goal"], "mines": ["MINES", "mine"], "sup1": ["SUPER  2 / 3", "super"], "sup2": ["SUPER WEAPON", "super"], "mega": ["MEGA WEAPON", "mega"]}
+	"lap": ["LAP 2", "goal"], "mines": ["MINES", "mine"], "sup1": ["SUPER  2 / 3", "super"], "sup2": ["SUPER WEAPON", "super"], "mega": ["MEGA WEAPON", "mega"],
+	"wcube": ["WEAPON CUBE", "wcube"], "store": ["STORAGE", "store"]}
 var tip_tt: Label
 var tip_ic: Control
 var tip_key = ""
@@ -18311,8 +17865,9 @@ func _tips_check(g: Dictionary, racing: bool, dt: float) -> void:
 		tip_box.add_theme_stylebox_override("panel", sb)
 		tip_box.anchor_left = 0.06
 		tip_box.anchor_right = 0.94
-		tip_box.anchor_top = 0.19
-		tip_box.anchor_bottom = 0.19
+		var tpa = 0.213 if T.TUBE else 0.19   # tubeOut: unter der Meldungszeile (SUPER …, +10 % ENERGY), nicht darüber
+		tip_box.anchor_top = tpa
+		tip_box.anchor_bottom = tpa
 		tip_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var hb = HBoxContainer.new()
 		hb.add_theme_constant_override("separation", 22)
@@ -18360,7 +17915,7 @@ func _tips_check(g: Dictionary, racing: bool, dt: float) -> void:
 			var wz = _wzp(k)
 			if _wslot(k) and _pad_ok(wz) and wz - g.z > 4.0 and wz - g.z < 32.0 and t_state > 6.0:
 				if _wcube_on():
-					_tip("wcube", "Ahead! Pick a cube – each one is a different weapon. Same weapon twice = SUPER.")
+					_tip("wcube", "Ahead! Fly through a cube to grab its weapon. Every further cube makes it stronger.")
 				else:
 					_tip("wpad", "Ahead! Fly through the ring to pick up a weapon.")
 		if WN.has(g.wpn) and not tip_w.has(g.wpn):
@@ -18369,7 +17924,7 @@ func _tips_check(g: Dictionary, racing: bool, dt: float) -> void:
 		if g.en < 0.6:
 			_tip("energy", "Hits cost energy – at 0 % you are out! Hitting rivals refills yours, every new lap adds 25 %.")
 		if int(floor((g.z - T.ZST) / T.LAP)) >= 1:
-			_tip("lap", "3 laps in total – finish first or be the last one still flying.")
+			_tip("lap", "%d laps in total – finish first or be the last one still flying." % T.LAPS)
 		if hud.get("mlamp") != null and (hud.mlamp as Control).visible:
 			_tip("mines", "Ahead on the track – steer around them!")
 	# anzeigen: einer nach dem anderen, je ~4 s
@@ -18384,7 +17939,7 @@ func _tips_check(g: Dictionary, racing: bool, dt: float) -> void:
 		tip_ic.queue_redraw()
 		if tip_t <= 0.0:
 			tip_box.visible = false
-	elif not tipq.is_empty() and state == "race":
+	elif not tipq.is_empty() and state == "race" and (not T.TUBE or (radio.is_empty() and tun_lbl_t <= 0.0)):   # tubeOut: erst Funkspruch und Tunnelname zu Ende
 		var q = tipq.pop_front()
 		var id: String = q[0]
 		var hd = TIPH.get(id, ["", ""])
@@ -18479,6 +18034,20 @@ func _wicon(c: CanvasItem, p: Vector2, s: float, w: String, col: Color) -> void:
 			c.draw_arc(p, s * 0.35, 0.0, TAU, 24, Color(1.0, 0.45, 0.95), lw, true)
 			c.draw_arc(p, s * 0.65, 0.0, TAU, 32, Color(1.0, 0.45, 0.95, 0.75), lw, true)
 			c.draw_arc(p, s * 0.95, 0.0, TAU, 40, Color(1.0, 0.45, 0.95, 0.45), lw, true)
+		"wcube":   # Würfel von schräg oben
+			var hx = PackedVector2Array()
+			for i in range(7):
+				hx.append(p + Vector2(0, -s * 0.95).rotated(i * TAU / 6.0))
+			c.draw_polyline(hx, col, lw, true)
+			for i in [1, 3, 5]:
+				c.draw_line(p, p + Vector2(0, -s * 0.95).rotated(i * TAU / 6.0), col, lw * 0.8, true)
+		"store":   # zwei Pfeile im Kreis: tauschen
+			for q in [0.0, PI]:
+				c.draw_arc(p, s * 0.72, q + 0.35, q + PI - 0.35, 18, col, lw, true)
+				var e = p + Vector2(cos(q + PI - 0.35), sin(q + PI - 0.35)) * s * 0.72
+				var tg = Vector2(-sin(q + PI - 0.35), cos(q + PI - 0.35))
+				c.draw_line(e, e - tg.rotated(0.65) * s * 0.42, col, lw, true)
+				c.draw_line(e, e - tg.rotated(-0.65) * s * 0.42, col, lw, true)
 		"energy":
 			c.draw_rect(Rect2(p - Vector2(s * 0.9, s * 0.3), Vector2(s * 1.8, s * 0.6)), col, false, lw * 0.7)
 			c.draw_rect(Rect2(p - Vector2(s * 0.8, s * 0.2), Vector2(s * 1.1, s * 0.4)), Color(0.36, 1.0, 0.6))
@@ -19762,7 +19331,7 @@ func _weapons(dt: float, racing: bool) -> void:
 		if o.idx > 0 and (o.node as Node3D).has_meta("bar"):
 			var bar: MeshInstance3D = (o.node as Node3D).get_meta("bar")
 			bar.set_instance_shader_parameter("fill", o.en)
-			bar.visible = state == "race" and o.z - g.z > 1.5 and o.z - g.z < 40.0
+			bar.visible = state == "race" and o.z - g.z > (4.0 if T.TUBE else 1.5) and o.z - g.z < 40.0
 	var hs = int(cfg.get("hud", 2))
 	var goth = hs == 1
 	var alt = hs == 2
@@ -21197,6 +20766,13 @@ func _warm_step(delta: float) -> void:
 					add_child(qi)
 					qi.global_position = wf.c + wf.uu * 0.5 + wf.rr * (float(kx % 6) - 2.5) * 0.3 + wf.fw * float(kx / 6) * 0.2
 					kx += 1
+			for k5 in tsty_on:   # dieselben Wände mit LED-Leinwand (Neon Cruise nach dem Rennen)
+				var qc5 = MeshInstance3D.new()
+				qc5.mesh = qm
+				qc5.material_override = _shader_mat(TunSh.code(k5, true))
+				add_child(qc5)
+				qc5.global_position = wf.c + wf.uu * 0.7 + wf.rr * (float(kx % 6) - 2.5) * 0.3
+				kx += 1
 			if wcube_mat != null:
 				var bq = MeshInstance3D.new()
 				bq.mesh = BoxMesh.new()
@@ -21205,6 +20781,10 @@ func _warm_step(delta: float) -> void:
 				bq.global_position = wf.c + wf.uu * 0.9
 			var cb = _cine_bars("", "")
 			cb.layer = 19   # unter dem Ladebild
+			var pq = ColorRect.new()   # Bildstörung der Raketenkamera
+			pq.size = Vector2(8, 8)
+			pq.material = _shader_mat(PIP_SH)
+			cb.add_child(pq)
 			warm_cb = cb
 		return
 	# ein paar Bilder lang aktualisieren, damit alles wirklich gezeichnet wird
@@ -21232,6 +20812,13 @@ func _warm_step(delta: float) -> void:
 	big_t = 0.0
 	pf.ev = {}
 	live_bursts = 0
+	if T.TUBE:
+		# Nachzünder der Probe-Explosionen absagen: sie gingen sonst erst im Menü hoch und blieben dort als stehendes
+		# weißes Feuer hinter dem Titel (im Menü laufen keine Effekte weiter), bis zum Rennstart
+		fx_gen += 1
+		fbs.clear()
+		smk.clear()
+		scorchs.clear()
 	warm_cover.queue_free()
 	warm_t = -1.0
 	_ld_hide()
@@ -21918,8 +21505,8 @@ func _mine_warn(dt: float, racing: bool) -> void:
 		ml.anchor_right = 0.5
 		ml.offset_left = -150
 		ml.offset_right = 150
-		ml.offset_top = 150
-		ml.offset_bottom = 230
+		ml.offset_top = 150 if not T.TUBE else 197   # tubeOut: unter das TIME-Feld, der Text lag halb dahinter
+		ml.offset_bottom = ml.offset_top + 80
 		ml.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		ml.draw.connect(func():
 			var tt = Time.get_ticks_msec() / 1000.0
@@ -23020,7 +22607,10 @@ const BENCH = [["res75", "Resolution 75 %", "c"], ["shadow", "Moon shadows off",
 	["dof", "Depth blur off", "c"], ["doflow", "Depth blur low quality", "c"],
 	["water", "LAKE: water shader simple", "l"], ["spray", "LAKE: spray off", "l"], ["wake", "LAKE: wake trails off", "l"], ["sheet", "LAKE: spray water sheets off", "l"], ["part", "LAKE: spray droplets/clouds off", "l"], ["drops", "LAKE: water drops on screen off", "l"], ["dof", "LAKE: depth blur off", "l"], ["wwall", "LAKE: water walls off", "l"], ["res75", "LAKE: resolution 75 %", "l"],
 	["glow", "LAKE: glow off", "l"], ["wet", "LAKE: wet road off/on", "l"], ["haze", "LAKE: heat shimmer off", "l"]]
-const BENCH_Z = {"c": 300.0, "l": 458.0}
+const BENCH_Z = {"c": 300.0, "l": 458.0, "t": 170.0}
+# tubeOut: gewählter Tunnel, alle 16 Schiffe in Sicht. Die letzten zwei schalten die alte Technik wieder ein (zeigt, was ihr Wegfall gebracht hat)
+const BENCH_TUBE = [["res75", "Resolution 75 %", "t"], ["glow", "Glow off", "t"], ["post", "Screen filter off", "t"], ["lights", "All lights off", "t"],
+	["ships", "Opponents hidden", "t"], ["jets", "Plasma jets off", "t"], ["wet", "Wet floor off/on", "t"], ["msaa2", "Smoother edges (MSAA 2x) ON", "t"], ["dofon", "Old depth blur ON", "t"], ["postf", "Old screen filter ON", "t"]]
 
 
 func _bench_begin() -> void:
@@ -23028,7 +22618,7 @@ func _bench_begin() -> void:
 	state = "bench"
 	hud.mid.text = ""
 	bench = {"i": -1, "t": 0.0, "res": [], "fx": JSON.parse_string(JSON.stringify(fx)), "nosh": false, "seq": []}
-	for e in BENCH:
+	for e in (BENCH_TUBE if T.TUBE else BENCH):
 		if _ev("BENCHONLY") != "" and not (e[0] + e[2]) in _ev("BENCHONLY").split(","):
 			continue
 		bench.seq.append(["base", "base", e[2]])
@@ -23045,6 +22635,14 @@ func _bench_undo() -> void:
 	bench.nosheet = false
 	bench.nopart = false
 	bench.nodrops = false
+	bench.dofon = false
+	bench.postf = false
+	bench.noship = false
+	if not (bench.get("lts", []) as Array).is_empty():
+		for l in bench.lts:
+			if is_instance_valid(l[0]):
+				(l[0] as Light3D).light_cull_mask = l[1]
+		bench.lts = []
 	if race_ca != null:
 		RenderingServer.camera_attributes_set_dof_blur_quality(int(ProjectSettings.get_setting("rendering/camera/depth_of_field/depth_of_field_bokeh_quality", 1)), bool(ProjectSettings.get_setting("rendering/camera/depth_of_field/depth_of_field_use_jitter", false)))
 		RenderingServer.camera_attributes_set_dof_blur_bokeh_shape(int(ProjectSettings.get_setting("rendering/camera/depth_of_field/depth_of_field_bokeh_shape", 1)))
@@ -23115,6 +22713,15 @@ func _bench_next() -> void:
 			_wet_apply()
 		"dof":
 			bench.nodof = true
+		"dofon", "postf":
+			bench[k] = true
+		"ships":
+			bench.noship = true
+		"lights":
+			bench.lts = []
+			for l in find_children("*", "Light3D", true, false):
+				bench.lts.append([l, (l as Light3D).light_cull_mask])
+				(l as Light3D).light_cull_mask = 0
 		"doflow":
 			RenderingServer.camera_attributes_set_dof_blur_quality(RenderingServer.DOF_BLUR_QUALITY_VERY_LOW, false)
 			RenderingServer.camera_attributes_set_dof_blur_bokeh_shape(RenderingServer.DOF_BOKEH_BOX)
@@ -23135,7 +22742,7 @@ func _bench_next() -> void:
 				ssh.code = "shader_type spatial;\nrender_mode unshaded,cull_disabled,blend_mix,depth_draw_opaque;\nvoid fragment(){ALBEDO=vec3(.0,.03,.06);ALPHA=1.;}" if k == "water" else "shader_type spatial;\nrender_mode unshaded;\nvoid fragment(){discard;}"
 				(mats[k] as ShaderMaterial).shader = ssh
 	hud.mid.add_theme_font_size_override("font_size", 40)
-	hud.mid.text = "PERFORMANCE TEST %d/%d\n%s" % [bench.i / 2 + 1, BENCH.size(), bench.seq[bench.i][1] if k != "base" else bench.seq[bench.i + 1][1]]
+	hud.mid.text = "PERFORMANCE TEST %d/%d\n%s" % [bench.i / 2 + 1, bench.seq.size() / 2, bench.seq[bench.i][1] if k != "base" else bench.seq[bench.i + 1][1]]
 
 
 func _bench_step(dt: float) -> void:
@@ -23149,10 +22756,12 @@ func _bench_step(dt: float) -> void:
 	for i in range(1, ships.size()):
 		var o: Dictionary = ships[i]
 		o.z = g.z + 5.0 + i * 4.0
-		o.lat = [-1.0, 0.9, -0.2][i - 1]
+		o.lat = [-1.0, 0.9, -0.2][(i - 1) % 3]
 		o.spd = base_spd
 		o.boost = 0.5 if i == 2 else 0.0
-		(o.node as Node3D).visible = true
+		(o.node as Node3D).visible = not bool(bench.get("noship", false))
+	if T.TUBE:
+		(g.node as Node3D).visible = not _ck_on()
 	_lap_pos(g.z)
 	_tunnel(dt)
 	_pose_all(dt)
@@ -23191,6 +22800,11 @@ func _bench_step(dt: float) -> void:
 
 func _bench_end() -> void:
 	var t = "AntiGrav 3D performance test\n"
+	if T.TUBE:
+		t = "tubeOut performance test\n"
+		for tu in T.tuns():
+			if T.lz(float(ships[0].z)) >= float(tu[0]) and T.lz(float(ships[0].z)) <= float(tu[1]):
+				t = "tubeOut performance test · tunnel %s\n" % _tun_name_of(int(tu[2]) if tu.size() > 2 else 0)
 	t += "Device: %s · %s · Godot %s\n" % [OS.get_model_name(), RenderingServer.get_video_adapter_name(), Engine.get_version_info().string]
 	t += "Settings: gfx %s · res %d %% · 3D scale %.2f · MSAA %s · fps cap %s · refresh %d Hz\n\n" % [["Low", "Medium", "High"][int(cfg.gfx)], int(float(cfg.res) * 100),
 		get_viewport().scaling_3d_scale, ["off", "2×", "4×", "8×"][clampi(int(get_viewport().msaa_3d), 0, 3)], "60" if int(cfg.cap) == 1 else "max", maxi(0, int(DisplayServer.screen_get_refresh_rate()))]
@@ -25126,6 +24740,10 @@ func _tunnel(dt: float) -> void:
 	var me = lerpf(lerpf((cust_base[2] if T.C else (1.75 if _moon() else 0.45)) * float(fx.env.moon) * _newr("moon", 1.0), 1.7, chill_gold), 0.0, tg)
 	if absf(moon.light_energy - me) > 0.0005:
 		moon.light_energy = me
+	if T.TUBE:
+		var mv = me > 0.002 and float(fx.env.moon) > 0.01
+		if moon.visible != mv:
+			moon.visible = mv   # in der geschlossenen Röhre ganz aus: kostet sonst je Pixel Rechenzeit, auch mit Helligkeit 0
 	_lamps_cull()
 	_neon_lights()
 	_city_live()
@@ -25151,6 +24769,8 @@ func _tunnel(dt: float) -> void:
 	var base = g.z - zl
 	var j = 0
 	for tu in ([] if _jungle() else T.tuns()):   # Erdtunnel bleibt dunkel
+		if T.TUBE and tu.size() > 2 and int(tu[2]) >= 3:
+			continue   # Themen-Tunnel leuchten selbst – die Lampen hingen dicht unter der Decke und machten dort nur einen weißen Fleck
 		var ti0 = 4
 		while j < tun_l.size():
 			var zr = tu[0] + 1.0 + ti0 * 1.43
@@ -25308,6 +24928,68 @@ func _pose_all(dt: float) -> void:
 				hn.visible = hz_on
 		lt.omni_range = 4.0 + 4.0 * tun_k
 		lt.light_color = jc.lerp(Color(0.3, 0.8, 1.0) if not _noir() else jc2, clampf(s.boost, 0.0, 1.0))
+	if T.TUBE:
+		_tube_lod()
+
+
+# tubeOut mit 16 Schiffen: was man auf die Entfernung nicht sieht, zeichnet und beleuchtet das Handy auch nicht.
+# Vorher trug jeder Gegner vier Lampen und neun Ringteile mit sich – auch 200 m weiter, wo er ein paar Pixel groß ist.
+# Der Handy-Renderer nimmt pro Tunnelabschnitt höchstens acht Lampen: die winzigen Ringlampen verdrängten dabei das
+# Licht der Triebwerke (Wände flackerten, wenn das Feld dicht beieinander war).
+const LOD_RING = 26.0    # bis hier Ringe unter dem Rumpf
+const LOD_JET = 75.0     # bis hier die ganze Flamme, danach nur noch das Glühen der Düse
+const LOD_LIGHT = 60.0   # bis hier werfen Triebwerke Licht auf die Wände …
+const LOD_LIGHTS = 5     # … und nur die nächsten
+func _tube_lod() -> void:
+	if cam == null or clean_on:
+		return
+	var cp = cam.global_position
+	var cz = cam.global_transform.basis.z   # zeigt nach hinten
+	var near = []
+	var own_in = _ck_on()   # Helm/Cockpit: das eigene Schiff ist nicht im Bild
+	for s in ships:
+		var nd: Node3D = s.node
+		if not is_instance_valid(nd):
+			continue
+		var d = nd.global_position.distance_to(cp)
+		var own = int(s.idx) == 0
+		if not nd.has_meta("lodb"):
+			nd.set_meta("lodb", true)
+			if not own:
+				# Gegner dürfen etwas früher auf ihre einfacheren Modelle wechseln (39.758 Dreiecke je Schiff, 15 davon im Bild)
+				for q in nd.find_children("*", "MeshInstance3D", true, false):
+					if (q as MeshInstance3D).mesh is ArrayMesh:
+						(q as MeshInstance3D).lod_bias = 0.5
+		var rg = d < LOD_RING and nd.visible and not (own and own_in)
+		if nd.get_meta("rg_on", true) != rg:
+			nd.set_meta("rg_on", rg)
+			for r in nd.get_meta("rings", []):
+				for q in [2, 4, 5]:
+					(r[q] as Node3D).visible = rg
+		# Ringlampen nur noch am eigenen Schiff und nur, wenn man es von außen sieht – bei den Gegnern sah man sie nie
+		var rl = own and rg
+		if nd.get_meta("rl_on", true) != rl:
+			nd.set_meta("rl_on", rl)
+			for l in nd.get_meta("rgl", []):
+				(l as Node3D).visible = rl
+		var jt = d < LOD_JET
+		if nd.get_meta("jt_on", true) != jt:
+			nd.set_meta("jt_on", jt)
+			for pj in nd.get_meta("pj"):
+				(pj[0] as Node3D).layers = 1 if jt else 0
+		# Schiffe hinter dir zählen nicht mit: ihr Licht siehst du nicht, es nähme nur denen vor dir den Platz weg
+		if nd.visible and d < LOD_LIGHT and (nd.global_position - cp).dot(cz) < 5.0:
+			near.append([d, nd.get_meta("light")])
+		else:
+			_vis(nd.get_meta("light"), false)
+	near.sort_custom(_by_first)
+	for i in range(near.size()):
+		_vis(near[i][1], i < LOD_LIGHTS)
+
+
+func _vis(n: Node3D, on: bool) -> void:
+	if n.visible != on:
+		n.visible = on
 
 
 # Kamera: hinter dem Gleiter, folgt der Nase gedämpft, bleibt beim Boost kurz zurück
@@ -29181,6 +28863,8 @@ func _radio(who: int, kind: String, chance := 1.0) -> void:
 		return
 	if state != "race" or race_t < 3.0 or not hud.has("radio"):
 		return
+	if T.TUBE and tip_box != null and is_instance_valid(tip_box) and tip_box.visible:
+		return   # gleiche Stelle im Bild: Hinweis geht vor
 	var k: String = CHARS[who][3]
 	var lines: Array = []
 	if kind == "taunt":
@@ -29553,6 +29237,8 @@ func _ck_on() -> bool:
 		if _ev("CKVIEW") != "":
 			cfg.view = int(_ev("CKVIEW"))   # nur zum Testen
 		return int(cfg.get("view", 0)) >= 1 and not ships[0].out and mc.is_empty()
+	if T.TUBE and state == "bench":   # Leistungstest: aus der Sicht messen, aus der auch gefahren wird
+		return int(cfg.get("view", 0)) >= 1 and int(bench.get("i", 0)) < (bench.get("seq", []) as Array).size()
 	return state == "replay" and not rp.is_empty() and RP_CAMS[rp.ci][0] == "cock"
 
 
@@ -29585,14 +29271,19 @@ func _ck_update(dt: float) -> void:
 	var vis = int(cfg.get("view", 0)) == 2 and state != "replay"
 	for k in ["body", "hands", "floor", "ptr", "smoke"]:
 		(ck[k] as CanvasItem).visible = not vis
-	ck.visor.visible = vis
+	ck.vis_on = vis
+	if post_r == null or not vis:
+		ck.visor.visible = vis   # tubeOut: _post_pick entscheidet (das Visier steckt meist schon im Bildfilter)
 	if vis:
 		var en = float(g.en)
-		_sp(ck.visor.material, "bo", clampf(float(g.boost), 0.0, 1.0) * 0.6 + clampf(post_spd - 0.32, 0.0, 1.0) * 0.4)
+		var vv = [clampf(float(g.boost), 0.0, 1.0) * 0.6 + clampf(post_spd - 0.32, 0.0, 1.0) * 0.4, 0.0, clampf((0.3 - en) / 0.25, 0.0, 1.0) if state in ["race", "count"] else 0.0]
 		var brt = Time.get_ticks_msec() / 1000.0
 		var brs = 0.2 + 0.5 * clampf((0.4 - en) / 0.35, 0.0, 1.0)   # schneller und stärker, wenn's eng wird
-		_sp(ck.visor.material, "br", (0.12 + 0.35 * brs) * (0.5 + 0.5 * sin(brt * (1.3 + 2.0 * brs))))
-		_sp(ck.visor.material, "dm", clampf((0.3 - en) / 0.25, 0.0, 1.0) if state in ["race", "count"] else 0.0)
+		vv[1] = (0.12 + 0.35 * brs) * (0.5 + 0.5 * sin(brt * (1.3 + 2.0 * brs)))
+		for vi in range(3):
+			_sp(ck.visor.material, ["bo", "br", "dm"][vi], vv[vi])
+			if post_r != null:
+				_sp(post_r, ["vbo", "vbr", "vdm"][vi], vv[vi])
 	# Rückspiegel: auf Wunsch abgeschaltet (auf dem Handy kaum zu erkennen) – wird nie gezeigt und nie gerendert
 	var mon = false
 	ck.mir.visible = mon
@@ -30731,7 +30422,7 @@ func _ld_hide() -> void:
 	var box: Control = ld.get_meta("box")
 	var l = ld
 	ld = null
-	var tw = create_tween()
+	var tw = l.create_tween()   # am Ladebild selbst: lädt die Szene genau jetzt neu, blieb es sonst für immer stehen
 	tw.tween_interval(0.15)
 	tw.tween_property(box, "modulate:a", 0.0, 0.35)
 	tw.tween_callback(l.queue_free)
@@ -32205,6 +31896,14 @@ func _dg_start() -> void:
 		if f != null:
 			f.store_string(dg_report)
 			f.close()
+	dg_fine = int(FileAccess.get_file_as_string(DG_DIR + "/fine.txt")) if FileAccess.file_exists(DG_DIR + "/fine.txt") else 0
+	if dg_report != "":
+		dg_fine = 10
+	if dg_fine > 0 or dg_report != "":
+		var ff = FileAccess.open(DG_DIR + "/fine.txt", FileAccess.WRITE)
+		if ff != null:
+			ff.store_string(str(dg_fine - 1))
+			ff.close()
 	_dg_mark("run")
 	dg_cpf = FileAccess.open(DG_DIR + "/cp.txt", FileAccess.WRITE)
 	dg_logger = DgLogger.new()
@@ -32239,7 +31938,10 @@ func _bc(msg: String) -> void:
 # Haltepunkt: welcher Teil der Hauptschleife läuft gerade – sofort auf die Platte (überlebt einen Absturz)
 # Umgebungsvariablen (nur für Tests vom Rechner) einmal lesen statt jedes Bild neu beim System nachzufragen
 var _envc = {}
+var _ev_off = OS.has_feature("android")   # Testschalter gibt es nur am Rechner – auf dem Handy gar nicht erst nachsehen
 func _ev(n: String) -> String:
+	if _ev_off:
+		return ""
 	if not _envc.has(n):
 		_envc[n] = OS.get_environment(n)
 	return _envc[n]
@@ -32265,6 +31967,10 @@ func _cp(nm: String) -> void:
 			print(o)
 			_pr_acc.clear()
 	if dg_cpf == null:
+		return
+	# rund 20 Dateizugriffe pro Bild sind auf dem Handy nicht umsonst: fein mitschreiben nur in den Läufen nach einem
+	# Absturz (dann zeigt der Bericht die genaue Stelle), sonst reicht zweimal pro Sekunde Zustand und Rennzeit
+	if dg_fine <= 0 and (nm != "frame" or Engine.get_process_frames() % 30 != 0):
 		return
 	dg_cpf.seek(0)
 	dg_cpf.store_string(("%s · %s · r%.1f" % [nm, str(state), race_t]).rpad(72))
@@ -33261,7 +32967,7 @@ func _cust_dust(dust: float, city: bool) -> void:
 
 # Bebenwelle auf eigenen Strecken: Fahrbahn-Shader nehmen die Streckenstelle aus UV2 statt aus der Welt-Position
 func _cust_quake_on() -> void:
-	for m in [mats.get("road"), mats.get("pipe"), road_wet] + range(3, 42).map(func(k): return mats.get("tsty%d" % k)):
+	for m in [mats.get("road"), mats.get("pipe"), road_wet] + tsty_on.values().map(func(e): return e.m):
 		if m is ShaderMaterial:
 			(m as ShaderMaterial).set_shader_parameter("cq", 1.0)
 	if _ev("CQUAKE") != "":
@@ -33344,7 +33050,8 @@ void fragment(){
 	float mid=a.x+a.y+a.z-mx-mn;
 	float edge=smoothstep(.86,.97,mid);
 	float pu=.8+.2*sin(TIME*5.+ph*3.);
-	ALBEDO=col*(edge*1.8*pu+.05)*al;
+	float nah=mix(.26,1.,smoothstep(4.,30.,length(VERTEX)));   // dicht davor gedämpft: Farbe und Zeichen statt weißem Block
+	ALBEDO=col*(edge*1.8*pu+.05)*al*nah;
 }""")
 		# John: nicht die ganze Fahrbahn voll – je Stelle nur ein Würfel, an wechselnder Position (wie die alten Felder)
 		var rows = {}
@@ -33379,6 +33086,8 @@ void fragment(){
 		sp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		sp.no_depth_test = false
 		root.add_child(sp)
+		box.visibility_range_end = 220.0   # weiter weg ist der Würfel nur noch ein paar Pixel groß
+		sp.visibility_range_end = 160.0
 		n.add_child(root)
 		c.nodes.append([root, box, sp])
 
@@ -33394,9 +33103,13 @@ func _wcube_set_w(c: Dictionary, w: String) -> void:
 
 
 func _wcube_tick(dt: float) -> void:
-	if wcubes.is_empty():
+	if wcubes.is_empty() or ships.is_empty():
 		return
+	var pzl = fposmod(float(ships[0].z) - 20.0, T.LAP) + 20.0
 	for c in wcubes:
+		var dz = wrapf(float(c.zr) - pzl, -T.LAP * 0.5, T.LAP * 0.5)   # Weg bis zum Würfel
+		if float(c.pop) < 0.0 and float(c.t) < 0.0 and float(c.get("fl", 0.0)) <= 0.0 and (dz > 40.0 or dz < -10.0) and c.get("calm", false):
+			continue   # steht einfach da und ist weit weg: nichts zu tun
 		var vis = true
 		var sc = 1.0
 		var a = 1.0
@@ -33426,6 +33139,8 @@ func _wcube_tick(dt: float) -> void:
 			if u2 >= 1.0:
 				c.t = -1.0
 				c.back = false
+		c.calm = float(c.pop) < 0.0 and float(c.t) < 0.0 and float(c.get("fl", 0.0)) <= 0.0 and (dz > 40.0 or dz < -10.0)
+		var ib = 1.6 * lerpf(0.4, 1.0, smoothstep(4.0, 30.0, absf(dz)))   # Zeichen im Würfel: dicht davor nicht ausgebrannt
 		for nd in c.nodes:
 			if not is_instance_valid(nd[0]):
 				continue
@@ -33434,7 +33149,8 @@ func _wcube_tick(dt: float) -> void:
 			if vis:
 				(nd[1] as Node3D).scale = Vector3.ONE * sc
 				(nd[1] as MeshInstance3D).set_instance_shader_parameter("al", a)
-				(nd[2] as Sprite3D).modulate.a = clampf(a, 0.0, 1.0)
+				var wc: Color = WC.get(c.w, Color(1, 1, 1))
+				(nd[2] as Sprite3D).modulate = Color(wc.r * ib, wc.g * ib, wc.b * ib, clampf(a, 0.0, 1.0))
 
 
 # Fährt das Schiff gerade durch eine Würfelreihe? Gibt die Waffe zurück (oder ""). take=false: nur nachsehen.
@@ -33519,7 +33235,7 @@ func _wcube_player(g: Dictionary, racing: bool) -> void:
 	if w == "orbs" and g.orbs > 0.0:
 		g.sup = true
 	if str(g.get("wpn2", "")) == "":
-		_tip("store", "Tap STORE (bottom left) to swap your weapon into storage – new cubes only replace the top one.")
+		_tip("store", "Tap STORE (bottom left) to put your weapon aside – cubes only upgrade the one on top.")
 
 
 # Wegwerfen (John): auf FIRE drücken und nach unten wischen – die obere Waffe ist weg, der nächste Würfel gibt eine neue
@@ -33709,7 +33425,7 @@ COLOR=vec4(clamp(c,0.,1.),1.);
 
 # ---------------------------------------------------------------- tubeOut: Minikarte (John)
 # Links in der Mitte, durchsichtig: die Strecke als Linie von oben, alle Fahrer als Punkte in ihrer Lackfarbe, du hervorgehoben.
-# Darunter der Abstand zum Führenden in Metern und in Sekunden bei deinem aktuellen Tempo (bist du vorn: dein Vorsprung).
+# Darüber der Abstand zum Führenden in Metern und in Sekunden bei deinem aktuellen Tempo (bist du vorn: dein Vorsprung).
 var mmap_pts = PackedVector2Array()
 var mmap_box = Rect2()
 
@@ -33736,8 +33452,28 @@ func _mmap_tick() -> void:
 			lo = Vector2(minf(lo.x, p.x), minf(lo.y, p.y))
 			hi = Vector2(maxf(hi.x, p.x), maxf(hi.y, p.y))
 		mmap_box = Rect2(lo, hi - lo)
+		var bg = Control.new()   # die Streckenlinie ändert sich nie: eigene Fläche, wird nur einmal gezeichnet
+		bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+		bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		bg.show_behind_parent = true
+		bg.draw.connect(func():
+			var pl = PackedVector2Array()
+			var ar = _mmap_area(bg)
+			for p in mmap_pts:
+				pl.append(_mmap_map(p, ar))
+			var lw = maxf(2.0, bg.get_viewport_rect().size.x * 0.004)
+			bg.draw_polyline(pl, Color(0, 0, 0, 0.35), lw * 3.0, true)
+			bg.draw_polyline(pl, Color(1, 1, 1, 0.38), lw, true))
+		(hud.mmap as Control).add_child(bg)
 	(hud.mmap as Control).visible = state in ["race", "count"] and mc.is_empty()
-	(hud.mmap as Control).queue_redraw()
+	if Engine.get_process_frames() % 2 == 0:
+		(hud.mmap as Control).queue_redraw()   # die Punkte wandern pro Bild weniger als einen Bildpunkt
+
+
+func _mmap_area(c: Control) -> Rect2:
+	var vp = c.get_viewport_rect().size
+	var w = vp.x * 0.3
+	return Rect2(Vector2(vp.x * 0.035, vp.y * 0.42 - w * 0.5), Vector2(w, w))
 
 
 func _mmap_map(p: Vector2, area: Rect2) -> Vector2:
@@ -33750,14 +33486,7 @@ func _mmap_draw(cv: Control) -> void:
 	if mmap_pts.size() < 2:
 		return
 	var vp = cv.get_viewport_rect().size
-	var w = vp.x * 0.3
-	var area = Rect2(Vector2(vp.x * 0.035, vp.y * 0.42 - w * 0.5), Vector2(w, w))
-	var pl = PackedVector2Array()
-	for p in mmap_pts:
-		pl.append(_mmap_map(p, area))
-	var lw = maxf(2.0, vp.x * 0.004)
-	cv.draw_polyline(pl, Color(0, 0, 0, 0.35), lw * 3.0, true)
-	cv.draw_polyline(pl, Color(1, 1, 1, 0.38), lw, true)
+	var area = _mmap_area(cv)
 	var g: Dictionary = ships[0]
 	var lead = null
 	for o in ships:
@@ -33799,14 +33528,14 @@ func _mmap_draw(cv: Control) -> void:
 				sec = o
 		if sec != null:
 			var dz = float(g.z) - float(sec.z)
-			txt = "LEAD  %d m · %.1f s" % [int(round(dz * HV_M)), dz / maxf(float(g.spd), 1.0)]
+			txt = "LEAD  %d m" % int(round(dz * HV_M)) + (" · %.1f s" % (dz / float(g.spd)) if float(g.spd) > 15.0 else "")
 			tc = Color(0.5, 1.0, 0.6, 0.95)
-	elif lead != null:
+	elif lead != null and not g.out:   # ausgeschieden: kein Abstand mehr (da standen zuletzt „408 s“)
 		var dz2 = float(lead.z) - float(g.z)
-		txt = "1ST  +%d m · %.1f s" % [int(round(dz2 * HV_M)), dz2 / maxf(float(g.spd), 1.0)]
+		txt = "1ST  +%d m" % int(round(dz2 * HV_M)) + (" · %.1f s" % (dz2 / float(g.spd)) if float(g.spd) > 15.0 else "")
 		tc = Color(1.0, 0.85, 0.4, 0.95)
 	if txt != "":
-		var tp = Vector2(area.position.x, area.end.y + fs * 1.3)
+		var tp = Vector2(area.position.x, area.position.y - fs * 0.45)   # über der Karte: darunter steht im Helm schon das Tempo
 		cv.draw_string_outline(fnt, tp, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 6, Color(0, 0, 0, 0.7))
 		cv.draw_string(fnt, tp, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, tc)
 
@@ -34092,6 +33821,27 @@ func _mmap_weapons(cv: Control, area: Rect2, r: float) -> void:
 # Statt die ganze Ansicht zu übernehmen: oben in der Mitte ein Fenster mit dem Blick aus der Spitze der MEGA-Lenkrakete.
 # Du fährst selbst ganz normal weiter. Schlägt sie ein, „stirbt“ die Kamera: Bildstörung, Rauschen, „SIGNAL LOST“.
 var pip = {}
+# Störung/Rauschen, gesteuert über „lost“ (0 = klares Bild, 1 = Signal weg)
+const PIP_SH = """
+shader_type canvas_item;
+uniform float lost=0.;
+uniform float tw=0.;
+float hh(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
+void fragment(){
+	vec2 uv=UV;
+	float t=floor(TIME*30.);
+	float band=step(.7,hh(vec2(floor(uv.y*28.),t)))*lost;
+	uv.x+=(hh(vec2(floor(uv.y*60.),t+3.))-.5)*.25*band+(hh(vec2(t,1.))-.5)*.02*lost;
+	vec3 c=texture(TEXTURE,uv).rgb;
+	vec3 cr=vec3(texture(TEXTURE,uv+vec2(.008*lost,0.)).r,c.g,texture(TEXTURE,uv-vec2(.008*lost,0.)).b);
+	c=mix(c,cr,lost);
+	float n=hh(floor(FRAGCOORD.xy*.5)+t*7.31);
+	c=mix(c,vec3(n),clamp(lost*1.4-.2,0.,1.));
+	c+=(n-.5)*.06;
+	c*=.92+.08*sin(uv.y*400.);
+	float v=length(UV-.5);c*=1.-v*v*.8;
+	COLOR=vec4(c,1.);
+}"""
 
 
 func _pip_start(sh: Dictionary) -> void:
@@ -34105,13 +33855,15 @@ func _pip_start(sh: Dictionary) -> void:
 	sv.size = Vector2i(512, 288)
 	sv.world_3d = get_viewport().world_3d
 	sv.msaa_3d = Viewport.MSAA_DISABLED
-	sv.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	sv.render_target_update_mode = SubViewport.UPDATE_ONCE
 	var pc = Camera3D.new()
 	pc.fov = 78.0
 	pc.near = 0.05
 	pc.far = 600.0
-	if cam != null and cam.environment != null:
-		pc.environment = cam.environment
+	# gleiche Umgebung, nur viel weniger Leuchtschein: auf dem kleinen Bild reichte er sonst übers halbe Fenster (alles weiß)
+	var pe: Environment = (cam.environment if cam != null and cam.environment != null else wenv).duplicate()
+	pe.glow_intensity *= 0.22
+	pc.environment = pe
 	sv.add_child(pc)
 	add_child(sv)
 	var cl = CanvasLayer.new()
@@ -34132,30 +33884,7 @@ func _pip_start(sh: Dictionary) -> void:
 	tr.stretch_mode = TextureRect.STRETCH_SCALE
 	tr.size = Vector2(w, h)
 	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	# Störung/Rauschen per Shader, gesteuert über „lost“ (0 = klares Bild, 1 = Signal weg)
-	var sm = ShaderMaterial.new()
-	var shd = Shader.new()
-	shd.code = """
-shader_type canvas_item;
-uniform float lost=0.;
-uniform float tw=0.;
-float hh(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}
-void fragment(){
-	vec2 uv=UV;
-	float t=floor(TIME*30.);
-	float band=step(.7,hh(vec2(floor(uv.y*28.),t)))*lost;
-	uv.x+=(hh(vec2(floor(uv.y*60.),t+3.))-.5)*.25*band+(hh(vec2(t,1.))-.5)*.02*lost;
-	vec3 c=texture(TEXTURE,uv).rgb;
-	vec3 cr=vec3(texture(TEXTURE,uv+vec2(.008*lost,0.)).r,c.g,texture(TEXTURE,uv-vec2(.008*lost,0.)).b);
-	c=mix(c,cr,lost);
-	float n=hh(floor(FRAGCOORD.xy*.5)+t*7.31);
-	c=mix(c,vec3(n),clamp(lost*1.4-.2,0.,1.));
-	c+=(n-.5)*.06;
-	c*=.92+.08*sin(uv.y*400.);
-	float v=length(UV-.5);c*=1.-v*v*.8;
-	COLOR=vec4(c,1.);
-}"""
-	sm.shader = shd
+	var sm = _shader_mat(PIP_SH)
 	tr.material = sm
 	box.add_child(tr)
 	var lb = Label.new()
@@ -34216,6 +33945,8 @@ func _pip_tick() -> void:
 		var pc: Camera3D = pip.cam
 		pc.global_position = P + vs * 0.45 + up * 0.08
 		pc.look_at(P + vs * 20.0, up)
+		if Engine.get_process_frames() % 2 == 0:
+			(pip.sv as SubViewport).render_target_update_mode = SubViewport.UPDATE_ONCE   # jedes zweite Bild reicht (sonst die ganze Szene doppelt)
 	elif float(pip.lost) < 0.0:
 		# eingeschlagen (oder verpufft): Kamera tot – Störung, Rauschen, SIGNAL LOST
 		pip.lost = now
