@@ -77,6 +77,10 @@ var last_c = 99
 # Waffen und Energie (wie im alten Spiel)
 const WP = [["rak", 0.18], ["lenk", 0.18], ["mine", 0.13], ["schild", 0.10], ["turbo", 0.12], ["beben", 0.09], ["wand", 0.07], ["blk", 0.036], ["orbs", 0.07]]   # Autopilot entfernt (John)
 const WP_AI = [["lenk", 0.33], ["rak", 0.23], ["mine", 0.19], ["schild", 0.1], ["turbo", 0.1], ["blk", 0.03]]
+# tubeOut (John): Gegner setzen auch Kraftfelder und ORBS; QUAKE, MEGA, FLARE und der zweite Platz bleiben beim Spieler
+const WP_AI_T = [["lenk", 0.28], ["rak", 0.2], ["mine", 0.16], ["schild", 0.1], ["turbo", 0.1], ["wand", 0.08], ["orbs", 0.08]]
+const AI_ORBS = 3    # so viele Gegner dürfen gleichzeitig ORBS haben
+const AI_WALLS = 2   # so viele gegnerische Kraftfelder stehen höchstens
 # eigene Farbe je Waffe, damit man sie im Augenwinkel unterscheiden kann
 const WC = {"rak": Color(1.0, 0.55, 0.12), "lenk": Color(1.0, 0.18, 0.22), "mine": Color(1.0, 0.86, 0.1), "orbs": Color(0.3, 0.6, 1.0),
 	"wand": Color(0.1, 0.95, 0.85), "beben": Color(0.72, 0.32, 1.0), "schild": Color(0.35, 1.0, 0.45), "turbo": Color(1.0, 0.3, 0.75), "auto": Color(0.92, 0.92, 0.95), "blk": Color(0.45, 0.8, 1.0)}
@@ -87,11 +91,12 @@ const WD = {"rak": "Flies straight ahead – aim by steering.", "lenk": "Locks o
 	"wand": "An energy wall ahead – rivals flying through it get zapped, and it stops rockets coming from behind.", "orbs": "Glowing orbs circle you and hit anyone close.",
 	"blk": "EMP! An electromagnetic pulse jams all rivals for 3 seconds – their instruments go haywire and they can't fire."}
 # tubeOut: was SUPER und MEGA aus jeder Waffe machen (für „How to play“)
+const WD_T = {"wand": "An energy wall ahead with one gap – left, middle or right. Miss the gap and you get zapped. Your own wall never hurts you, and it stops rockets that do not hit the gap. Rivals build them too: green posts mark the gap."}
 const WT = {"rak": ["Three rockets side by side.", "Five across the whole track, flying a full lap."],
 	"lenk": ["One missile ahead, one behind you.", "A triple missile that hunts for a whole lap, plus one behind you. Watch it hit on the missile cam."],
 	"mine": ["A carpet of mines across the whole track.", "Two carpets, one after the other."],
 	"orbs": ["Four orbs.", "Six orbs that last longer."],
-	"wand": ["Brakes rivals harder and hurts more.", "Two walls in a row."],
+	"wand": ["Brakes rivals harder and hurts more.", "Two red walls, one after the other, each with its gap in a different place."],
 	"beben": ["One wave ahead, one behind you.", "A second wave ahead on top."],
 	"schild": ["Adds 50 % energy.", "Nothing gets through for 10 seconds, plus 30 % energy."],
 	"turbo": ["Lasts longer and sends a shock wave back.", "Longer still, with a shield and two shock waves."]}
@@ -17256,6 +17261,8 @@ func _add_shot(from: Dictionary, at_player := false, homing := false, dir := 1.0
 	shot_seq += 1
 	shots.append({"id": shot_seq, "z": from.z + 1.0 * dir, "lat": from.lat, "t": 0.0, "pl": at_player, "hm": homing, "tg": tg, "dl": tan(from.psi) * dir if not at_player else 0.0, "n": mi, "own": from.idx, "dir": dir, "cl": cl, "sup": sp or cl,
 		"ov": float(from.spd), "z0": from.z + 1.0 * dir, "lap1": not homing and not at_player and not cl and dir > 0.0})   # normale Rakete: eine ganze Runde auf ihrer Spur
+	if T.TUBE and from.idx != 0 and not at_player:
+		_ai_rk_v(shots[shots.size() - 1], from, tg, homing, dir)
 	if cl or sp:
 		# Superwaffe: gold, größer, heller
 		(mi.material_override as StandardMaterial3D).albedo_color = Color(1.0, 0.78, 0.2)
@@ -17267,6 +17274,26 @@ func _add_shot(from: Dictionary, at_player := false, homing := false, dir := 1.0
 		lt.light_color = Color(1.0, 0.75, 0.25)
 		lt.light_energy *= 2.5
 	_snd("rak", -2.0, 1.0, (from.node as Node3D).global_position if from.idx != 0 else null)
+
+
+# tubeOut (John): Raketen der Gegner sind langsamer als deine – ab der Warnung bleiben rund zwei Sekunden für FLARE, Schild oder
+# Ausweichen. Das Tempo wird beim Abschuss aus dem Abstand zum Ziel bestimmt; mit einem kräftigen Boost entkommt man auch
+func _ai_rk_v(sh: Dictionary, from: Dictionary, tg, homing: bool, dir: float) -> void:
+	var t = tg
+	if t == null:
+		var bd = 60.0
+		for o in ships:
+			if o.idx != from.idx and not o.out and (o.z - from.z) * dir > 0.0 and (o.z - from.z) * dir < bd:
+				bd = (o.z - from.z) * dir
+				t = o
+	var d = absf(float(t.z) - float(from.z)) if t != null else 30.0
+	var tv = float(t.spd) if t != null else float(from.spd)
+	if dir < 0.0:
+		sh.vr = maxf(base_spd * 0.25, d / 1.5 - tv)   # nach hinten: das Ziel kommt ihr mit vollem Tempo entgegen
+		return
+	sh.vc = clampf(d / (2.0 if homing else 1.5), base_spd * 0.08, base_spd * (1.2 if homing else 0.6))   # Aufholtempo
+	sh.vr = maxf(tv, base_spd * 1.2) + sh.vc
+	sh.vt = t
 
 
 # Spiral-Raketen (Super: 2, Mega: 3): fliegen als Zopf umeinander gedreht, getroffen wird über die gemeinsame Bahn.
@@ -17405,6 +17432,21 @@ func _ai_weapons(o: Dictionary, dt: float, racing: bool) -> void:
 					_drop_mines(o, sup)
 					o.wpn = ""
 					break
+		"wand":
+			_ai_wall(o, sup)
+		"orbs":
+			var on_n = 0
+			var near = false
+			for x in ships:
+				if x.idx > 0 and x.orbs > 0.0:
+					on_n += 1
+				if x.idx != o.idx and not x.out and absf(wrapf(x.z - o.z, -T.LAP * 0.5, T.LAP * 0.5)) < 14.0:
+					near = true
+			if near and on_n < AI_ORBS:
+				o.orbs = 7.0
+				o.sorb = sup
+				o.wpn = ""
+				_snd("shield", -2.0, 1.2, (o.node as Node3D).global_position)
 		"blk":
 			# Licht aus, sobald jemand in der Nähe ist (vor oder hinter ihm)
 			for x in ships:
@@ -17413,6 +17455,8 @@ func _ai_weapons(o: Dictionary, dt: float, racing: bool) -> void:
 					o.wpn = ""
 					break
 		_:
+			if T.TUBE and ships[0].z - o.z > -1.0 and ships[0].z - o.z < 9.0:
+				return   # klebt an deinem Heck: aus dieser Nähe bliebe keine Zeit zum Reagieren
 			for x in ships:
 				if x.idx != o.idx and not x.out and x.z - o.z > 3.0 and x.z - o.z < 30.0:
 					_add_shot(o, false, o.wpn == "lenk", 1.0, sup and o.wpn == "rak", sup)
@@ -17431,7 +17475,66 @@ var orb_n = []
 var orb_key = Vector4(-1, -1, -1, -1)
 
 
+# tubeOut: ORBS der Gegner – zwei Kugeln (SUPER vier) in Rot, damit man sie nicht mit den eigenen verwechselt. Eigener Vorrat,
+# gleiche Bauart der Materialien wie bei dir, keine Lampen (mehr als eine Handvoll Lichter verträgt das Handy nicht)
+var orb_ai = []
+
+
+func _orbs_ai(dt: float, live: bool) -> void:
+	var used = 0
+	var tt = Time.get_ticks_msec() / 1000.0
+	for o in ships:
+		if o.idx == 0:
+			continue
+		if live:
+			o.orbs = maxf(0.0, o.orbs - dt)
+		if o.orbs <= 0.0 or o.out or used >= AI_ORBS * 4 or (live and o.orbs < 1.2 and fmod(o.orbs, 0.25) >= 0.15):
+			continue
+		var nd: Node3D = o.node
+		var bb: AABB = nd.get_meta("bb")
+		var bx = nd.global_transform.basis.orthonormalized()
+		var ctr: Vector3 = nd.global_transform * (bb.get_center() + Vector3(0, 0.05, 0))
+		var so: bool = o.get("sorb", false)
+		var no = 4 if so else 2
+		for j in range(no):
+			if used >= AI_ORBS * 4:
+				break
+			if used < orb_ai.size() and not is_instance_valid(orb_ai[used]):
+				orb_ai.clear()
+				used = 0
+			if used >= orb_ai.size():
+				var nn = _glow_node(_lowsphere(0.1, 16, 8), Color(4.0, 0.35, 0.25), 3.0)
+				nn.set_meta("keep", true)
+				orb_ai.append(nn)
+			var mi: MeshInstance3D = orb_ai[used]
+			used += 1
+			mi.visible = nd.visible
+			var a = tt * 6.0 + j * TAU / no + o.idx
+			mi.global_position = ctr + bx.x * cos(a) * 0.8 + bx.z * sin(a) * 0.92 + bx.y * (0.08 * sin(a * 2.0))
+			if not live or state != "race":
+				continue
+			for x in ships:
+				if x.idx == o.idx or x.out or race_t - float(x.get("orbT", -9.0)) <= 0.8:
+					continue
+				var op: Vector3 = (x.node as Node3D).global_position + Vector3(0, 0.15, 0)
+				if mi.global_position.distance_squared_to(op) < 0.5625:
+					x.orbT = race_t
+					if x.idx != 0 and not _prot(x):
+						x.slow = minf(x.slow, 0.55)
+					_dmg(x, (0.2 if so else 0.1) * (1.0 if x.idx == 0 else 0.4), o.idx, "orbs", so)   # Gegner untereinander schwächer, sonst ist das Feld nach einer Runde leer
+					_burst(mi.global_position, fxr.spark, 50, 0.6, 5.0, 11.0, 180.0, Vector3(0, -6, 0), 0.6, 0.6, 1.2,
+						_ramp([[0.0, Color(6, 6, 8, 1)], [1.0, Color(1, 0.5, 0.2, 0)]]), null, true, false, 0.1)
+					_snd("zap", 2.0, 1.4, op)
+					if x.idx == 0:
+						shake = maxf(shake, 0.4)
+	for i in range(used, orb_ai.size()):
+		if is_instance_valid(orb_ai[i]):
+			(orb_ai[i] as Node3D).visible = false
+
+
 func _orbs_update(dt: float, live: bool) -> void:
+	if T.TUBE:
+		_orbs_ai(dt, live)
 	var g: Dictionary = ships[0]
 	if live:
 		g.orbs = maxf(0.0, g.orbs - dt)
@@ -17615,6 +17718,10 @@ func _fire_w(g: Dictionary, w: String, sup: bool) -> void:
 			shake = maxf(shake, 1.5 * float(fx.quake.shake))
 			_flash(_hs(Color(1.0, 0.5, 0.15), float(fx.quake.hue)), 0.45 * minf(1.0, float(fx.quake.glow)))
 		"wand":
+			if T.TUBE:
+				_wall_put(g.idx, g.z + 20.0, sup, false, _wall_gap())
+				_snd("wallon")
+				return
 			var mi = _wall_node(sup)
 			var z = g.z + 20.0
 			_wall_pose(mi, z, 0.0, 0.0)
@@ -17920,6 +18027,10 @@ func _fire_mega(g: Dictionary, w: String) -> void:
 			_blackout(g, 3.0, true, 0.25)
 		"wand":
 			# zwei Barrieren hintereinander: bremsen deutlich, je 20 % Schaden (zusammen 40 %)
+			if T.TUBE:
+				_wall_pair(g.idx, g.z + 20.0)
+				_snd("wallon", 2.0, 0.8)
+				return
 			for dz in [20.0, 30.0]:
 				var mi = _wall_node(true)
 				var z = g.z + dz
@@ -17984,7 +18095,7 @@ func _quake_make(z: float, dir: float, old) -> Dictionary:
 	return {"z": z, "age": 0.0, "hit": [], "n": crest, "l": lt, "dir": dir}
 
 
-const QUAKE_VK = 2.0   # tubeOut (John): Schockwelle doppelt so schnell – vorwärts und rückwärts, normal, SUPER und MEGA
+const QUAKE_VK = 1.7   # tubeOut (John): Schockwelle erst doppelt so schnell, dann wieder 15 % langsamer – vorwärts und rückwärts, normal, SUPER und MEGA
 
 
 # Ist die Welle in diesem Bild über die Stelle z gerollt? tubeOut: der ganze Weg seit dem letzten Bild zählt – bei doppeltem
@@ -18402,7 +18513,7 @@ func _show_help(on: bool) -> void:
 			["mega", "Mega", "Your third cube turns it MEGA. After that, every cube gives you 10 % energy."],
 			["#", "Weapons", ""]]
 		for w in ["rak", "lenk", "mine", "orbs", "wand", "beben", "schild", "turbo"]:
-			rows.append([w, WN[w].capitalize(), WD[w], WT[w]])
+			rows.append([w, WN[w].capitalize(), WD_T.get(w, WD[w]), WT[w]])
 	for r in rows:
 		if r[0] == "#":
 			var hd = _lbl(r[1], 34)
@@ -19717,6 +19828,11 @@ func _weapons(dt: float, racing: bool) -> void:
 				vs *= float(fx.phys.get("hmSpeed", 1.0))   # tubeOut: Regler „Lenkrakete Tempo“ gilt auch für die Mega-Lenkrakete (John)
 		elif not sh.pl:
 			vs = maxf(spd, float(sh.get("ov", 0.0)) + base_spd * 1.4)   # normale Rakete immer klar schneller als ihr Schütze – sonst bleibt sie hinter dir und man sieht sie nie
+		if sh.has("vr"):
+			vs = sh.vr
+			var vt = sh.get("vt")
+			if vt != null and float(vt.z) > float(sh.z):   # wird das Ziel langsamer, holt sie nicht schneller auf – wird es schneller, entkommt es
+				vs = minf(vs, maxf(float(vt.spd), base_spd * 0.6) + float(sh.vc))
 		var drp = float(sh.get("drp", 0.0))   # normal 0: zündet sofort; nur beim Close-up klinkt sie sichtbar aus
 		var dropping = sh.t < drp
 		if dropping:
@@ -19792,6 +19908,10 @@ func _weapons(dt: float, racing: bool) -> void:
 				continue
 			var wzz = float(w.z) + T.LAP * round((float(sh.z) - float(w.z)) / T.LAP)
 			if (z0 - wzz) * (float(sh.z) - wzz) <= 0.0 and z0 != float(sh.z):
+				if w.has("gap"):
+					var gpr = _gap_at(wzz, int(w.gap))
+					if absf(float(sh.lat) - gpr.x) < gpr.y:
+						continue   # durch die Lücke
 				walled = true
 				w.hf = 1.0
 				_explode(wzz - 0.3 * sdir, sh.lat, false, 0.6)
@@ -19992,8 +20112,10 @@ func _weapons(dt: float, racing: bool) -> void:
 	for i in range(walls.size() - 1, -1, -1):
 		var w = walls[i]
 		w.age += dt
+		if T.TUBE:
+			_wall_cross(w, dt)
 		for o in ships:
-			if o.idx != 0 and not o.out and not w.hit.has(o.idx) and o.z >= w.z and o.z - o.spd * dt * 1.5 < w.z + 0.01:
+			if not T.TUBE and o.idx != 0 and not o.out and not w.hit.has(o.idx) and o.z >= w.z and o.z - o.spd * dt * 1.5 < w.z + 0.01:
 				w.hit.append(o.idx)
 				var ws: bool = w.get("sup", false)
 				var wm: bool = w.get("mega", false)
@@ -20038,6 +20160,7 @@ uniform float sd=0.;
 uniform vec3 wc=vec3(1.,.5,.1);
 uniform float bk=1.;
 uniform float gk=1.;
+uniform float gpx=.5;uniform float gpw=0.;   // tubeOut: Mitte und halbe Breite der Lücke (0 = keine)
 float h11(float x){return fract(sin(x*127.1)*43758.5453);}
 float h21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float n1(float x){float i=floor(x),f=fract(x);return mix(h11(i),h11(i+1.),f*f*(3.-2.*f));}
@@ -20064,8 +20187,189 @@ void fragment(){
 		float d=abs(uv.y-pth);
 		c+=(vec3(.75,.9,1.)*exp(-d*170.)*4.+vec3(.5,.6,1.)*exp(-d*28.)*.45)*on*bk;
 	}
+	if(gpw>0.){
+		float gd=abs(uv.x-gpx)-gpw;                       // <0 = in der Lücke
+		if(gd<-.012)discard;
+		c=mix(vec3(.08,2.2,.45),c,smoothstep(.0,.014,gd)); // grüne Pfosten links und rechts
+	}
 	ALBEDO=c*a*(1.+hit*2.5);
 }"""
+
+
+# ---------------------------------------------------------------- tubeOut (John): Kraftfeld mit Lücke
+# Die Fahrbahn ist in drei Bahnen geteilt, eine davon ist frei (gap -1 links, 0 Mitte, 1 rechts) – die Lage ist Zufall und bleibt,
+# solange das Feld steht. Gilt für alle: Gegner setzen auch welche. Durch das eigene fliegt jeder ungestraft.
+# Rot = Doppelfeld (MEGA bei dir, SUPER bei Gegnern): dahinter kommt ein zweites mit der Lücke woanders.
+const WALL_T2 = 1.5   # Abstand der beiden Felder in Sekunden Fahrt – die Bahn ganz zu wechseln dauert gut eine halbe
+
+
+func _wall_gap(other := 9) -> int:
+	var l = [-1, 0, 1]
+	l.erase(other)
+	return l[randi() % l.size()]
+
+
+# Mitte und halbe Breite der freien Bahn an der Stelle z
+func _gap_at(z: float, gap: int) -> Vector2:
+	var w = T.TW * T.cwidth(z)
+	return Vector2(gap * w * 2.0 / 3.0, w / 3.0)
+
+
+func _wall_put(own: int, z: float, sup: bool, dbl: bool, gap: int) -> void:
+	var mi = _wall_node(true)   # deckende Bauart für alle: durchscheinend ging das Feld im hellen Tunnelgitter unter
+	mi.set_meta("sup", sup)
+	mi.set_meta("gap", gap)
+	mi.set_meta("dbl", dbl)
+	_wall_pose(mi, z, 0.0, 0.0)
+	walls.append({"z": z, "age": 0.0, "hit": [], "n": mi, "hf": 0.0, "sup": sup, "mega": dbl, "own": own, "gap": gap})
+
+
+func _wall_pair(own: int, z: float) -> void:
+	var a = _wall_gap()
+	_wall_put(own, z, true, true, a)
+	_wall_put(own, z + maxf(60.0, base_spd * 1.4 * WALL_T2), true, true, _wall_gap(a))
+
+
+# Gegner stellt ein Kraftfeld auf: nur wenn jemand hinter ihm kommt, höchstens AI_WALLS gleichzeitig, und nie dir direkt vor die Nase
+func _ai_wall(o: Dictionary, sup: bool) -> void:
+	var n = 0
+	for w in walls:
+		if int(w.get("own", 0)) != 0:
+			n += 1
+	var room = AI_WALLS - n
+	var someone = false
+	for x in ships:
+		var d = wrapf(o.z - x.z, -T.LAP * 0.5, T.LAP * 0.5)
+		if x.idx != o.idx and not x.out and d > 4.0 and d < 160.0:
+			someone = true
+	if room <= 0 or not someone:
+		o.wT = 1.0
+		return
+	var z = o.z + 20.0
+	var far = base_spd * 1.4 * 1.8   # knapp zwei Sekunden Vorwarnung
+	var dg = wrapf(z - ships[0].z, -T.LAP * 0.5, T.LAP * 0.5)
+	if dg > -4.0 and dg < far:
+		z += far - dg
+	if sup and room >= 2:
+		_wall_pair(o.idx, z)
+	else:
+		_wall_put(o.idx, z, false, false, _wall_gap())
+	_snd("wallon", -4.0, 0.9, (o.node as Node3D).global_position)
+	o.wpn = ""
+
+
+# wer in diesem Bild durch ein Feld fliegt: in der Lücke passiert nichts, sonst Schaden (dich bremst es nicht – John: „nix soll mich bremsen“)
+func _wall_cross(w: Dictionary, dt: float) -> void:
+	for o in ships:
+		if o.idx == int(w.own) or o.out or w.hit.has(o.idx):
+			continue
+		var d = wrapf(o.z - w.z, -T.LAP * 0.5, T.LAP * 0.5)
+		if d < 0.0 or d >= o.spd * dt * 1.5 + 0.01:
+			continue
+		w.hit.append(o.idx)
+		var gp = _gap_at(w.z, int(w.gap))
+		if _ev("WALLDBG") != "":
+			print("WALLX schiff=%d feld=%d doppelt=%s lat=%.2f luecke=%.2f %s" % [o.idx, int(w.own), str(w.get("mega", false)), o.lat, gp.x, "DURCH" if absf(o.lat - gp.x) < gp.y else "TREFFER"])
+		if absf(o.lat - gp.x) < gp.y:
+			if o.idx == 0:
+				_snd("pick", -6.0, 1.3)
+			continue
+		var ws: bool = w.sup
+		var dbl: bool = w.get("mega", false)
+		if o.idx != 0 and not _prot(o):
+			o.slowT = 4.0 if ws else 2.5
+			if ws:
+				o.slow = minf(o.slow, 0.3 if dbl else 0.35)
+		w.hf = 1.0
+		if o.idx == 0 and not _prot(o):
+			_msg("FORCE FIELD", Color(1.0, 0.35, 0.3))
+			shake = maxf(shake, 0.6)
+		_dmg(o, 0.05 if o.idx != 0 and int(w.own) != 0 else 0.2 if dbl else (0.25 if ws else (0.1 if int(w.own) == 0 else 0.15)), int(w.own), "wall", ws and int(w.own) == 0)
+		_zap_ship(o)
+		_snd("zap", 2.0, 1.0, (o.node as Node3D).global_position if o.idx != 0 else null)
+
+
+# Gegner vor einem fremden Kraftfeld: gut die Hälfte sieht die Lücke rechtzeitig und zieht hinüber
+func _ai_gap(o: Dictionary) -> float:
+	var best = 95.0
+	var tg = INF
+	for w in walls:
+		if int(w.get("own", 0)) == o.idx or w.hit.has(o.idx):
+			continue
+		var d = wrapf(w.z - o.z, -T.LAP * 0.5, T.LAP * 0.5)
+		if d > 0.0 and d < best:
+			best = d
+			if not w.has("see"):
+				w.see = {}
+			if not w.see.has(o.idx):
+				w.see[o.idx] = randf() < 0.5
+			tg = _gap_at(w.z, int(w.gap)).x if w.see[o.idx] else INF
+	return tg
+
+
+# Vorwarnung: drei Bahnen, die freie leuchtet grün; Rahmen rot = es folgt noch ein zweites Feld
+var wlamp: Control = null
+var wlamp_w = null
+
+
+func _wall_warn(racing: bool) -> void:
+	var g: Dictionary = ships[0]
+	var best = base_spd * 1.4 * 2.6
+	var bw = null
+	if racing and not g.out:
+		for w in walls:
+			if int(w.get("own", 0)) == 0 or w.hit.has(0):
+				continue
+			var d = wrapf(w.z - g.z, -T.LAP * 0.5, T.LAP * 0.5)
+			if d > 0.0 and d < best:
+				best = d
+				bw = w
+	if wlamp == null:
+		if bw == null:
+			return
+		wlamp = Control.new()
+		wlamp.anchor_left = 0.5
+		wlamp.anchor_right = 0.5
+		wlamp.offset_left = -110
+		wlamp.offset_right = 110
+		wlamp.offset_top = WLAMP_Y
+		wlamp.offset_bottom = WLAMP_Y + 100
+		wlamp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		wlamp.draw.connect(_wall_lamp_draw)
+		(hud.fire as Control).get_parent().add_child(wlamp)
+	if bw != null and bw != wlamp_w:
+		_snd("minewarn", -2.0, 1.25)
+	wlamp_w = bw
+	wlamp.visible = bw != null
+	if bw != null:
+		wlamp.queue_redraw()
+
+
+const WLAMP_Y = 600   # unter den Hinweisen und der Raketenwarnung im Helm
+
+
+func _wall_lamp_draw() -> void:
+	if wlamp_w == null:
+		return
+	var dbl: bool = wlamp_w.get("mega", false)
+	var gap = int(wlamp_w.gap)
+	var pu = 0.6 + 0.4 * sin(Time.get_ticks_msec() * 0.014)
+	var bad = Color(1.0, 0.16, 0.12) if dbl else Color(1.0, 0.55, 0.15)
+	var ok = Color(0.35, 1.0, 0.5)
+	var fnt = ThemeDB.fallback_font
+	var t = "DOUBLE FIELD" if dbl else "FORCE FIELD"
+	var tw = fnt.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x
+	wlamp.draw_string_outline(fnt, Vector2(110 - tw * 0.5, 22), t, HORIZONTAL_ALIGNMENT_LEFT, -1, 24, 6, Color(0, 0, 0, 0.7))
+	wlamp.draw_string(fnt, Vector2(110 - tw * 0.5, 22), t, HORIZONTAL_ALIGNMENT_LEFT, -1, 24, bad.lerp(Color.WHITE, 0.25))
+	for k in range(3):
+		var r = Rect2(4 + k * 72, 34, 68, 52)
+		if k - 1 == gap:
+			wlamp.draw_rect(r, Color(0, 0, 0, 0.35))
+			wlamp.draw_rect(r, Color(ok, pu), false, 4.0)
+			var c = r.get_center()
+			wlamp.draw_polyline(PackedVector2Array([c + Vector2(-15, 9), c + Vector2(0, -9), c + Vector2(15, 9)]), Color(ok, pu), 6.0, true)
+		else:
+			wlamp.draw_rect(r, Color(bad, 0.75))
 
 
 func _swall_node() -> MeshInstance3D:
@@ -20141,6 +20445,14 @@ func _wall_node(sup := false) -> MeshInstance3D:
 	return mi
 
 
+func _wall_meta(mi: MeshInstance3D, e: Array) -> void:
+	if e.size() > 5:
+		mi.set_meta("gap", int(e[4]))
+		mi.set_meta("dbl", int(e[5]) == 1)
+		mi.set_meta("wkey", Vector4(-1, -1, -1, -1))   # Knoten aus dem Vorrat: Farbe neu setzen
+		mi.set_meta("gkey", Vector4(-9, 0, 0, 0))
+
+
 func _wall_pose(mi: MeshInstance3D, z: float, age: float, hf: float) -> void:
 	var f = T.frame(z)
 	var X: Dictionary = fx.wall
@@ -20169,10 +20481,27 @@ func _wall_pose(mi: MeshInstance3D, z: float, age: float, hf: float) -> void:
 		(mi.get_meta("l") as OmniLight3D).light_color = _hs(Color(1.0, 0.55, 0.15), float(X.hue))
 	var a = clampf(minf(age / 0.3, (5.3 * float(X.dur) - age) / 0.4), 0.0, 1.0)
 	var m: ShaderMaterial = mi.material_override
+	if mi.has_meta("gap"):
+		var gkey = Vector4(int(mi.get_meta("gap")), wsz.x, 1.0 if mi.get_meta("dbl", false) else 0.0, wkey.w)
+		if mi.get_meta("gkey", Vector4(-9, 0, 0, 0)) != gkey:
+			mi.set_meta("gkey", gkey)
+			var gp = _gap_at(z, int(mi.get_meta("gap")))
+			m.set_shader_parameter("gpx", 0.5 + gp.x / wsz.x)
+			m.set_shader_parameter("gpw", gp.y / wsz.x)
+			# Leuchtkraft begrenzt: mit Regler Glow 6 war das ganze Tunnelende weiß und die Lücke nicht zu erkennen
+			m.set_shader_parameter("gk", minf(float(X.glow), 1.0) * (1.25 if mi.get_meta("sup", false) else 1.0))
+			m.set_shader_parameter("bk", minf(float(X.bolts), 1.2))
+			m.set_shader_parameter("wc", Vector3(1.0, 0.42, 0.05))   # einzelnes Feld: orange
+			(mi.get_meta("l") as OmniLight3D).light_color = Color(1.0, 0.5, 0.12)
+			if mi.get_meta("dbl", false):
+				m.set_shader_parameter("wc", Vector3(1.0, 0.04, 0.03))   # Doppelfeld: rot
+				(mi.get_meta("l") as OmniLight3D).light_color = Color(1.0, 0.1, 0.08)
 	m.set_shader_parameter("a", a)
 	m.set_shader_parameter("hit", hf)
 	var l: OmniLight3D = mi.get_meta("l")
 	l.light_energy = (2.2 * float(X.glow) + randf() * 1.2 * float(X.bolts) + hf * 6.0) * a
+	if mi.has_meta("gap"):
+		l.light_energy = minf(l.light_energy, 3.0 * a)
 
 
 # Blitze, die um ein Schiff zucken, nachdem es durch die Wand geflogen ist
@@ -20354,9 +20683,14 @@ func _record(dt: float) -> void:
 		m.append([x.z, x.lat])
 	var wl = []
 	for x in walls:
-		wl.append([x.z, x.age, x.hf, 1 if x.get("sup", false) else 0])
+		wl.append([x.z, x.age, x.hf, 1 if x.get("sup", false) or x.has("gap") else 0] + ([int(x.gap), 1 if x.get("mega", false) else 0] if x.has("gap") else []))
+	var oa = []   # ORBS der Gegner: Nummer, SUPER
+	if T.TUBE:
+		for x in ships:
+			if x.idx > 0 and x.orbs > 0.0 and not x.out:
+				oa.append([x.idx, x.get("sorb", false)])
 	rec.append({"t": rec_clk, "s": sh, "w": w, "m": m, "wl": wl, "q": [quake.z, quake.get("qs", 0.0)] if quake != null else null, "q2": [quake2.z, quake2.get("qs", 0.0)] if quake2 != null else null, "so": ships[0].get("sorb", false),
-		"sh": ships[0].shield, "ob": ships[0].orbs, "ev": rec_ev})
+		"sh": ships[0].shield, "ob": ships[0].orbs, "oa": oa, "ev": rec_ev})
 	rec_ev = []
 
 
@@ -20563,6 +20897,13 @@ func _replay(dt: float) -> void:
 		_shield_vis(o)
 	var g: Dictionary = ships[0]
 	g.orbs = f0.ob
+	if T.TUBE:
+		for x in ships:
+			if x.idx > 0:
+				x.orbs = 0.0
+		for x in f0.get("oa", []):
+			ships[int(x[0])].orbs = 5.0
+			ships[int(x[0])].sorb = x[1]
 	g.sorb = f0.get("so", false)
 	g.auto = 0.0
 	_orbs_update(dt, false)
@@ -20702,9 +21043,11 @@ func _replay(dt: float) -> void:
 			wn.append(x)
 	var pw = _pool("walls", wn.size(), _wall_node)
 	for i in range(wn.size()):
+		_wall_meta(pw[i], wn[i])
 		_wall_pose(pw[i], wn[i][0], wn[i][1], wn[i][2])
 	var pws = _pool("swalls", ws.size(), _swall_node)
 	for i in range(ws.size()):
+		_wall_meta(pws[i], ws[i])
 		_wall_pose(pws[i], ws[i][0], ws[i][1], ws[i][2])
 	if f0.q != null:
 		_rset("qz", f0.q[0])
@@ -23075,9 +23418,14 @@ func _ai_inp(o: Dictionary, t: float, dt: float) -> float:
 	if bk > 0.0:
 		# geblendet: schlingert unsicher hin und her und trifft öfter die Bande
 		tg += (sin(race_t * 1.25 + float(o.ai)) * 1.4 + sin(race_t * 2.9 + float(o.ai) * 2.3) * 0.7) * clampf(bk, 0.0, 1.0)
-	o.tl += (tg - o.tl) * (1.0 - exp(-dt / (0.5 if bk > 0.0 else 1.2)))
+	var gz = INF
+	if T.TUBE and not walls.is_empty():
+		gz = _ai_gap(o)
+		if gz != INF:
+			tg = gz
+	o.tl += (tg - o.tl) * (1.0 - exp(-dt / (0.5 if bk > 0.0 else (0.25 if gz != INF else 1.2))))
 	var turn: float = T.kap(zz) * spd * ((1.0 - 0.75 * clampf(absf(T.bank(zz)) / 0.95, 0.0, 1.0)) if T.M else 1.0)
-	var vd = clampf((o.tl - o.lat) / 0.9, -3.0, 3.0)
+	var vd = clampf((o.tl - o.lat) / 0.9, -3.0, 3.0) if gz == INF else clampf((o.tl - o.lat) / 0.4, -5.0, 5.0)
 	var vdes = asin(clampf(vd / spd, -0.3, 0.3))
 	var pdes = vdes - turn / 7.0 + (vdes - o.vpsi) * 0.5
 	return clampf((6.0 * (pdes - o.psi) - turn) / YAW_AI, -1.0, 1.0)
@@ -24072,6 +24420,8 @@ func _process(delta: float) -> void:
 	_weapons(dt, racing)
 	_cp("mine_warn")
 	_mine_warn(dt, racing)
+	if T.TUBE:
+		_wall_warn(racing)
 	_cp("race_end_check")
 	# tubeOut (John): nach dem letzten Abschuss (oder dem eigenen Aus) noch ~2,5 s weiterlaufen lassen, damit man
 	# den Pixel-Zerfall sieht, bevor die Menüs kommen
@@ -34003,7 +34353,7 @@ func _wcube_ai(o: Dictionary) -> void:
 	_wcube_set_w(c, _pick_w())
 	c.fl = 1.0
 	var usable = false
-	for x in WP_AI:
+	for x in (WP_AI_T if T.TUBE else WP_AI):
 		if x[0] == w:
 			usable = true
 	if o.wpn == "":
@@ -34443,6 +34793,8 @@ func _mmap_weapons(cv: Control, area: Rect2, r: float) -> void:
 			continue
 		var qd = _mmap_qd(float(w.z), area)
 		var col = Color(0.3, 0.9, 1.0, 0.95)
+		if T.TUBE and int(w.get("own", 0)) != 0:
+			col = Color(1.0, 0.25, 0.2, 0.95) if w.get("mega", false) else Color(1.0, 0.6, 0.2, 0.95)   # vom Gegner
 		cv.draw_line(qd[0] - qd[2] * r * 2.6, qd[0] + qd[2] * r * 2.6, col, maxf(3.0, r * 0.7), true)
 		var rest = maxf(0.0, 5.3 * float(fx.wall.dur) - float(w.age))
 		_mmap_lbl(cv, qd[0] + qd[2] * side_off + Vector2(0, fs * 0.35), "WALL %ds" % int(ceil(rest)), col, fs)
