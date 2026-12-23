@@ -196,7 +196,7 @@ func _ready() -> void:
 	_export_race()   # Rennversion immer auf dem neuesten Stand halten
 	if auto_race:
 		auto_race = false
-		_start_race.call_deferred()
+		_start_race.call_deferred(true)
 
 
 # ================================================================== Geometrie der Teile
@@ -620,7 +620,7 @@ func _swipe_hook(b: Control, sc: ScrollContainer) -> void:
 # Schwung beim Wischen (John: anstupsen und die Reihe rollt weiter – auch wenn der Finger auf einer Kachel startet):
 # beim Wischen wird das Tempo mitgemessen, beim Loslassen gleitet die Reihe weiter und bremst sanft ab
 func fling_stop(sc: ScrollContainer) -> void:
-	var tw = sc.get_meta("ftw", null)
+	var tw = sc.get_meta("ftw") if sc.has_meta("ftw") else null
 	if tw is Tween and (tw as Tween).is_valid():
 		(tw as Tween).kill()
 	sc.set_meta("fv", 0.0)
@@ -2416,7 +2416,8 @@ func _clear_stop_mark() -> void:
 	stop_mark = null
 
 
-func _start_race() -> void:
+## auto = vom Hauptmenü nur zum Neuberechnen hier durchgereicht; sonst hat man im Baukasten auf „Rennen“ getippt
+func _start_race(auto := false) -> void:
 	if drive != null:
 		return
 	if not closed:
@@ -2450,6 +2451,7 @@ func _start_race() -> void:
 	var M: GDScript = load("res://main.gd")
 	M.set("custom_on", true)
 	M.set("restart", true)   # im Spiel gleich losfahren
+	M.set("tun_built", not auto)   # tubeOut: aus dem Baukasten heraus die Tunnel so zeigen, wie sie gebaut sind
 	get_tree().change_scene_to_file("res://main.tscn")
 
 

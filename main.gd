@@ -9,6 +9,7 @@ static var pending_test = false
 static var stt_spd = 1.0   # Tempo auf der Teststrecke (Anteil vom normalen Tempo)   # Neustart direkt in die Lenk-Teststrecke   # nach dem FX Lab gleich wieder ins Free ride (Live-Regler vom PC)
 static var restart = false
 static var custom_on = false   # Eigene Strecke aus dem Baukasten fahren (bleibt über Neustarts der Szene erhalten)
+static var tun_built = false   # tubeOut: Rennen direkt aus dem Baukasten gestartet – Tunnel genau so zeigen, wie sie gebaut sind
 # Fehlerprotokoll (bleibt über Neustarts der Szene erhalten): Spur der letzten Ereignisse, Fehlermeldungen, letzter Haltepunkt
 static var dg_trail: Array = []
 static var dg_init = false
@@ -60,7 +61,7 @@ var bld_mm: MultiMesh
 var cam: Camera3D
 var ships: Array = []  # Zustand je Gleiter (Dictionary), [0] = du
 var state = "menu"
-var cfg = {"scol": 0, "pads": 0, "ship": 0, "speed": 1.0, "gfx": 2, "glow": 0.5, "neon": 0.8, "vol": 0.9, "ai": 1.05, "look": 0, "res": 0.85, "fps": 1, "fpsv": 0, "cap": 0, "perf": 0, "pname": "", "tips": 1, "tseen": "", "live": 0, "comic": 1, "hud": 2, "ctrl": 1, "music": 0.6, "voice": 1.0, "vib": 1, "kcam": 0, "mcam": 1, "view": 0, "vmode": 0, "trk": 1, "tmega": 0, "emp": 1, "pwarn": 0, "vtg": 1, "fblur": 1, "osong": "", "osongn": "", "duck": 0.5, "sfx": 1.0, "dvoice": 0.5, "osongl": [], "tsong": 0, "hvj": "", "phys_slots": [null, null, null], "psty": -1}
+var cfg = {"scol": 0, "dsty": 7, "pads": 0, "ship": 0, "speed": 1.0, "gfx": 2, "glow": 0.5, "neon": 0.8, "vol": 0.9, "ai": 1.05, "look": 0, "res": 0.85, "fps": 1, "fpsv": 0, "cap": 0, "perf": 0, "pname": "", "tips": 1, "tseen": "", "live": 0, "comic": 1, "hud": 2, "ctrl": 1, "music": 0.6, "voice": 1.0, "vib": 1, "kcam": 0, "mcam": 1, "view": 0, "vmode": 0, "trk": 1, "tmega": 0, "emp": 1, "pwarn": 0, "vtg": 1, "fblur": 1, "osong": "", "osongn": "", "duck": 0.5, "sfx": 1.0, "dvoice": 0.5, "osongl": [], "tsong": 0, "hvj": "", "phys_slots": [null, null, null], "psty": -1}
 var neon_mats = []  # [Material, Grundhelligkeit]
 var snd = {}
 var loops = {}
@@ -1471,11 +1472,13 @@ func _credits_list() -> Array:
 	var c = [[_logo_txt(), true], ["A game by John Oguagwula", false], ["Idea, design & direction\nJohn Oguagwula", false]]
 	for sh in ([SHIPS[R37]] if T.TUBE else SHIPS):   # tubeOut: nur Johns R-37 (keine fremden Modelle)
 		c.append([str(sh[1]) + "\n" + str(sh[3]), false])
-	c.append(["Characters, hologram & start girl\nJohn · 3D via Tripo AI · dance by Mixamo (Adobe)", false])
-	if str(cfg.get("osongn", "")) != "" and music_cur == "own":
-		c.append(["Music\n" + str(cfg.osongn), false])
+	c.append(["Characters, hologram & start girl\nJohn Oguagwula · 3D via Tripo AI · dance by Mixamo (Adobe)", false])
+	# John: die Songs sind sein Werk (Stil, Stimme, viele Fassungen) – sein Name steht vorn, das Werkzeug nur dahinter
+	var osn = str(cfg.get("osongn", "")) if music_cur == "own" else ""
+	if osn != "" and osn != "Elevation":
+		c.append(["Music\n" + osn, false])   # selbst gewählter Song vom Handy
 	else:
-		c.append(["Music\nJohn · made with Suno", false])
+		c.append(["Music" + (" · “%s”" % osn if osn != "" else "") + "\nJohn Oguagwula · created with Suno", false])
 	c.append(["Voices & sound effects\nElevenLabs", false])
 	c.append(["Textures\nambientCG (CC0)", false])
 	c.append(["Earth maps\nSolar System Scope, CC BY 4.0", false])
@@ -4175,6 +4178,16 @@ func _tun_sw_ui(bx: VBoxContainer) -> void:
 	bx.add_child(sc)
 	var row = HBoxContainer.new()
 	row.add_theme_constant_override("separation", 10)
+	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	row.mouse_filter = Control.MOUSE_FILTER_STOP
+	row.gui_input.connect(func(ev):   # Finger in der Lücke zwischen zwei Kacheln: genauso schieben wie auf einer Kachel
+		if ev is InputEventMouseButton and ev.button_index == MOUSE_BUTTON_LEFT:
+			if ev.pressed:
+				_row_stop(sc)
+			else:
+				_row_release(sc)
+		elif ev is InputEventMouseMotion and (ev.button_mask & MOUSE_BUTTON_MASK_LEFT) != 0:
+			_row_move(sc, ev.relative.x))
 	sc.add_child(row)
 	# Halter: ein Lambda sieht sich selbst nicht – über das Array ruft die Kachel die neue Reihe auf (Stern sofort sichtbar)
 	var fh = [null]
@@ -4208,7 +4221,7 @@ func _tun_sw_ui(bx: VBoxContainer) -> void:
 					if b.get_meta("sw", false) or absf(dx) > 12.0:
 						b.set_meta("sw", true)
 						b.set_meta("tok", -1)   # langes Drücken abbrechen
-						sc.scroll_horizontal -= int(ev.relative.x))
+						_row_move(sc, ev.relative.x))
 			var sb = StyleBoxFlat.new()
 			var col: Color = t[2]
 			sb.bg_color = Color(col.r * 0.18, col.g * 0.18, col.b * 0.18, 0.95)
@@ -4222,14 +4235,15 @@ func _tun_sw_ui(bx: VBoxContainer) -> void:
 			# Loslassen verfällt) – vorher zählte die Zeitspanne zwischen Drücken und Loslassen, und ein Ruckler beim
 			# Umbauen der Strecke machte aus einem kurzen Tipp einen Favoriten (John)
 			b.button_down.connect(func():
+				_row_stop(sc)
 				b.set_meta("dx", 0.0)
-				b.set_meta("sw", false)
+				b.set_meta("sw", sc.get_meta("ran", false))   # die Reihe rollte noch: dieser Tipp hält sie nur an
 				b.set_meta("s0", sc.scroll_horizontal)
 				b.set_meta("lp", false)
 				var tok = randi()
 				b.set_meta("tok", tok)
 				get_tree().create_timer(0.6, true, false, true).timeout.connect(func():
-					if not is_instance_valid(b) or int(b.get_meta("tok", -1)) != tok or not b.button_pressed:
+					if not is_instance_valid(b) or int(b.get_meta("tok", -1)) != tok or not b.button_pressed or b.get_meta("sw", false):
 						return
 					if absi(sc.scroll_horizontal - int(b.get_meta("s0", 0))) > 14 or sty < 3:
 						return
@@ -4241,6 +4255,8 @@ func _tun_sw_ui(bx: VBoxContainer) -> void:
 					sc.set_deferred("scroll_horizontal", keep0)))
 			b.button_up.connect(func():
 				b.set_meta("tok", -1)
+				if b.get_meta("sw", false):
+					_row_release(sc)   # Schwung mitnehmen
 				if b.get_meta("lp", false) or b.get_meta("sw", false):
 					return   # langes Drücken oder Wischen – keine Auswahl
 				if absi(sc.scroll_horizontal - int(b.get_meta("s0", sc.scroll_horizontal))) > 14:
@@ -4248,6 +4264,9 @@ func _tun_sw_ui(bx: VBoxContainer) -> void:
 				# John: wechselte bei Normal-/Flach-/Dunkel-Tunneln nicht – jetzt wird die Strecke mit dem gewählten
 				# Tunnel neu gebaut und das Rennen startet neu (so stimmen auch Boden, Form und 3D-Teile)
 				T.TUN_OVR = sty
+				tun_built = false
+				cfg.dsty = sty   # beim nächsten Start der App gleich wieder dieser Tunnel (-1 = Original)
+				_save_cfg()
 				hl.text = "LOADING …"
 				_pause(false)
 				restart = true
@@ -8111,6 +8130,102 @@ void fragment(){
 	ALBEDO=c*((.07+rim*1.05)*scan+sweep*.3*(.2+rim))*fk*hk*fd*(1.-drop*.9)*(1.+gx*1.2+gb*.8)*.8;
 }"""
 
+# tubeOut (John): Hologramm der Startfigur im Tunnel. Rechnet in den Achsen der Figur statt der Welt: steht sie auf einer
+# geneigten Fahrbahn, laufen Streifen und Zeilen trotzdem quer über sie.
+# gx = Störung (0…1): Streifen reißen zur Seite, Zeilen und Klötze fallen aus, Rot und Blau laufen auseinander (zwei weitere
+# Durchgänge mit gh = -1/+1, nur während der Störung). cl = „zack“ (0…1): fällt zu einer hellen Linie zusammen.
+const HOLO_T_CODE = """
+shader_type spatial;
+render_mode unshaded,blend_add,cull_back,depth_draw_never,shadows_disabled,fog_disabled;
+uniform vec3 c1=vec3(1.,.3,.75);uniform vec3 c2=vec3(.25,.85,1.);
+uniform vec3 b0=vec3(0.);uniform vec3 ux=vec3(1.,0.,0.);uniform vec3 uy=vec3(0.,1.,0.);
+uniform float hh=2.4;uniform float hk=1.;uniform float gx=0.;uniform float cl=0.;uniform float sd=0.;uniform float gh=0.;
+varying float my;varying float mx;varying float gb;
+float h11(float x){return fract(sin(x*127.1)*43758.5453);}
+void vertex(){
+	vec3 w=(MODEL_MATRIX*vec4(VERTEX,1.)).xyz;
+	vec3 d=w-b0;
+	float y=dot(d,uy);float x=dot(d,ux);
+	my=y/hh;mx=x/hh;
+	float tk=floor(TIME*(12.+gx*18.)+sd*7.);
+	float ox=0.;float oy=0.;gb=0.;
+	for(int b=0;b<6;b++){
+		float fb=float(b);
+		float on=step(1.-(.01+gx*.9),h11(tk+fb*13.1+sd*3.1));   // auch in Ruhe reißt ab und zu ein Streifen
+		float ce=h11(tk*1.7+fb*5.3)*1.1;float wd=.01+.075*h11(tk*2.3+fb*1.9);
+		float band=on*step(abs(my-ce),wd);
+		ox+=band*(h11(tk*3.1+fb)-.5)*hh*(.07+.85*gx*gx);
+		gb=max(gb,band);
+	}
+	ox+=gx*(h11(floor(TIME*31.))-.5)*.1*hh;                       // die ganze Figur zittert
+	float tq=floor(TIME*13.+sd);float cut=.25+.6*h11(tq*1.3);
+	oy+=step(1.-.75*gx,h11(tq*2.9))*max(my-cut,0.)*hh*1.3*h11(tq*4.1)*gx;   // ab einer Zeile zieht es sie in die Höhe
+	ox+=gh*gx*hh*(.035+.1*h11(floor(TIME*19.)+gh));
+	float ny=mix(y+oy,.5*hh+(y+oy-.5*hh)*.012,cl*cl*(3.-2.*cl));
+	float nx=(x+ox)*(1.+cl*1.7);
+	VERTEX+=inverse(mat3(MODEL_MATRIX))*(ux*(nx-x)+uy*(ny-y));
+}
+void fragment(){
+	float fr=clamp(1.-abs(dot(NORMAL,VIEW)),0.,1.);
+	float rim=fr*fr*1.25+.02;
+	float scan=.84+.16*sin(FRAGCOORD.y*1.9-TIME*9.);
+	float sweep=exp(-pow(abs(fract(my*.7-TIME*.16)-.5)*12.,2.));
+	float tk=floor(TIME*24.);
+	float zl=h11(floor(my*44.)+tk*3.7);
+	float bl=h11(floor(my*13.)*7.3+floor(mx*9.)*3.1+tk*1.9);
+	float drop=max(step(zl,gx*.5),step(bl,gx*gx*.6));
+	float fk=1.-gx*.6*step(.55,h11(tk*1.3+sd));
+	vec3 c=mix(c2,c1,clamp(my,0.,1.));
+	c=mix(c,vec3(c.b,c.r*.6+.4,c.g)*1.5,gb);
+	float a=(.09+rim*1.05)*scan+sweep*.3*(.2+rim);
+	if(gh<-.5){c=vec3(1.,.04,.22);a*=gx*1.2;}
+	else if(gh>.5){c=vec3(.04,.35,1.);a*=gx*1.2;}
+	// je Schicht begrenzt: beim Verbeugen und beim Zusammenfallen liegt alles hintereinander, das brannte sonst weiß aus
+	float dm=hk*mix(1.-.85*sin(3.1416*cl),1.5,smoothstep(.75,1.,cl));   // am Ende blitzt die Linie noch einmal auf
+	ALBEDO=min(c*a*fk*dm*(1.-drop*.96)*(1.+gx*.6+gb*.4)*.8,vec3(.42*dm*(gh==0.?1.:.8)));
+}"""
+
+
+func _holo_t_mat() -> ShaderMaterial:
+	var m = _shader_mat(HOLO_T_CODE)
+	var g1 = _shader_mat(HOLO_T_CODE)
+	var g2 = _shader_mat(HOLO_T_CODE)
+	g1.set_shader_parameter("gh", -1.0)
+	g2.set_shader_parameter("gh", 1.0)
+	g1.next_pass = g2
+	m.next_pass = g1   # beim Vorwärmen mitgezeichnet; im Spiel hängen die Farbgeister nur während der Störung dran
+	m.set_meta("gh", [g1, g2])
+	return m
+
+
+# Figur für dieses Bild einstellen: Stand auf der Fahrbahn bei z, senkrecht zur Fahrbahn, Größe passend zur Tunneldecke
+func _holo_t_put(n: Node3D, m: ShaderMaterial, z: float, H: float, mh: float, hk: float, gx: float, cl: float) -> void:
+	var f = T.frame(z)
+	var uu: Vector3 = (f.uu as Vector3).normalized()
+	var fw: Vector3 = ((f.fw as Vector3) - uu * (f.fw as Vector3).dot(uu)).normalized()
+	var bb: Basis = Basis.looking_at(fw, uu)   # Modell-Vorderseite (+Z) zeigt so den Ankommenden entgegen
+	n.global_transform = Transform3D(bb.scaled(Vector3.ONE * (H / mh)), f.c)
+	var gs: Array = m.get_meta("gh")
+	m.next_pass = gs[0] if gx > 0.02 else null
+	var a = [_v3(OR if _noir() else Color(1.0, 0.3, 0.75)), _v3(Color(0.9, 0.9, 0.95) if _noir() else Color(0.25, 0.85, 1.0))]
+	for x in [m, gs[0], gs[1]]:
+		_sp(x, "c1", a[0])
+		_sp(x, "c2", a[1])
+		_sp(x, "b0", f.c)
+		_sp(x, "ux", bb.x)
+		_sp(x, "uy", uu)
+		_sp(x, "hh", H)
+		_sp(x, "hk", hk)
+		_sp(x, "gx", gx)
+		_sp(x, "cl", cl)
+
+
+# so groß, dass sie mit erhobenen Armen (1,19-fache Körpergröße) gerade so unter die Tunneldecke passt
+func _fig_h(z: float) -> float:
+	var top = FT_H if T.flat_k(T.lz(z)) > 0.5 else T.TW * T.cwidth(z) + 0.65   # Bogen: Mitte 0,4 über der Fahrbahn, Radius halbe Breite + 0,25
+	return (top - 0.15) / 1.19
+
+
 const KOI_CODE = """
 shader_type spatial;
 // Koi-Hologramm: weiß mit orangeroten Flecken, schwimmt mit wedelndem Schwanz durch die Luft
@@ -8552,8 +8667,9 @@ func _starter_make() -> void:
 	# Start-Mädel = die Hologramm-Frau (Tripo, Mixamo-Skelett), ohne Flagge; Arme werden direkt gestellt
 	var root = Node3D.new()
 	var n: Node3D = load("res://holo/fig_woman3.glb").instantiate()
-	var mat = _shader_mat(HOLO_CODE)
-	_sp(mat, "gs", 0.25)
+	var mat = _holo_t_mat() if T.TUBE else _shader_mat(HOLO_CODE)
+	if not T.TUBE:
+		_sp(mat, "gs", 0.25)
 	for mi in n.find_children("*", "MeshInstance3D", true, false):
 		(mi as MeshInstance3D).material_override = mat
 		(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -8718,10 +8834,80 @@ func _starter_pose() -> Array:
 	return [vis, ang, al, sw]
 
 
+# tubeOut (John): vorher stand sie 15,5 m groß an der Startlinie – im Tunnel sah man nur die Beine. Jetzt passt sie gerade so hinein.
+# 3 und 2: Arme hoch · 1: sie verbeugt sich vor dem Feld, dann verzerrt sich das Hologramm – zack, weg. Genau bei GO ist sie
+# verschwunden: Die Schiffe schießen los und wären eine Zehntelsekunde später schon durch sie hindurch.
+const ST_TZ = 8.5      # so weit steht sie vor dir
+const ST_BOW = 0.55    # Dauer der Verbeugung (s)
+func _starter_tube() -> void:
+	var n: Node3D = starter.n
+	var t = t_state
+	var vis = false
+	var gx = 0.0
+	var cl = 0.0
+	var ang = -66.0
+	var bow = -1.0
+	if state == "intro":
+		vis = t > INTRO_T - 0.7
+	elif state == "count" and t < 2.98:
+		vis = true
+		var e = 1.0 - pow(1.0 - clampf(fmod(t, 1.0) / 0.25, 0.0, 1.0), 3.0)
+		if t < 1.0:
+			ang = lerpf(-66.0, 26.0, e)
+		elif t < 2.0:
+			ang = lerpf(26.0, 62.0, e)
+		else:
+			ang = 62.0
+			bow = smoothstep(0.0, 1.0, (t - 2.0) / ST_BOW)
+			gx = pow(clampf((t - 2.4) / 0.42, 0.0, 1.0), 1.4)
+			cl = clampf((t - 2.82) / 0.1, 0.0, 1.0)
+	if n.visible != vis:
+		n.visible = vis
+		starter.age = 0.0
+		starter.zap = false
+	if not vis:
+		if state != "count" and float(hud.mid.offset_top) != 0.0:
+			hud.mid.offset_top = 0.0   # GO wieder an der gewohnten Stelle
+			hud.mid.offset_bottom = 0.0
+		return
+	starter.age = float(starter.age) + get_process_delta_time()
+	gx = maxf(gx, 1.0 - float(starter.age) / 0.45)   # sie baut sich mit derselben Störung auf
+	if gx > 0.1 and t > 2.0 and state == "count" and not starter.zap:
+		starter.zap = true
+		_snd("holozap", -6.0, 0.9)
+	var z = T.ZST + ST_TZ
+	var H = _fig_h(z)
+	_holo_t_put(n, starter.mat, z, H, float(starter.mh), 1.0 - 0.5 * maxf(0.0, bow), gx, cl)
+	if state == "count" and cam != null:
+		# 3 · 2 · 1 schwebt zwischen ihren erhobenen Händen statt mitten auf ihr
+		var f = T.frame(z)
+		var hp: Vector3 = f.c + (f.uu as Vector3) * H * 1.2
+		if not cam.is_position_behind(hp):
+			var lh = (hud.mid as Label).size.y
+			hud.mid.offset_top = clampf(cam.unproject_position(hp).y - lh * 0.5, 60.0, 900.0) - get_viewport().get_visible_rect().size.y * 0.3
+			hud.mid.offset_bottom = hud.mid.offset_top + lh
+	var sk: Skeleton3D = starter.sk
+	sk.reset_bone_poses()
+	_st_arms(starter, ang, ang, 10.0, 10.0)
+	if bow > 0.0 and starter.has("anim"):
+		# echte Bewegung (Ausschnitt aus Mixamo „Start Plank“), aus der stehenden Haltung mit erhobenen Armen weich übernommen
+		var pa: Animation = starter.anim
+		var at = lerpf(ST_A0, ST_A1, bow)
+		var k = clampf(bow / 0.5, 0.0, 1.0)
+		for tr in starter.tr:
+			if tr[2] == Animation.TYPE_ROTATION_3D:
+				sk.set_bone_pose_rotation(tr[1], sk.get_bone_pose_rotation(tr[1]).slerp(pa.rotation_track_interpolate(tr[0], at), k))
+			elif tr[2] == Animation.TYPE_POSITION_3D:
+				sk.set_bone_pose_position(tr[1], sk.get_bone_pose_position(tr[1]).lerp(pa.position_track_interpolate(tr[0], at), k))
+
+
 func _starter_live() -> void:
 	if not ships.is_empty() and starter.is_empty() and not laps.is_empty():
 		_starter_make()
 	if starter.is_empty():
+		return
+	if T.TUBE:
+		_starter_tube()
 		return
 	var ps = _starter_pose()
 	var n: Node3D = starter.n
@@ -8752,13 +8938,6 @@ func _starter_live() -> void:
 		grow = 1.0 + 0.15 * u
 		hkk = 1.0 - 0.55 * u   # kommt sie nah, wird sie durchsichtiger (sonst strahlt das Bild weiß aus)
 	var bb: Basis = Basis.looking_at(fw, Vector3.UP)   # Modell-Vorderseite (+Z) zeigt so den Startenden entgegen
-	if T.TUBE:
-		# tubeOut: die Kamera neigt sich mit schrägen Startstrecken – damit sie im Bild senkrecht steht (John),
-		# steht sie senkrecht zur Fahrbahn statt zur Welt
-		var uu: Vector3 = (f.uu as Vector3).normalized()
-		var fw2: Vector3 = ((f.fw as Vector3) - uu * (f.fw as Vector3).dot(uu)).normalized()
-		bb = Basis.looking_at(fw2, uu)
-		base = f.c + uu * -0.2
 	bb = Basis(bb.x, lean) * bb   # nach vorn kippen: Kopf und Hände zu den Schiffen hin (in 167 war das Vorzeichen falsch – sie kippte nach hinten)
 	n.global_transform = Transform3D(bb.scaled(Vector3.ONE * sc * grow), base)
 	var sks: Skeleton3D = starter.sk
@@ -10172,7 +10351,7 @@ func _debris_update(dt: float) -> void:
 func _debris_hits(d: Dictionary, dt: float) -> void:
 	d.kt = maxf(0.0, float(d.kt) - dt)
 	for q in [quake, quake2]:
-		if q != null and absf(wrapf(d.z - float(q.z), -T.LAP * 0.5, T.LAP * 0.5)) < 2.2 and d.h < 0.6:
+		if q != null and _quake_over(q, d.z, 2.2) and d.h < 0.6:
 			d.vh = randf_range(5.0, 8.0)
 			d.vz += randf_range(4.0, 9.0) * float(q.get("dir", 1.0))
 			d.av = Vector3(randf_range(-8, 8), randf_range(-8, 8), randf_range(-8, 8))
@@ -12972,6 +13151,7 @@ void fragment(){
 	kco.rp = t5
 	# Überspringen nur über diesen Knopf (sonst würde jedes Lenken die Kill-Cam wegdrücken)
 	var sk = _skip_btn()
+	sk.remove_from_group("skipb")   # gehört fest zur Kill-Cam: _skip_clear räumte ihn sonst schon im Menü weg – der nächste Tipp in der Kill-Cam griff dann auf einen gelöschten Knopf zu und die App stürzte ab (John)
 	sk.mouse_filter = Control.MOUSE_FILTER_IGNORE   # der Tipp wird in _input über die Fläche erkannt
 	cl.add_child(sk)
 	kco.skip = sk
@@ -14414,6 +14594,7 @@ func _show_replays(on: bool) -> void:
 	ui.rpl = pnl
 	pnl.add_child(_lbl("REPLAYS", 40))
 	var sc = ScrollContainer.new()
+	sc.add_to_group("fscr")
 	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	pnl.add_child(sc)
 	var lst = VBoxContainer.new()
@@ -14642,9 +14823,25 @@ func _pick_ship(d: int) -> void:
 var free_ride = false   # freies Fahren: keine Gegner, kein Schaden, keine Rundenzahl – zum Einstellen in Ruhe
 
 
+# tubeOut: im Menü kreist die Kamera eng um dein Schiff, die Gegner stehen gleich daneben in der Startaufstellung – sie flog
+# mitten durch deren Rumpf (großer blauer Klotz hinter den Knöpfen). Wer ihr zu nah kommt, ist so lange ausgeblendet
+func _menu_near(on: bool) -> void:
+	if not T.TUBE or cam == null:
+		return
+	for i in range(1, ships.size()):
+		var o: Dictionary = ships[i]
+		if o.out or not is_instance_valid(o.node):
+			continue
+		var nd: Node3D = o.node
+		var vis = not (on and nd.global_position.distance_squared_to(cam.global_position) < 4.4)
+		if nd.visible != vis:
+			nd.visible = vis
+
+
 func _start() -> void:
 	_skip_clear()
 	_bc("start race")
+	_menu_near(false)
 	if _moon() or T.C:
 		_met_clear()
 	_dg_flush()
@@ -14849,6 +15046,11 @@ func _input(ev: InputEvent) -> void:
 	if ui.has("setp") and (ui.setp as Control).is_visible_in_tree() and _scr_input(ev, ui.setp):
 		get_viewport().set_input_as_handled()
 		return
+	if T.TUBE and (ev is InputEventScreenTouch or ev is InputEventScreenDrag):
+		for ls in get_tree().get_nodes_in_group("fscr"):   # weitere Listen voller Knöpfe (TRACKS, REPLAYS)
+			if (ls as Control).is_visible_in_tree() and _scr_input(ev, ls):
+				get_viewport().set_input_as_handled()
+				return
 	if state == "lab":
 		_lab_input(ev)
 		return
@@ -14873,7 +15075,8 @@ func _input(ev: InputEvent) -> void:
 			return   # Fahrphysik-Leiste: Tipps dort lenken nicht
 		if ev.pressed:
 			if state == "kill":
-				if kco.has("skip") and (kco.skip as Control).get_global_rect().grow(40).has_point(ev.position):
+				# erst nach einem Augenblick: die Kill-Cam springt mitten im Lenken an, der Daumen träfe sonst gleich SKIP
+				if kco.has("skip") and is_instance_valid(kco.skip) and Time.get_ticks_msec() - int(kc.get("ton", 0)) > 600 and (kco.skip as Control).get_global_rect().grow(40).has_point(ev.position):
 					_kc_end()
 				return
 			if hud.has("pausebtn") and (hud.pausebtn as Control).visible and (hud.pausebtn as Control).get_global_rect().grow(24).has_point(ev.position):
@@ -15927,7 +16130,7 @@ func _rp_shots(F: Array, i: int, u: float) -> Array:
 
 # Vorübergehende Diagnose-Zeile in der Kill-Cam: wurde deine Rakete aufgezeichnet, wo ist sie, wird sie gezeichnet?
 func _kc_diag() -> String:
-	if kc.is_empty():
+	if kc.is_empty() or (T.TUBE and _ev("KCDBG") == ""):   # tubeOut: keine Messzeile unter der Wiederholung
 		return ""
 	var nown = 0
 	var best = 1e9
@@ -17781,6 +17984,19 @@ func _quake_make(z: float, dir: float, old) -> Dictionary:
 	return {"z": z, "age": 0.0, "hit": [], "n": crest, "l": lt, "dir": dir}
 
 
+const QUAKE_VK = 2.0   # tubeOut (John): Schockwelle doppelt so schnell – vorwärts und rückwärts, normal, SUPER und MEGA
+
+
+# Ist die Welle in diesem Bild über die Stelle z gerollt? tubeOut: der ganze Weg seit dem letzten Bild zählt – bei doppeltem
+# Tempo springt sie sonst bei einem Ruckler über ein Schiff oder eine Mine hinweg
+func _quake_over(q: Dictionary, z: float, r: float) -> bool:
+	var d = wrapf(z - float(q.z), -T.LAP * 0.5, T.LAP * 0.5)
+	if not T.TUBE:
+		return absf(d) < r
+	var st = float(q.get("st", 0.0))
+	return d > minf(0.0, -st) - r and d < maxf(0.0, -st) + r
+
+
 # eine Bebenwelle weiterrollen lassen; null, wenn sie ausgelaufen ist
 func _quake_step(q, dt: float) -> Variant:
 	var g: Dictionary = ships[0]
@@ -17790,10 +18006,14 @@ func _quake_step(q, dt: float) -> Variant:
 	var qmax = (60.0 if state == "lab" else 560.0) * qd * (0.35 if dir < 0.0 else 1.0)
 	if q.get("full", false):
 		qmax = T.LAP - 3.0   # Mega: einmal um die ganze Strecke, bis sie hinter dir ankommt
-	q.z += base_spd * 3.2 * float(QX.speed) * dt * dir
+	var vk = QUAKE_VK if T.TUBE else 1.0
+	if T.TUBE:
+		qmax = minf(qmax, T.LAP - 3.0)   # schneller als vorher: nicht von hinten unter dir durch und noch eine halbe Runde weiter
+	q.st = base_spd * 3.2 * float(QX.speed) * vk * dt * dir   # Weg in diesem Bild
+	q.z += q.st
 	q.age += dt
 	for o in ships:
-		if o.idx != 0 and not o.out and not q.hit.has(o.idx) and absf(wrapf(o.z - q.z, -T.LAP * 0.5, T.LAP * 0.5)) < 2.6:
+		if o.idx != 0 and not o.out and not q.hit.has(o.idx) and _quake_over(q, o.z, 2.6):
 			q.hit.append(o.idx)
 			_dmg(o, 0.2, 0, "quake", q.get("sup", false))
 			if not o.out and not _prot(o):   # mit Schild: wird nicht hochgeworfen
@@ -17803,7 +18023,7 @@ func _quake_step(q, dt: float) -> Variant:
 				o.slow = minf(o.slow, 0.25)
 	var f = T.frame(q.z)
 	var dist = (q.z - g.z) * dir
-	var qs = 1.3 * float(QX.height) * clampf(q.age / 0.25, 0.0, 1.0) * clampf((16.0 * qd - q.age) / 1.5, 0.0, 1.0) * clampf((qmax - dist) / (12.0 if state == "lab" else 40.0), 0.0, 1.0)
+	var qs = 1.3 * float(QX.height) * clampf(q.age * vk / 0.25, 0.0, 1.0) * clampf((16.0 * qd - q.age) / 1.5, 0.0, 1.0) * clampf((qmax - dist) / (12.0 if state == "lab" else 40.0), 0.0, 1.0)
 	q.n.global_transform = Transform3D(Basis(f.rr * dir, f.uu, f.fw * dir), f.c + f.uu * (qs * 1.6))
 	q.l.light_energy = 8.0 * qs * float(QX.glow)
 	q.qs = qs
@@ -19759,7 +19979,7 @@ func _weapons(dt: float, racing: bool) -> void:
 					_dmg(o, 0.12, m.get("own", 0), "mine", m.get("sup", false))
 				boom = true
 		# Quake-Welle räumt Minen ab (egal von wem), Minen verschwinden nach 25 s von selbst
-		if not boom and ((quake != null and absf(wrapf(m.z - quake.z, -T.LAP * 0.5, T.LAP * 0.5)) < 2.6) or (quake2 != null and absf(wrapf(m.z - quake2.z, -T.LAP * 0.5, T.LAP * 0.5)) < 2.6)):
+		if not boom and ((quake != null and _quake_over(quake, m.z, 2.6)) or (quake2 != null and _quake_over(quake2, m.z, 2.6))):
 			boom = true
 		if state == "lab" and m.t > 1.8:
 			boom = true
@@ -19858,7 +20078,10 @@ const WF_H = 7.5
 
 
 func _wall_fig(w: Dictionary) -> void:
-	if int(w.get("own", -1)) != 0 or state == "replay":
+	# tubeOut: weg. Die Figur ist 7,5 m groß und steht senkrecht zur Welt statt zur Fahrbahn: in der Steilkurve lag sie quer im
+	# Tunnel (John: „dann liegt die plötzlich irgendwo in der Gegend rum, diese Frau“). In passender Größe sieht man sie nicht –
+	# du fliegst eine Drittelsekunde nach dem Abfeuern durch das gleißende Kraftfeld vor ihr
+	if T.TUBE or int(w.get("own", -1)) != 0 or state == "replay":
 		return
 	if not w.has("fig"):
 		var fg = null
@@ -20810,7 +21033,7 @@ func _warm_step(delta: float) -> void:
 		# Grafik-Programm erst, wenn sie beim Countdown auftaucht – genau dort hing der Vorbeiflug kurz
 		var wf = T.frame(zf + 2.0)
 		var wn: Node3D = load("res://holo/fig_woman3.glb").instantiate()
-		var wm = _shader_mat(HOLO_CODE)
+		var wm = _holo_t_mat() if T.TUBE else _shader_mat(HOLO_CODE)
 		for mi in wn.find_children("*", "MeshInstance3D", true, false):
 			(mi as MeshInstance3D).material_override = wm
 			(mi as MeshInstance3D).extra_cull_margin = 2.0
@@ -21123,12 +21346,6 @@ func _wt_build() -> void:
 	(pip_n.cl as CanvasLayer).layer = 18
 	(pip_n.cl as CanvasLayer).visible = true
 	(pip_n.cam as Camera3D).environment = cam.environment if cam.environment != null else wenv
-	# Stopp-Figur hinter dem eigenen Kraftfeld: kam erst beim ersten Kraftfeld von der Platte (2,5 MB)
-	while wall_figs.size() < 2:
-		var hf = _hfig_make()
-		hf.busy = false
-		wall_figs.append(hf)
-		warm_before.append(hf.n)   # bleibt nach dem Aufräumen stehen
 	# Rumpf-Dreiecke für die Suche nach der Einschlagstelle: beim ersten Treffer gerechnet, stand das Bild kurz
 	for o in ships:
 		for h in _hull_meshes(o.node):
@@ -21177,10 +21394,6 @@ func _wt_step() -> bool:
 	var s = wt_i / 2
 	var cb: Basis = cam.global_transform.basis
 	wt_h.global_transform = Transform3D(cb, cam.global_position - cb.z * 60.0 + cb.y * 24.0)
-	if not wall_figs.is_empty() and is_instance_valid(wall_figs[0].n):   # hat ein Skelett, lässt sich nicht als Muster kopieren: steht selbst kurz im Bild
-		var hn: Node3D = wall_figs[0].n
-		hn.visible = s < WT_ST.size()
-		hn.global_transform = wt_h.global_transform * Transform3D(Basis().scaled(Vector3.ONE * 0.2), Vector3(0.0, -3.0, 0.0))
 	if s >= WT_ST.size():
 		(pip_n.cl as CanvasLayer).layer = 55
 		_pip_end()
@@ -21215,6 +21428,8 @@ func _kc_check() -> void:
 			_comic_start("ko", vk)
 		return
 	if rec_clk >= kc_pending.t0 + 1.0:
+		if T.TUBE and not pip.is_empty() and rec_clk < float(kc_pending.t0) + 6.0:
+			return   # erst die Raketenkamera-Anzeige zu Ende zeigen (Einschlag, SIGNAL LOST), dann die Wiederholung
 		_kc_start()
 
 
@@ -21286,7 +21501,7 @@ func _kc_start() -> void:
 		e.kch = true
 	kc = {"qd": qdir, "t0": t0, "end": t0 + 2.4, "victim": kc_pending.idx, "imp": dzl, "kind": kc_pending.kind, "saved": saved, "hidden": hidden, "ovl": ovl,
 		"before": get_children(), "fxs": fxs.duplicate(), "zaps": zaps.duplicate(), "top": hud.top.text, "side": 1.0 if randf() < 0.5 else -1.0,
-		"dpos": Vector3.ZERO, "dz": 0.0, "dlat": 0.0, "ir": imp, "passes": passes, "pass": 0, "kill": ships[kc_pending.idx].out}
+		"dpos": Vector3.ZERO, "dz": 0.0, "dlat": 0.0, "ir": imp, "passes": passes, "pass": 0, "kill": ships[kc_pending.idx].out, "ton": Time.get_ticks_msec()}
 	if _ev("KCDBG") != "":
 		print("KCDBG imp=", dzl, " lz=", wrapf(dzl.x, T.ZST, T.ZST + T.LAP), " tun=", T.in_tun(wrapf(dzl.x, T.ZST, T.ZST + T.LAP), 8.0))
 	kc_pending = {}
@@ -23586,6 +23801,8 @@ func _process(delta: float) -> void:
 			return
 	if state == "menu":
 		menu_t += dt
+		if not ck.is_empty() and is_instance_valid(ck.root) and (ck.root as CanvasItem).visible:
+			_ck_update(dt)   # nach MENU aus dem Rennen: Cockpit und Helmvisier ausschalten – der Visierrand blieb sonst ums Menü stehen
 		_lap_pos(g.z)
 		_tunnel(dt)
 		_pose_all(dt)
@@ -23622,6 +23839,7 @@ func _process(delta: float) -> void:
 		cam.global_position = S0 + f.fw * cos(a) * rad + f.rr * sin(a) * rad + Vector3.UP * hgt
 		cam.look_at(S0 + Vector3.UP * lerpf(0.1, -0.05, sk), Vector3.UP)
 		cam.fov = lerpf(52.0, 46.0, sk)
+		_menu_near(true)
 		_sound_update(dt)
 		_post_update(dt)
 		if _ev("CINESHOT") == "":
@@ -29015,7 +29233,9 @@ func _camera_main(dt: float) -> void:
 			ro += (fcm.uu as Vector3) * (0.5 - hb3)
 	# Countdown: Blick leicht nach oben, damit das riesige Start-Mädel ganz ins Bild passt
 	var lift = 0.0
-	if state == "count":
+	if T.TUBE:
+		pass   # tubeOut: sie passt in den Tunnel – die Kamera schaut von Anfang an geradeaus
+	elif state == "count":
 		lift = 1.0
 	elif state == "intro":
 		lift = clampf((t_state / INTRO_T - 0.6) / 0.4, 0.0, 1.0)
@@ -31480,6 +31700,7 @@ func _ga_draw(c: Control) -> void:
 # Senkrecht wischen = scrollen (auch wenn der Finger auf einem Knopf oder Regler startet; der Knopf löst dann nicht aus).
 # Regler bewegen sich nur bei einem klar waagrechten Zug. Kurzes Tippen = Knopf wie gewohnt.
 var scr = {}
+var scr_lt = 0   # letzte Fingerbewegung (ms): lag der Finger vor dem Loslassen still, gibt es keinen Schwung
 
 
 func _scr_prep(sc: ScrollContainer) -> void:
@@ -31500,6 +31721,11 @@ func _scr_input(ev: InputEvent, sc: ScrollContainer) -> bool:
 				if (n as Control).is_visible_in_tree() and (n as Control).get_global_rect().grow_individual(0, 18, 0, 18).has_point(ev.position):
 					sl = n
 			scr = {"idx": ev.index, "p": ev.position, "sv": sc.scroll_vertical, "mode": "", "sl": sl, "vel": 0.0, "lt": Time.get_ticks_msec()}
+			if T.TUBE:
+				_row_stop(sc)
+				if sc.get_meta("ran", false):   # die Liste rollte noch: dieser Tipp hält sie nur an und drückt keinen Knopf
+					scr.mode = "scroll"
+					_scr_cancel_press.call_deferred()
 			return false
 		if scr.is_empty() or scr.idx != ev.index:
 			return false
@@ -31525,6 +31751,7 @@ func _scr_input(ev: InputEvent, sc: ScrollContainer) -> bool:
 			var dtm = maxf(1.0, float(now - int(scr.lt)))
 			scr.vel = lerpf(float(scr.vel), -ev.relative.y / dtm * 1000.0, 0.4)
 			scr.lt = now
+			scr_lt = now
 			return true
 		if scr.mode == "slide":
 			var sl: Range = scr.sl
@@ -31547,8 +31774,55 @@ func _scr_cancel_press() -> void:
 	get_viewport().gui_release_focus()
 
 
+# Wisch-Reihe (Tunnel-Kacheln im Pausenmenü): beim Ziehen das Tempo mitmessen, beim Loslassen rollt sie weiter und bremst sanft
+# ab – wie im Track Builder. John: das ging nur, wenn der Finger genau zwischen zwei Kacheln startete
+func _row_stop(sc: ScrollContainer) -> void:
+	var tw = sc.get_meta("ftw") if sc.has_meta("ftw") else null
+	var ran = tw is Tween and (tw as Tween).is_running()
+	if ran:
+		(tw as Tween).kill()
+	sc.set_meta("ran", ran)
+	sc.set_meta("fv", 0.0)
+	sc.set_meta("fr", 0.0)
+	sc.set_meta("ft", Time.get_ticks_usec())
+
+
+func _row_move(sc: ScrollContainer, rel: float) -> void:
+	var r = float(sc.get_meta("fr", 0.0)) - rel   # Bruchteile behalten: langsames Ziehen blieb sonst hinter dem Finger zurück
+	sc.scroll_horizontal += int(r)
+	sc.set_meta("fr", r - int(r))
+	var now = Time.get_ticks_usec()
+	var dt = maxf(0.004, float(now - int(sc.get_meta("ft", now))) / 1000000.0)
+	sc.set_meta("ft", now)
+	sc.set_meta("fv", lerpf(float(sc.get_meta("fv", 0.0)), -rel / dt, 0.45))
+
+
+func _row_release(sc: ScrollContainer) -> void:
+	var v = clampf(float(sc.get_meta("fv", 0.0)), -6000.0, 6000.0)
+	# Finger lag vor dem Loslassen still: kein Schwung
+	if float(Time.get_ticks_usec() - int(sc.get_meta("ft", 0))) / 1000000.0 > 0.08 or absf(v) < 150.0:
+		return
+	var dur = clampf(absf(v) / 2500.0, 0.35, 1.3)
+	var bar = sc.get_h_scroll_bar()
+	var target = clampi(sc.scroll_horizontal + int(v * dur * 0.4), 0, maxi(0, int(bar.max_value - bar.page)))
+	var tw = sc.create_tween().set_pause_mode(Tween.TWEEN_PAUSE_PROCESS).set_ignore_time_scale(true)
+	tw.tween_property(sc, "scroll_horizontal", target, dur).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	sc.set_meta("ftw", tw)
+
+
 # Schwung: nach dem Loslassen läuft die Liste kurz weiter
 func _scr_fling(sc: ScrollContainer, v: float) -> void:
+	if T.TUBE:
+		# tubeOut: gleicher Schwung wie in der Kachel-Reihe – auch in den Einstellungen aus der Pause (dort stand er still)
+		if absf(v) < 200.0 or Time.get_ticks_msec() - scr_lt > 80:
+			return
+		v = clampf(v, -6000.0, 6000.0)
+		var d2 = clampf(absf(v) / 2500.0, 0.35, 1.3)
+		var bar = sc.get_v_scroll_bar()
+		var tw2 = sc.create_tween().set_pause_mode(Tween.TWEEN_PAUSE_PROCESS).set_ignore_time_scale(true)
+		tw2.tween_property(sc, "scroll_vertical", clampi(sc.scroll_vertical + int(v * d2 * 0.4), 0, maxi(0, int(bar.max_value - bar.page))), d2).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		sc.set_meta("ftw", tw2)
+		return
 	if absf(v) < 200.0:
 		return
 	var tw = create_tween()
@@ -31678,6 +31952,14 @@ func _soft_reset() -> bool:
 	for k in ["quake", "quake2"]:
 		if get(k) != null:
 			_free_fx_entry(get(k))
+	for h in wall_figs:   # Stopp-Figur zu einem noch stehenden Kraftfeld: blieb sonst im Menü und im nächsten Rennen auf der Strecke stehen
+		h.busy = false
+		if is_instance_valid(h.n):
+			(h.n as Node3D).visible = false
+	if T.TUBE:
+		for sc in scorchs:
+			_qf(sc.n)
+		scorchs.clear()
 	for k in ["shots", "mines", "walls", "swalls"]:
 		for n in rp.get(k, []):
 			if is_instance_valid(n):
@@ -31774,7 +32056,7 @@ func _to_menu() -> void:
 		tsel_open = true
 		_reload()
 		return
-	if T.C:
+	if T.C and not T.TUBE:   # tubeOut fährt immer eine eigene Strecke – dort heißt MENU Hauptmenü (John: man landete jedes Mal im Baukasten)
 		# eigene Strecke: zurück in den Baukasten
 		custom_on = false
 		_open_builder()
@@ -32910,6 +33192,14 @@ func _custom_load(starter := false) -> bool:
 	T.CTUN = d.tun
 	if _ev("TUNOVR") != "":
 		T.TUN_OVR = int(_ev("TUNOVR"))
+	if T.TUBE and not _pub():
+		if tun_built:
+			T.TUN_OVR = -1
+		elif T.TUN_OVR < 0 and int(cfg.get("dsty", 7)) >= 0 and _tun_all_dark():
+			# John: beim Reinkommen sah man „irgendwie keine Tunnelstrecke“. Eine Strecke nur aus dem Tunnel „Dunkel“ wirkt wie
+			# eine offene Strecke bei Nacht – deshalb im zuletzt gewählten Tunnel zeigen (anfangs Raster). „Original“ im
+			# Pausenmenü bringt sie zurück, wie sie gebaut ist
+			T.TUN_OVR = int(cfg.get("dsty", 7))
 	if T.TUBE and T.TUN_OVR >= 0:
 		# Tunneltest (Pausenmenü): jeder Tunnel der Strecke in diesem Stil – auch Normal/Flach/Dunkel
 		var tl2 = []
@@ -32934,6 +33224,14 @@ func _custom_load(starter := false) -> bool:
 		T.LAPS = int(d.laps)   # im Baukasten fest eingestellt (Werkzeuge → Runden)
 	cust = d
 	return true
+
+
+# besteht die geladene Strecke nur aus Tunneln im Stil „Dunkel“?
+func _tun_all_dark() -> bool:
+	for tu in T.CTUN:
+		if tu.size() < 3 or int(tu[2]) != 2:
+			return false
+	return not T.CTUN.is_empty()
 
 
 func _cust_has_pads() -> bool:
@@ -33805,6 +34103,7 @@ COLOR=vec4(clamp(c,0.,1.),1.);
 # Darüber der Abstand zum Führenden in Metern und in Sekunden bei deinem aktuellen Tempo (bist du vorn: dein Vorsprung).
 var mmap_pts = PackedVector2Array()
 var mmap_box = Rect2()
+var mmap_ys = 1.0   # auf welcher Seite des eigenen Punkts „YOU“ steht
 
 
 func _mmap_tick() -> void:
@@ -33894,6 +34193,13 @@ func _mmap_draw(cv: Control) -> void:
 	# Abstand zum Führenden (oder Vorsprung, wenn du vorn bist)
 	var fnt = ThemeDB.fallback_font
 	var fs = int(vp.x * 0.03)
+	if not g.out:   # John: neben dem eigenen Punkt steht „YOU“ (zuletzt gezeichnet, liegt über Waffen und Gegnern)
+		var yq = _mmap_q(float(g.z), area)
+		var ydx = yq.x - area.get_center().x
+		if absf(ydx) > r * 2.5:
+			mmap_ys = -signf(ydx)   # zur Kartenmitte hin: außen stehen die Schilder der Waffen (WALL, MINES …)
+		var yw = fnt.get_string_size("YOU", HORIZONTAL_ALIGNMENT_LEFT, -1, fs).x
+		_mmap_lbl(cv, yq + Vector2(r * 3.0 if mmap_ys > 0.0 else -r * 3.0 - yw, fs * 0.36), "YOU", Color(1, 1, 1, 0.95), fs)
 	var txt = ""
 	var tc = Color(1, 1, 1, 0.85)
 	if lead == g:
@@ -33912,7 +34218,7 @@ func _mmap_draw(cv: Control) -> void:
 		txt = "1ST  +%d m" % int(round(dz2 * HV_M)) + (" · %.1f s" % (dz2 / float(g.spd)) if float(g.spd) > 15.0 else "")
 		tc = Color(1.0, 0.85, 0.4, 0.95)
 	if txt != "":
-		var tp = Vector2(area.position.x, area.position.y - fs * 0.45)   # über der Karte: darunter steht im Helm schon das Tempo
+		var tp = Vector2(area.position.x, area.position.y - fs * 0.95)   # über der Karte: darunter steht im Helm schon das Tempo
 		cv.draw_string_outline(fnt, tp, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, 6, Color(0, 0, 0, 0.7))
 		cv.draw_string(fnt, tp, txt, HORIZONTAL_ALIGNMENT_LEFT, -1, fs, tc)
 
@@ -33975,6 +34281,7 @@ func _tsel_show(on: bool) -> void:
 	var tl = _lbl("TRACKS", 44)
 	vb.add_child(tl)
 	var sc = ScrollContainer.new()
+	sc.add_to_group("fscr")
 	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	vb.add_child(sc)
