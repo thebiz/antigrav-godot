@@ -38,3 +38,30 @@ settings/gdscript/always_track_call_stacks=true
 [editor_plugins]
 
 enabled=PackedStringArray("res://addons/antigrav_track_editor/plugin.cfg")
+
+[shader_globals]
+
+lk_col={
+"type": "vec3",
+"value": Vector3(0.35, 0.6, 1)
+}
+lk_haze={
+"type": "float",
+"value": 0.0
+}
+lk_rays={
+"type": "float",
+"value": 0.0
+}
+lk_refl={
+"type": "float",
+"value": 0.0
+}
+lk_rim={
+"type": "float",
+"value": 0.0
+}
+lk_z={
+"type": "float",
+"value": 0.0
+}

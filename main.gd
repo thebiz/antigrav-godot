@@ -2488,6 +2488,7 @@ func _post() -> void:
 	post = _shader_mat("""
 shader_type canvas_item;
 // Geschwindigkeit (Zoom-Unschärfe, Farbversatz, Speed-Linien), Gravitationsbombe (Sog, schwarzer Kern, Einstein-Ring, Rückstoß-Welle), Phasen-Glitch
+uniform float moo=0.;uniform vec3 moc=vec3(1.);
 uniform sampler2D scr:hint_screen_texture,filter_linear;
 uniform float spd=0.;
 uniform vec2 gc=vec2(.5);
@@ -2701,6 +2702,11 @@ void fragment(){
 		col+=(hg(floor(SCREEN_UV/px*.5)+floor(TIME*30.)*13.)-.5)*(.04*bo+.1*eb);
 		col=mix(col,vec3(dot(col,vec3(.299,.587,.114))),bo);   // ganz schwarz-weiß (John: deutlich zeigen)
 	}
+	if(moo>0.){
+		// Farbstimmung: dunkle und mittlere Töne ziehen in die Tunnelfarbe, helle Lichter bleiben, wie sie sind
+		float ml=dot(col,vec3(.3,.59,.11));
+		col=mix(col,(col*(.6+.75*moc)+moc*.012),moo*(1.-smoothstep(.35,1.1,ml)));
+	}
 	// Vignette bei Tempo
 	col*=1.-spd*.25*smoothstep(.3,.9,length(cd*vec2(asp,1.))*1.4);
 	COLOR=vec4(col,1.);
@@ -2721,6 +2727,7 @@ shader_type canvas_item;
 render_mode unshaded;
 uniform sampler2D scr:hint_screen_texture,filter_linear;
 uniform float spd=0.;uniform float bst=0.;uniform float asp=.46;uniform float shp=.6;uniform float grn=.035;
+uniform float moo=0.;uniform vec3 moc=vec3(1.);   // Farbstimmung je Tunnel: Stärke, Farbe
 uniform float vz=0.;uniform float vbo=0.;uniform float vbr=0.;uniform float vdm=0.;   // Helmvisier: an, Boost, Beschlag, Schaden
 float h21(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float hg(vec2 p){vec3 p3=fract(vec3(p.xyx)*.1031);p3+=dot(p3,p3.yzx+33.33);return fract((p3.x+p3.y)*p3.z);}
@@ -2780,6 +2787,11 @@ void fragment(){
 		col=max(col,vec3(0.));
 		// feines Filmkorn
 		col+=(hg(pix+floor(fract(TIME*7.3)*91.)*17.)-.5)*grn*(.5+.5*(1.-clamp(dot(col,vec3(.33)),0.,1.)));
+		if(moo>0.){
+			// Farbstimmung: dunkle und mittlere Töne ziehen in die Tunnelfarbe, helle Lichter bleiben, wie sie sind
+			float ml=dot(col,vec3(.3,.59,.11));
+			col=mix(col,(col*(.6+.75*moc)+moc*.012),moo*(1.-smoothstep(.35,1.1,ml)));
+		}
 		// Vignette bei Tempo
 		col*=1.-spd*.25*smoothstep(.3,.9,length(cd*vec2(asp,1.))*1.4);
 	}
@@ -2806,7 +2818,7 @@ func _post_pick() -> void:
 		lean = (gr == null or float(gr) < 0.0) and (wb == null or (wb as Vector2).length() < 0.002)
 	var vis: bool = ck.has("visor") and is_instance_valid(ck.visor) and ck.get("vis_on", false) and (ck.root as CanvasItem).visible
 	if lean:
-		for p in ["spd", "bst", "asp", "shp", "grn"]:
+		for p in ["spd", "bst", "asp", "shp", "grn", "moo", "moc"]:
 			var v = post.get_shader_parameter(p)
 			if v != null:
 				_sp(post_r, p, v)
@@ -3015,6 +3027,10 @@ const FXS = {
 		["trim", "Nose trim (down +)", -1.0, 1.0, 0.0], ["rdots", "Rear rival dots range (0 = off)", 0.0, 40.0, 15.0],
 		["weight", "Tassel weight", 0.1, 3.0, 1.0], ["swing", "Tassel swing", 0.1, 3.0, 1.0], ["wind", "Tassel wind (driving)", 0.0, 3.0, 1.0],
 		["breeze", "Breeze (also standing)", 0.0, 3.0, 1.0]],
+	# Grafik-Effekte (tubeOut): 0 = aus. Leiste im Pausenmenü („GRAFIK“) und Reiter „Look“ im FX Lab
+	"look": [["refl", "Spiegelung im Lack", 0.0, 2.0, 1.0], ["rim", "Leuchtkante am Schiff", 0.0, 2.0, 0.8], ["shadow", "Schatten unter den Schiffen", 0.0, 1.0, 0.7],
+		["mood", "Farbstimmung je Tunnel", 0.0, 1.5, 0.4], ["haze", "Dunst in der Ferne", 0.0, 2.0, 0.6], ["rays", "Lichtstrahlen", 0.0, 2.0, 0.5],
+		["smaa", "Kantenglättung SMAA (0 = aus, 1 = an)", 0.0, 1.0, 0.0]],
 	# Lenkung – nur diese vier Werte (eingestellt wird auf der Teststrecke am Handy)
 	"steer": [["ramp", "Reaction: time to full steering", 0.1, 1.5, 0.56], ["power", "Steering strength", 0.4, 2.0, 1.0],
 		["assist", "Steering assist to pads", 0.0, 1.0, 0.3], ["bank", "Lean in curves", 0.0, 3.0, 1.0],
@@ -3037,7 +3053,7 @@ const FXS = {
 		["grit", "Grit", 0.0, 2.0, 0.0], ["echo", "Echo", 0.0, 2.0, 0.0], ["etime", "Echo time", 0.2, 3.0, 1.0], ["reverb", "Reverb", 0.0, 2.0, 0.0], ["room", "Room size", 0.0, 1.0, 0.6],
 		["rumble", "Engine rumble", 0.0, 3.0, 1.0], ["beeps", "Countdown beeps", 0.0, 3.0, 1.0]],
 }
-const FXT = [["boom", "Boom"], ["mine", "Mine"], ["quake", "Quake"], ["gb", "Hole"], ["rak", "Rocket"], ["lock", "Lock"], ["wall", "Field"], ["shield", "Shield"], ["orbs", "Orbs"], ["haze", "Jet"], ["pillar", "Pillar"], ["ship", "Ship"], ["env", "World"], ["city", "City"], ["jungle", "Jungle"], ["sound", "Sound"]]
+const FXT = [["look", "Look"], ["boom", "Boom"], ["mine", "Mine"], ["quake", "Quake"], ["gb", "Hole"], ["rak", "Rocket"], ["lock", "Lock"], ["wall", "Field"], ["shield", "Shield"], ["orbs", "Orbs"], ["haze", "Jet"], ["pillar", "Pillar"], ["ship", "Ship"], ["env", "World"], ["city", "City"], ["jungle", "Jungle"], ["sound", "Sound"]]
 var fx = {}
 
 
@@ -3433,7 +3449,7 @@ func _apply_cfg() -> void:
 	moon.directional_shadow_max_distance = 35.0 if q >= 2 else 18.0
 	# keine MSAA-Kantenglättung: laut Leistungstest auf dem Handy kostete 2× rund 4 ms, 4× rund 11 ms pro Bild (John: lieber ohne)
 	get_viewport().msaa_3d = Viewport.MSAA_DISABLED
-	get_viewport().screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if q == 1 else Viewport.SCREEN_SPACE_AA_DISABLED
+	_look_aa()
 	get_viewport().scaling_3d_scale = [0.7, 0.8, 1.0][q] * float(cfg.res)
 	if T.TUBE:
 		# tubeOut (John: Optik wichtig, aber flüssig): FSR rechnet die kleinere Auflösung scharf hoch statt pixelig,
@@ -12300,16 +12316,43 @@ uniform float rgh_m = 1.;
 uniform float use_nrm = 1.;
 uniform vec3 em_c = vec3(0.);
 uniform vec3 tint = vec3(1.);
+uniform float orig = 0.;   // 1 = Originalfarben behalten
+global uniform float lk_refl;global uniform float lk_rim;global uniform float lk_haze;global uniform float lk_z;global uniform vec3 lk_col;
 void fragment(){
 	vec3 a=texture(alb_t,UV).rgb;
 	float l=dot(a,vec3(.299,.587,.114));
 	// helle Lackflächen voll einfärben, sehr dunkle Teile (Fugen, Technik) bleiben dunkel
 	vec3 paint=clamp(tint*pow(l,.85)*1.25,0.,1.);
-	ALBEDO=mix(a,paint,.9);
-	METALLIC=dot(texture(met_t,UV),met_ch)*met_m;
-	ROUGHNESS=dot(texture(rgh_t,UV),rgh_ch)*rgh_m;
-	if(use_nrm>.5){NORMAL_MAP=texture(nrm_t,UV).rgb;}
-	EMISSION=texture(em_t,UV).rgb*em_c;
+	vec3 alb=orig>.5?a:mix(a,paint,.9);
+	float met=dot(texture(met_t,UV),met_ch)*met_m;
+	float rgh=dot(texture(rgh_t,UV),rgh_ch)*rgh_m;
+	vec3 em=texture(em_t,UV).rgb*em_c;
+	vec3 n=NORMAL;
+	if(use_nrm>.5){
+		vec3 nm=texture(nrm_t,UV).rgb;NORMAL_MAP=nm;
+		n=normalize(NORMAL+(TANGENT*(nm.x-.5)+BINORMAL*(nm.y-.5))*.8);
+	}
+	float f=1.-clamp(dot(n,VIEW),0.,1.);
+	if(lk_refl>0.){
+		// Der Tunnel spiegelt sich im Lack – gerechnet statt gezeichnet: der Blick prallt am Rumpf ab und trifft eine
+		// gedachte Röhre mit Lichtbändern (stehen still) und Leuchtringen (ziehen mit dem Tempo vorbei)
+		vec3 rl=normalize((INV_VIEW_MATRIX*vec4(reflect(-VIEW,n),0.)).xyz*mat3(MODEL_MATRIX));
+		float rr=max(length(rl.xy),.12);
+		float up=rl.y/rr;float zz=rl.z/rr*4.;
+		float ring=.5+.5*cos((zz+lk_z)*.7854);ring*=ring*ring*exp(-abs(zz)*.05);
+		float band=smoothstep(.1,.0,abs(up-.86))+.8*smoothstep(.14,.0,abs(up-.3))+.5*smoothstep(.12,.0,abs(up+.35));
+		vec3 env=(lk_col+.15)*(.03+.8*band+.4*ring*step(-.3,up));
+		float f2=f*f;
+		// die Lackfarbe färbt die Spiegelung mit (Gold bleibt Gold), nur am flachen Rand spiegelt der Klarlack neutral
+		float ev=max(env.r,max(env.g,env.b));
+		em+=(mix(env,vec3(ev),.6)*alb*.38*(1.-.5*clamp(rgh,0.,1.))+env*(.02+.16*f2*f2))*lk_refl;
+	}
+	em+=lk_col*f*f*f*f*lk_rim*.16;
+	if(lk_haze>0.){
+		float hz=1.-exp(-max(length(VERTEX)-14.,0.)*.012*lk_haze);
+		alb*=1.-hz;em=em*(1.-.6*hz)+lk_col*.09*hz;
+	}
+	ALBEDO=alb;METALLIC=met;ROUGHNESS=rgh;EMISSION=em;
 }
 """
 var tint_sh: Shader
@@ -12325,8 +12368,11 @@ func _chan(c: int) -> Vector4:
 
 
 func _ship_tint(m: Node3D, tint: Color) -> void:
-	if tint.a <= 0.0:
-		return
+	var orig = tint.a <= 0.0
+	if orig:
+		if not T.TUBE:
+			return
+		tint = Color(1, 1, 1)   # „Original“: eigene Farben, aber derselbe Lack-Shader (Spiegelung, Leuchtkante)
 	if tint_sh == null:
 		tint_sh = Shader.new()
 		tint_sh.code = TINT_SH
@@ -12347,6 +12393,7 @@ func _ship_tint(m: Node3D, tint: Color) -> void:
 			var sm := ShaderMaterial.new()
 			sm.shader = tint_sh
 			sm.set_shader_parameter("alb_t", b.albedo_texture)
+			sm.set_shader_parameter("orig", 1.0 if orig else 0.0)
 			sm.set_shader_parameter("tint", Vector3(tint.r, tint.g, tint.b))
 			sm.set_shader_parameter("use_nrm", 1.0 if b.normal_enabled and b.normal_texture != null else 0.0)
 			if b.normal_texture != null:
@@ -12372,6 +12419,98 @@ func _ship_tint(m: Node3D, tint: Color) -> void:
 
 
 # ---------------------------------------------------------------- Gleiter
+# ---- Grafik-Effekte (Regler fx.look, John: „alles einstellbar“). Bewusst alles gerechnet statt zusätzlich gezeichnet:
+# kein zweites Bild, keine Zusatzlampen. Stärke 0 überspringt den jeweiligen Teil im Shader.
+var lk_c = Color(0.35, 0.6, 1.0)   # gerade geltende Tunnelfarbe (gleitet beim Tunnelwechsel)
+var lk_in = 0.0                    # 1 = im Themen-Tunnel (nur dort Farbstimmung)
+var lk_last = {}
+var lk_cmp = false                 # „Vorher“ gedrückt: alles aus zum Vergleich
+var lk_sh: ShaderMaterial = null
+const LK_SHADOW = """
+shader_type spatial;
+render_mode unshaded,blend_mix,depth_draw_never,cull_disabled,shadows_disabled,fog_disabled;
+instance uniform float a=0.;
+void fragment(){
+	vec2 q=(UV-.5)*2.;float d=length(q);
+	ALBEDO=vec3(0.);ALPHA=a*smoothstep(1.,.15,d);
+}"""
+
+
+func _lk(k: String) -> float:
+	return 0.0 if lk_cmp or not T.TUBE else float(fx.look[k])
+
+
+func _look_aa() -> void:
+	var v = Viewport.SCREEN_SPACE_AA_FXAA if int(cfg.gfx) == 1 else Viewport.SCREEN_SPACE_AA_DISABLED
+	if fx.has("look") and _lk("smaa") > 0.5:
+		v = Viewport.SCREEN_SPACE_AA_SMAA
+	if get_viewport().screen_space_aa != v:
+		get_viewport().screen_space_aa = v
+
+
+func _lk_set(k: String, v) -> void:
+	if lk_last.get(k) != v:
+		lk_last[k] = v
+		RenderingServer.global_shader_parameter_set(k, v)
+
+
+func _look_tick(dt: float) -> void:
+	if ships.is_empty():
+		return
+	var pz = fposmod(float(ships[0].z) - 20.0, T.LAP) + 20.0
+	var st = _tfloor(pz)
+	var want = Color(0.35, 0.6, 1.0)
+	for e in TUN_SW:
+		if int(e[0]) == st:
+			want = e[2]
+	var k = 1.0 - exp(-dt / 0.35)
+	lk_c = lk_c.lerp(want, k)
+	lk_in += ((1.0 if st >= 3 else 0.0) - lk_in) * k
+	var low = int(cfg.gfx) <= 0   # Low: das Teuerste weglassen
+	_lk_set("lk_col", _v3(lk_c))
+	_lk_set("lk_refl", _lk("refl"))
+	_lk_set("lk_rim", _lk("rim"))
+	_lk_set("lk_haze", 0.0 if low else _lk("haze"))
+	_lk_set("lk_rays", 0.0 if low else _lk("rays"))
+	if _lk("refl") > 0.0:
+		_lk_set("lk_z", fposmod(pz, 8.0))
+	if post != null:
+		_sp(post, "moo", _lk("mood") * lk_in if lk_in > 0.01 else 0.0)
+		_sp(post, "moc", _v3(lk_c))
+	_look_aa()
+
+
+# weicher Schatten direkt unter dem Schiff, liegt auf der Fahrbahn (auch an Wand und Decke); höher = größer und blasser
+func _look_shadow(i: int, nd: Node3D, f: Dictionary, dir: Vector3, pos: Vector3) -> void:
+	var k = _lk("shadow")
+	var h = maxf(0.0, (pos - f.c).dot(f.uu) - 0.16)
+	var a = k / (1.0 + h * 1.6)
+	var on = a > 0.02 and not (i == 0 and _ck_on()) and (cam == null or cam.global_position.distance_squared_to(pos) < 2500.0)
+	var q: MeshInstance3D = nd.get_meta("lksh") if nd.has_meta("lksh") else null
+	if q == null:
+		if not on:
+			return
+		if lk_sh == null:
+			lk_sh = _shader_mat(LK_SHADOW)
+			lk_sh.render_priority = -1   # auf der Bahn, aber vor Flammen und Funken
+		q = MeshInstance3D.new()
+		var pm = PlaneMesh.new()
+		pm.size = Vector2(1, 1)
+		q.mesh = pm
+		q.material_override = lk_sh
+		q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		q.sorting_offset = 20.0   # über der nassen Spiegelung
+		q.top_level = true        # folgt der Bahn, nicht der Neigung des Schiffs; verschwindet aber mit ihm
+		nd.add_child(q)
+		nd.set_meta("lksh", q)
+	_vis(q, on)
+	if on:
+		var x: Vector3 = (f.uu as Vector3).cross(dir).normalized()
+		var g = 1.0 + h * 0.5
+		q.global_transform = Transform3D(Basis(x * 1.15 * g, f.uu, dir * 2.0 * g), f.c + f.uu * 0.025)
+		q.set_instance_shader_parameter("a", a)
+
+
 func _ship_node(idx: int, tint := Color(0, 0, 0, 0)) -> Node3D:
 	if T.TUBE:
 		idx = R37
@@ -23457,7 +23596,9 @@ func _notification(what: int) -> void:
 			# die direkt nach dem Öffnen der Pause kommt (sonst geht die Pause sofort wieder zu)
 			if Time.get_ticks_msec() / 1000.0 - back_t >= 0.25:
 				back_t = Time.get_ticks_msec() / 1000.0
-				if set_in_pause:
+				if lk_on:
+					_lk_open(false)   # Grafik-Leiste zu, zurück in die Pause
+				elif set_in_pause:
 					_pause_settings(false)   # aus den Einstellungen erst zurück in die Pause
 				else:
 					_pause(false)
@@ -23565,7 +23706,8 @@ const BENCH = [["res75", "Resolution 75 %", "c"], ["shadow", "Moon shadows off",
 const BENCH_Z = {"c": 300.0, "l": 458.0, "t": 170.0}
 # tubeOut: gewählter Tunnel, alle 16 Schiffe in Sicht. Die letzten zwei schalten die alte Technik wieder ein (zeigt, was ihr Wegfall gebracht hat)
 const BENCH_TUBE = [["res75", "Resolution 75 %", "t"], ["glow", "Glow off", "t"], ["post", "Screen filter off", "t"], ["lights", "All lights off", "t"],
-	["ships", "Opponents hidden", "t"], ["jets", "Plasma jets off", "t"], ["wet", "Wet floor off/on", "t"], ["msaa2", "Smoother edges (MSAA 2x) ON", "t"], ["dofon", "Old depth blur ON", "t"], ["postf", "Old screen filter ON", "t"]]
+	["ships", "Opponents hidden", "t"], ["jets", "Plasma jets off", "t"], ["wet", "Wet floor off/on", "t"], ["msaa2", "Smoother edges (MSAA 2x) ON", "t"], ["dofon", "Old depth blur ON", "t"], ["postf", "Old screen filter ON", "t"], ["lkship", "Ship reflections + rim off", "t"], ["lkshadow", "Ship shadows off", "t"], ["lkmood", "Tunnel colour mood off", "t"],
+	["lkhaze", "Haze + light rays off", "t"], ["lksmaa", "SMAA off/on", "t"]]
 
 
 func _bench_begin() -> void:
@@ -23668,6 +23810,18 @@ func _bench_next() -> void:
 			_wet_apply()
 		"dof":
 			bench.nodof = true
+		"lkship":
+			fx.look.refl = 0.0
+			fx.look.rim = 0.0
+		"lkshadow":
+			fx.look.shadow = 0.0
+		"lkmood":
+			fx.look.mood = 0.0
+		"lkhaze":
+			fx.look.haze = 0.0
+			fx.look.rays = 0.0
+		"lksmaa":
+			fx.look.smaa = 0.0 if float(fx.look.smaa) > 0.5 else 1.0
 		"dofon", "postf":
 			bench[k] = true
 		"ships":
@@ -24839,7 +24993,7 @@ func _lab_tab(t: String) -> void:
 		var hs = HSlider.new()
 		hs.min_value = it[2]
 		hs.max_value = it[3]
-		hs.step = 1.0 if key in ["city", "life", "shape"] else 0.001
+		hs.step = 1.0 if key in ["city", "life", "shape", "smaa"] else 0.001
 		hs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		hs.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		hs.value = float(fx[t][key])
@@ -24879,7 +25033,7 @@ func _lab_tab(t: String) -> void:
 		var row = HBoxContainer.new()
 		row.add_theme_constant_override("separation", 10)
 		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		var stp = 1.0 if key in ["city", "life", "shape"] else (0.005 if key.contains("hue") else 0.05)
+		var stp = 1.0 if key in ["city", "life", "shape", "smaa"] else (0.005 if key.contains("hue") else 0.05)
 		for sd in [-1, 1]:
 			var pb = _btn("−" if sd < 0 else "+")
 			pb.custom_minimum_size = Vector2(68, 60)
@@ -25818,6 +25972,8 @@ func _pose_all(dt: float) -> void:
 		if absf(hr) > 0.0001:
 			BB = Basis(BB.z.normalized(), hr) * BB
 		nd.global_transform = Transform3D(BB, pos)
+		if T.TUBE:
+			_look_shadow(i, nd, f, dir, pos)
 		# Nase hoch beim Gasgeben; „Nose trim“ kippt die ganze Grundhaltung nach vorn (Nase Richtung Boden)
 		var pitch_t = -float(s.get("pit", 0.0)) + float(SX.trim) * 0.25 - float(s.get("pav", 0.0))   # Nase aus der Fahrphysik (+ = hoch)
 		var mpt = deg_to_rad(float(fx.phys.maxPitch))
@@ -25891,6 +26047,7 @@ func _pose_all(dt: float) -> void:
 		lt.omni_range = 4.0 + 4.0 * tun_k
 		lt.light_color = jc.lerp(Color(0.3, 0.8, 1.0) if not _noir() else jc2, clampf(s.boost, 0.0, 1.0))
 	if T.TUBE:
+		_look_tick(dt)
 		_tube_lod()
 		_pip_tick(dt)   # nach den Schiffslagen: die Drohne hinkt dem Ziel sonst ein Bild hinterher
 
@@ -29099,8 +29256,135 @@ const PP_ROWS = [["pull", "Track Pull – mehr = klebt, weniger = springt", 2.0,
 	["hmSpeed", "Lenkrakete Tempo", 0.05, "×"], ["opp", "Gegner (ab nächstem Rennen)", 1.0, ""], ["dmg", "Schaden insgesamt", 0.05, "×"]]
 var pp_on = false
 var pp = {}
+var pp_g = "phys"   # welche Reglergruppe die Leiste gerade zeigt: phys oder look
+
+
+# ---- Grafik-Leiste (Pause → „GRAFIK“): das Rennen bleibt angehalten, jede Änderung ist sofort im Standbild zu sehen
+const LK_PRE = [["Aus", {"refl": 0.0, "rim": 0.0, "shadow": 0.0, "mood": 0.0, "haze": 0.0, "rays": 0.0, "smaa": 0.0}],
+	["Normal", {"refl": 1.0, "rim": 0.8, "shadow": 0.7, "mood": 0.4, "haze": 0.6, "rays": 0.5, "smaa": 0.0}],
+	["Kräftig", {"refl": 1.7, "rim": 1.5, "shadow": 1.0, "mood": 0.9, "haze": 1.3, "rays": 1.3, "smaa": 0.0}]]
+var lk_on = false
+func _lk_open(on: bool) -> void:
+	if not on:
+		if is_instance_valid(pp.get("cl")):
+			(pp.cl as CanvasLayer).queue_free()
+		pp = {}
+		pp_g = "phys"
+		lk_on = false
+		lk_cmp = false
+		_look_tick(0.0)
+		_fx_save()
+		cam.projection = Camera3D.PROJECTION_PERSPECTIVE
+		if hud.has("layer") and is_instance_valid(hud.layer):
+			(hud.layer as CanvasLayer).visible = true
+		if paused_ui != null and is_instance_valid(paused_ui):
+			(paused_ui as CanvasLayer).visible = true
+		return
+	if pp_on:
+		_pp_open(false)
+	lk_on = true
+	pp_g = "look"
+	pp = {"undo": [], "rows": []}
+	(paused_ui as CanvasLayer).visible = false
+	if hud.has("layer") and is_instance_valid(hud.layer):
+		(hud.layer as CanvasLayer).visible = false   # freie Sicht: Tacho, Meldungen und Hinweise solange weg
+	# Bild nach oben schieben, damit die Leiste das Schiff nicht verdeckt
+	var sz = 2.0 * cam.near * tan(deg_to_rad(cam.fov) * 0.5)
+	cam.set_frustum(sz, Vector2(0.0, -sz * 0.23), cam.near, cam.far)
+	var cl = CanvasLayer.new()
+	cl.layer = 31
+	cl.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(cl)
+	pp.cl = cl
+	var pnl = PanelContainer.new()
+	var sb = StyleBoxFlat.new()
+	sb.bg_color = Color(0.03, 0.03, 0.06, 0.94)
+	sb.border_color = Color(0.3, 0.85, 1.0, 0.8)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(18)
+	sb.set_content_margin_all(14)
+	pnl.add_theme_stylebox_override("panel", sb)
+	pnl.anchor_left = 0.02
+	pnl.anchor_right = 0.98
+	pnl.anchor_top = 0.54
+	pnl.anchor_bottom = 1.0
+	pnl.offset_bottom = -16
+	cl.add_child(pnl)
+	pp.pnl = pnl
+	var vb0 = VBoxContainer.new()
+	vb0.add_theme_constant_override("separation", 10)
+	pnl.add_child(vb0)
+	var top = HBoxContainer.new()
+	top.add_theme_constant_override("separation", 8)
+	vb0.add_child(top)
+	for pr in LK_PRE:
+		var b = _btn(str(pr[0]))
+		b.add_theme_font_size_override("font_size", 24)
+		b.custom_minimum_size = Vector2(0, 72)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var vals: Dictionary = pr[1]
+		b.pressed.connect(func():
+			for k in vals:
+				fx.look[k] = vals[k]
+			_fx_save()
+			_pp_vals())
+		top.add_child(b)
+	var bv = _btn("Vorher\n(halten)")   # halten = alles aus, loslassen = wieder an
+	bv.add_theme_font_size_override("font_size", 19)
+	bv.custom_minimum_size = Vector2(0, 72)
+	bv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	bv.modulate = Color(1.0, 0.8, 0.45)
+	bv.button_down.connect(func():
+		lk_cmp = true
+		_pp_vals())
+	bv.button_up.connect(func():
+		lk_cmp = false
+		_pp_vals())
+	top.add_child(bv)
+	var bx = _btn("✕")
+	bx.add_theme_font_size_override("font_size", 28)
+	bx.custom_minimum_size = Vector2(80, 72)
+	bx.pressed.connect(func(): _lk_open(false))
+	top.add_child(bx)
+	var sc = ScrollContainer.new()
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	vb0.add_child(sc)
+	var vb = VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 6)
+	vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sc.add_child(vb)
+	for it in FXS.look:
+		var r = [it[0], it[1], 1.0 if it[0] == "smaa" else 0.05, ""]
+		var tl = Label.new()
+		tl.text = str(it[1])
+		tl.add_theme_font_size_override("font_size", 21)
+		vb.add_child(tl)
+		var row = HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		vb.add_child(row)
+		var bm = _btn("−")
+		bm.custom_minimum_size = Vector2(80, 68)
+		bm.pressed.connect(func(): _pp_step(r, -1.0))
+		row.add_child(bm)
+		var sl = _pp_slider(r)
+		row.add_child(sl)
+		var vl = Label.new()
+		vl.custom_minimum_size = Vector2(116, 0)
+		vl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		vl.add_theme_font_size_override("font_size", 25)
+		row.add_child(vl)
+		var bp = _btn("+")
+		bp.custom_minimum_size = Vector2(80, 68)
+		bp.pressed.connect(func(): _pp_step(r, 1.0))
+		row.add_child(bp)
+		pp.rows.append([r, tl, vl, sl])
+	_pp_vals()
+
+
 func _pp_open(on: bool) -> void:
 	pp_on = on
+	pp_g = "phys"
 	if is_instance_valid(pp.get("cl")):
 		(pp.cl as CanvasLayer).queue_free()
 	pp = {}
@@ -29265,13 +29549,13 @@ func _pp_slider(r: Array) -> Control:
 	c.mouse_filter = Control.MOUSE_FILTER_PASS
 	var lo = 0.0
 	var hi = 1.0
-	for it in FXS.phys:
+	for it in FXS[pp_g]:
 		if it[0] == r[0]:
 			lo = float(it[2])
 			hi = float(it[3])
 	var st = {"drag": false, "v0": 0.0}
 	var kx = func() -> float:
-		var f = clampf((float(fx.phys[r[0]]) - lo) / maxf(1e-6, hi - lo), 0.0, 1.0)
+		var f = clampf((float(fx[pp_g][r[0]]) - lo) / maxf(1e-6, hi - lo), 0.0, 1.0)
 		return 22.0 + f * (c.size.x - 44.0)
 	c.draw.connect(func():
 		var y = c.size.y * 0.5
@@ -29285,14 +29569,14 @@ func _pp_slider(r: Array) -> Control:
 				var x: float = kx.call()
 				if absf(ev.position.x - x) < 44.0:
 					st.drag = true
-					st.v0 = float(fx.phys[r[0]])
+					st.v0 = float(fx[pp_g][r[0]])
 					c.accept_event()
 				else:
 					_pp_step(r, signf(ev.position.x - x))
 				c.queue_redraw()
 			elif st.drag:
 				st.drag = false
-				var v = float(fx.phys[r[0]])
+				var v = float(fx[pp_g][r[0]])
 				if absf(v - float(st.v0)) > 0.0001:
 					pp.undo.append([r[0], st.v0])
 				live_sv = 0.8
@@ -29300,7 +29584,7 @@ func _pp_slider(r: Array) -> Control:
 				c.queue_redraw()
 		elif ev is InputEventMouseMotion and st.drag:
 			var f = clampf((ev.position.x - 22.0) / maxf(1.0, c.size.x - 44.0), 0.0, 1.0)
-			fx.phys[r[0]] = clampf(snappedf(lo + f * (hi - lo), float(r[2])), lo, hi)
+			fx[pp_g][r[0]] = clampf(snappedf(lo + f * (hi - lo), float(r[2])), lo, hi)
 			_pp_vals()
 			c.accept_event())
 	return c
@@ -29308,13 +29592,13 @@ func _pp_slider(r: Array) -> Control:
 
 func _pp_step(r: Array, sg: float) -> void:
 	var k: String = r[0]
-	for it in FXS.phys:
+	for it in FXS[pp_g]:
 		if it[0] == k:
-			var old = float(fx.phys[k])
+			var old = float(fx[pp_g][k])
 			var nv = clampf(snappedf(old + sg * float(r[2]), 0.001), float(it[2]), float(it[3]))
 			if absf(nv - old) > 0.0001:
 				pp.undo.append([k, old])
-				fx.phys[k] = nv
+				fx[pp_g][k] = nv
 	live_sv = 0.8
 	_fx_save()
 	_pp_vals()
@@ -29327,6 +29611,14 @@ func _pp_fmt(k: String, v: float, step: float) -> String:
 
 func _pp_vals() -> void:
 	if not pp.has("rows"):
+		return
+	if pp_g == "look":
+		for e in pp.rows:
+			var lv = float(fx.look[e[0][0]])
+			(e[2] as Label).text = ("AN" if lv > 0.5 else "AUS") if e[0][0] == "smaa" else ("AUS" if lv < 0.005 else "%d %%" % int(round(lv * 100.0)))
+			(e[3] as Control).queue_redraw()
+		_pose_all(0.0)   # das Spiel steht: Änderung trotzdem sofort zeigen
+		_post_pick()
 		return
 	var m = int(round(float(fx.phys.model)))
 	var sl: Array = cfg.get("phys_slots", [])
@@ -32498,6 +32790,10 @@ func _pause(on: bool) -> void:
 			_pause(false)
 			_pp_open(true))
 		bx.add_child(bpp)
+		if T.TUBE:
+			var blk = _btn("GRAFIK")
+			blk.pressed.connect(func(): _lk_open(true))
+			bx.add_child(blk)
 	var vl = _lbl("", 30)
 	vl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	bx.add_child(vl)

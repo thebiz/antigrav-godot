@@ -31,6 +31,7 @@ const HEAD = """
 uniform float qz=-1000.;uniform float qs=0.;uniform float qz2=-1000.;uniform float qs2=0.;uniform vec3 qc=vec3(1.,.42,.08);uniform float qg=1.;uniform float cq=0.;
 uniform float tl = 1.;   // Tunnel-Licht (Neon-Regler in den Einstellungen)
 uniform float sf = 1.;   // weiche Ferne (Einstellung „Distance blur“)
+global uniform float lk_haze;global uniform float lk_rays;global uniform vec3 lk_col;
 varying float qh;
 float qw(float d,float s){return s*(1.6*exp(-pow(abs(d/2.6),2.))-.5*exp(-pow(abs((d+6.)/2.6),2.))+.22*exp(-pow(abs((d+12.)/2.4),2.)));}
 float quake(float z){return qw(z-qz,qs)+qw(qz2-z,qs2);}
@@ -146,6 +147,13 @@ void fragment(){
 @WALL@
 		em*=tl;
 @CRU@	}
+	// Dunst und Lichtstrahlen (Regler „Look“): nur gerechnet – die Ferne versinkt in der Tunnelfarbe, Strahlen fächern aus der Tiefe auf
+	if(lk_haze>0.){float hz=1.-exp(-max(wd-14.,0.)*.012*lk_haze);alb*=1.-hz;em=em*(1.-.6*hz)+lk_col*.09*hz;}
+	if(lk_rays>0.){
+		vec2 q=VERTEX.xy/max(-VERTEX.z,.1);float an=atan(q.y,q.x);
+		float ry=(.5+.5*sin(an*7.+TIME*.21))*(.5+.5*sin(an*12.-TIME*.33+1.3));
+		em+=lk_col*ry*ry*exp(-length(q)*1.7)*smoothstep(3.,26.,wd)*lk_rays*.3;
+	}
 	ALBEDO=alb;ROUGHNESS=rg;METALLIC=mt;EMISSION=em;
 }
 @LIGHT@"""
