@@ -14557,7 +14557,7 @@ func _menu() -> void:
 		_reload())
 	bbn.visible = _dev()   # Entwickler-Messung, nicht in der öffentlichen Version
 	if T.TUBE:
-		bbn.text = "Performance test (45 s)"
+		bbn.text = "Performance test (70 s)"
 	sp.add_child(bbn)
 	var trow = HBoxContainer.new()
 	trow.add_theme_constant_override("separation", 12)
@@ -15250,10 +15250,8 @@ func _input(ev: InputEvent) -> void:
 				_save_cfg()
 				return
 			if state in ["race", "count"] and _ck_on() and _ck_core_hit(ev.position):
-				cfg.vmode = (int(cfg.get("vmode", 0)) + 1) % VM_NAMES.size()
-				_save_cfg()
-				ckh.vt = 0.0
-				ckh.gl = 0.9   # kurze Bildstörung beim Umschalten
+				core_f = ev.index   # Sicht wechselt erst nach kurzem Halten (John: ein Tipp schaltete aus Versehen um)
+				core_t = 0.0
 				return
 			if state == "race" and _store_hit(ev.position):
 				store_req = true
@@ -15272,10 +15270,14 @@ func _input(ev: InputEvent) -> void:
 			touches[ev.index] = ev.position.x
 		else:
 			touches.erase(ev.index)
+			if core_f == ev.index:
+				core_f = -1
 			if not fire_tch.is_empty() and int(fire_tch.i) == ev.index:
 				fire_tch = {}
 				fire_req = true
 	elif ev is InputEventScreenDrag:
+		if core_f == ev.index and not _ck_core_hit(ev.position):
+			core_f = -1   # von der Kugel gerutscht: war nicht gemeint
 		if not fire_tch.is_empty() and int(fire_tch.i) == ev.index:
 			var vk = get_viewport().get_visible_rect().size.x / GA_W
 			if ev.position.y - float(fire_tch.y0) > 55.0 * vk:
@@ -30674,7 +30676,28 @@ func _ck_core_hit(p: Vector2) -> bool:
 	return p.distance_to(gr.get_center()) < gr.size.x * 0.55
 
 
+# Kugel im Cockpit halten = nächste Sicht (normal → Infrarot → Gitter)
+const CORE_HOLD = 0.6
+var core_f = -1    # Finger auf der Kugel (-1 = keiner)
+var core_t = 0.0
+func _core_tick(dt: float) -> void:
+	if core_f < 0:
+		return
+	if not (state in ["race", "count"] and _ck_on()):
+		core_f = -1
+		return
+	core_t += dt
+	ckh.gl = maxf(float(ckh.gl), 0.4 * core_t / CORE_HOLD)   # das Bild flackert beim Halten langsam auf: gleich schaltet es
+	if core_t >= CORE_HOLD:
+		core_f = -1
+		cfg.vmode = (int(cfg.get("vmode", 0)) + 1) % VM_NAMES.size()
+		_save_cfg()
+		ckh.vt = 0.0
+		ckh.gl = 0.9   # kurze Bildstörung beim Umschalten
+
+
 func ck_hud_tick(dt: float, g: Dictionary) -> void:
+	_core_tick(dt)
 	var w = str(g.get("wpn", ""))
 	if w != ckh.w:
 		if w != "":
@@ -32742,6 +32765,7 @@ func _to_menu() -> void:
 # Pause: alles friert ein, darüber ein kleines Menü (läuft weiter, obwohl das Spiel steht)
 func _pause(on: bool) -> void:
 	_bc("pause %s" % on)
+	core_f = -1
 	if not on:
 		if set_in_pause:
 			_pause_settings(false)
