@@ -502,6 +502,7 @@ func _ready() -> void:
 	AudioServer.playback_speed_scale = 1.0
 	_load_cfg()
 	_fx_load()
+	_dev_load()
 	if OS.get_cmdline_user_args().has("--noir"):
 		cfg.look = 1
 	if OS.get_cmdline_user_args().has("--jungle") or OS.get_cmdline_user_args().has("--moon"):
@@ -3106,7 +3107,15 @@ func _my_build() -> int:
 	return int(v.get_slice(".", 1)) if v.contains(".") else 0
 
 
+# Fassung für den Play Store (Export-Merkmal „store“): Updates kommen nur von dort, nie als APK von GitHub (Google-Regel)
+func _store() -> bool:
+	return OS.has_feature("store") or _ev("STORE") != ""
+
+
 func _upd_check() -> void:
+	if _store():
+		_upd_ver("")
+		return
 	if upd_done:
 		_upd_show()
 		return
@@ -3147,7 +3156,10 @@ func _upd_check() -> void:
 func _upd_ver(state: String) -> void:
 	if not ui.has("verb") or not is_instance_valid(ui.verb):
 		return
-	(ui.verb as Button).text = ("TEST  " if OS.has_feature("tubetest") else "") + "v1.%d  ·  %s" % [_my_build(), state]
+	if _store():
+		(ui.verb as Button).text = ("DEV  " if dev_on else "") + "v1.%d" % _my_build()
+		return
+	(ui.verb as Button).text = ("DEV  " if dev_on and _pub() else "") + ("TEST  " if OS.has_feature("tubetest") else "") + "v1.%d  ·  %s" % [_my_build(), state]
 
 
 func _upd_recheck() -> void:
@@ -4133,19 +4145,19 @@ void fragment(){
 
 # tubeOut (John): Tunnel-Wechsler im Pausenmenü – alle Thementunnel der Strecke sofort auf einen Stil umschalten,
 # lange drücken = Favorit (dieselben ★ wie im Streckeneditor). Bleibt beim Neustart erhalten, „Original“ = wie gebaut
-const TUN_SW = [[3, "Labor", Color(0.95, 0.95, 0.95)], [4, "Puls", Color(0.2, 1.0, 0.9)], [5, "Industrie", Color(1.0, 0.75, 0.1)],
-	[6, "Waben", Color(1.0, 0.55, 0.15)], [7, "Raster", Color(0.75, 0.3, 1.0)], [8, "Datenstrom", Color(0.7, 0.3, 1.0)],
-	[9, "Hyperraum", Color(0.55, 0.7, 1.0)], [10, "Zeichen", Color(0.95, 0.95, 0.95)], [11, "LED 1", Color(0.2, 0.9, 1.0)],
-	[12, "Scanner", Color(1.0, 0.25, 0.3)], [13, "Synthwave", Color(1.0, 0.35, 0.85)], [14, "Platine", Color(1.0, 0.75, 0.3)],
-	[15, "Glitch", Color(0.95, 0.95, 0.95)], [16, "Hologramm", Color(0.6, 0.9, 1.0)], [17, "Equalizer", Color(0.3, 1.0, 0.6)],
-	[18, "LED 2", Color(1.0, 0.45, 0.4)], [19, "LED 3", Color(0.4, 0.6, 1.0)], [20, "Lebendig", Color(0.3, 1.0, 0.5)],
-	[21, "Fake-3D", Color(0.2, 0.9, 1.0)], [22, "Atmend", Color(0.6, 0.45, 1.0)], [23, "Herzschlag", Color(1.0, 0.25, 0.4)],
-	[24, "Spiegel", Color(0.4, 0.9, 1.0)], [25, "Wächter", Color(0.3, 1.0, 0.5)], [26, "Stadion", Color(1.0, 0.8, 0.25)],
-	[27, "Neuronen", Color(0.75, 0.45, 1.0)], [28, "Verfolger", Color(1.0, 0.35, 0.3)], [29, "Himmel", Color(0.6, 0.85, 1.0)],
-	[30, "Dämon", Color(1.0, 0.2, 0.1)], [31, "Happy", Color(1.0, 0.6, 0.9)], [32, "Edel", Color(1.0, 0.8, 0.35)],
-	[33, "Basalt", Color(1.0, 0.4, 0.1)], [34, "Hypnose", Color(1.0, 0.85, 0.1)], [35, "Spirale", Color(1.0, 0.2, 0.8)],
-	[36, "Tiefe", Color(1.0, 0.05, 0.1)], [37, "Rippen", Color(0.15, 0.85, 1.0)], [38, "Laser", Color(1.0, 0.1, 0.12)],
-	[39, "Monolith", Color(1.0, 0.55, 0.2)], [40, "Daumenkino", Color(0.3, 0.9, 1.0)], [41, "Noir", Color(1.0, 1.0, 1.0)]]
+const TUN_SW = [[3, "Lab", Color(0.95, 0.95, 0.95)], [4, "Pulse", Color(0.2, 1.0, 0.9)], [5, "Industrial", Color(1.0, 0.75, 0.1)],
+	[6, "Honeycomb", Color(1.0, 0.55, 0.15)], [7, "Grid", Color(0.75, 0.3, 1.0)], [8, "Data Stream", Color(0.7, 0.3, 1.0)],
+	[9, "Hyperspace", Color(0.55, 0.7, 1.0)], [10, "Glyphs", Color(0.95, 0.95, 0.95)], [11, "LED 1", Color(0.2, 0.9, 1.0)],
+	[12, "Scanner", Color(1.0, 0.25, 0.3)], [13, "Synthwave", Color(1.0, 0.35, 0.85)], [14, "Circuit", Color(1.0, 0.75, 0.3)],
+	[15, "Glitch", Color(0.95, 0.95, 0.95)], [16, "Hologram", Color(0.6, 0.9, 1.0)], [17, "Equalizer", Color(0.3, 1.0, 0.6)],
+	[18, "LED 2", Color(1.0, 0.45, 0.4)], [19, "LED 3", Color(0.4, 0.6, 1.0)], [20, "Alive", Color(0.3, 1.0, 0.5)],
+	[21, "Fake-3D", Color(0.2, 0.9, 1.0)], [22, "Breathing", Color(0.6, 0.45, 1.0)], [23, "Heartbeat", Color(1.0, 0.25, 0.4)],
+	[24, "Mirror", Color(0.4, 0.9, 1.0)], [25, "Sentinel", Color(0.3, 1.0, 0.5)], [26, "Stadium", Color(1.0, 0.8, 0.25)],
+	[27, "Neurons", Color(0.75, 0.45, 1.0)], [28, "Chaser", Color(1.0, 0.35, 0.3)], [29, "Sky", Color(0.6, 0.85, 1.0)],
+	[30, "Demon", Color(1.0, 0.2, 0.1)], [31, "Happy", Color(1.0, 0.6, 0.9)], [32, "Luxe", Color(1.0, 0.8, 0.35)],
+	[33, "Basalt", Color(1.0, 0.4, 0.1)], [34, "Hypnosis", Color(1.0, 0.85, 0.1)], [35, "Spiral", Color(1.0, 0.2, 0.8)],
+	[36, "Abyss", Color(1.0, 0.05, 0.1)], [37, "Ribs", Color(0.15, 0.85, 1.0)], [38, "Laser", Color(1.0, 0.1, 0.12)],
+	[39, "Monolith", Color(1.0, 0.55, 0.2)], [40, "Flipbook", Color(0.3, 0.9, 1.0)], [41, "Noir", Color(1.0, 1.0, 1.0)]]
 const TUN_FAV_PATH = "user://builder/tun_fav.json"
 
 
@@ -14141,7 +14153,7 @@ func _menu() -> void:
 	bver.add_theme_font_size_override("font_size", 22)
 	bver.modulate = Color(1, 1, 1, 0.6)
 	bver.flat = true
-	bver.pressed.connect(_upd_recheck)
+	bver.pressed.connect(_dev_tap)
 	box.add_child(bver)
 	ui.verb = bver
 	_upd_check()
@@ -14155,7 +14167,7 @@ func _menu() -> void:
 	box.add_child(ui.credit)
 	if _pub():
 		# öffentliche Version (John): kein Editor, kein FX-Lab, keine Testfahrt – dafür die Streckenauswahl
-		blab.visible = false
+		blab.visible = _dev()   # Entwicklerzugang (John): FX-Lab nur nach Eingabe des Codes
 		bst.visible = false
 		bbk.visible = false
 		bmy.text = "Tracks"
@@ -14380,6 +14392,7 @@ func _menu() -> void:
 	for grp in [["FPS display", ["Off", "On"], "fps", ui.fpsb], ["Frame rate", ["Max", "60"], "cap", ui.capb], ["Perf. report", ["Off", "On"], "perf", ui.perfb]]:
 		var col = VBoxContainer.new()
 		col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		col.visible = grp[2] != "perf" or _dev()   # Leistungsbericht: nur für Entwickler
 		twin2.add_child(col)
 		col.add_child(_lbl(grp[0], 32))
 		var rr = HBoxContainer.new()
@@ -14403,7 +14416,7 @@ func _menu() -> void:
 	bbn.pressed.connect(func():
 		bench_req = true
 		_reload())
-	bbn.visible = not _pub()   # Entwickler-Messung, nicht in der öffentlichen Version
+	bbn.visible = _dev()   # Entwickler-Messung, nicht in der öffentlichen Version
 	if T.TUBE:
 		bbn.text = "Performance test (45 s)"
 	sp.add_child(bbn)
@@ -14482,7 +14495,7 @@ func _menu() -> void:
 		cfg.tmega = 1 - int(cfg.get("tmega", 0))
 		_save_cfg()
 		btm.text = "Test: Mega homing always: " + ("On" if int(cfg.tmega) == 1 else "Off"))
-	btm.visible = not _pub()   # Entwickler-Test, nicht in der öffentlichen Version
+	btm.visible = _dev()   # Entwickler-Test, nicht in der öffentlichen Version
 	sp.add_child(btm)
 	var bfb = _btn("Distance blur: " + ("On" if int(cfg.get("fblur", 1)) == 1 else "Off"))
 	bfb.add_theme_font_size_override("font_size", 30)
@@ -14519,6 +14532,7 @@ func _menu() -> void:
 	bcp.pressed.connect(func():
 		DisplayServer.clipboard_set(_settings_text())
 		_toast("Settings copied – paste them in the other app"))
+	bcp.visible = _dev()
 	sp.add_child(bcp)
 	var bps = _btn("Paste settings from AntiGrav" if T.TUBE else "Paste settings")
 	bps.add_theme_font_size_override("font_size", 30)
@@ -14535,7 +14549,7 @@ func _menu() -> void:
 	if _pub():
 		bps.visible = false   # öffentliche Version: kein Übernehmen aus AntiGrav
 	var bml = _btn("Copy missile-cam log")
-	bml.visible = not _pub()
+	bml.visible = _dev()
 	bml.add_theme_font_size_override("font_size", 30)
 	bml.pressed.connect(func():
 		DisplayServer.clipboard_set(_mcl_text())
@@ -14557,8 +14571,13 @@ func _menu() -> void:
 		blv.text = "Live tuning from PC: " + ("On" if int(cfg.live) == 1 else "Off")
 		if int(cfg.live) == 1:
 			_toast("Open " + _live_addr() + " in the PC browser (same Wi-Fi)"))
-	blv.visible = not _pub()   # PC-Tuning nur in der Entwicklerversion
+	blv.visible = _dev()   # PC-Tuning nur in der Entwicklerversion
 	sp.add_child(blv)
+	if dev_on and _pub():
+		var bdx = _btn("Exit developer mode")
+		bdx.add_theme_font_size_override("font_size", 30)
+		bdx.pressed.connect(_dev_exit)
+		sp.add_child(bdx)
 	var back = _btn("Done", true)
 	back.pressed.connect(func(): _show_settings(false))
 	sp.add_child(back)
@@ -14730,7 +14749,7 @@ func _refresh_ui() -> void:
 	ui.ship.text = SHIPS[int(cfg.ship)][1].to_upper()
 	if T.TUBE:
 		ui.ship.text = "R-37 · " + str(SCOLS[clampi(int(cfg.get("scol", 0)), 0, SCOLS.size() - 1)][0])
-	ui.credit.text = "Ship: " + SHIPS[int(cfg.ship)][3] + " · Hologram: John, 3D via Tripo AI, dance by Mixamo (Adobe) · Textures: ambientCG (CC0) · Voices: ElevenLabs · Characters & start girl: John, 3D via Tripo AI · Earth maps: Solar System Scope, CC BY 4.0 · private use only"
+	ui.credit.text = "Ship: " + SHIPS[int(cfg.ship)][3] + " · Hologram: John, 3D via Tripo AI, dance by Mixamo (Adobe) · Textures: ambientCG (CC0) · Voices: ElevenLabs · Characters & start girl: John, 3D via Tripo AI · Earth maps: Solar System Scope, CC BY 4.0" + ("" if T.TUBE else " · private use only")
 	ui.sl.speed.text = "Speed  %d %%" % int(round(float(cfg.speed) * 100.0))
 	ui.sl.ai.text = "Rivals speed  %d %%" % int(round(float(cfg.ai) * 100.0))
 	ui.sl.res.text = "Resolution  %d %%" % int(round(float(cfg.res) * 100.0))
@@ -23438,7 +23457,10 @@ func _notification(what: int) -> void:
 			# die direkt nach dem Öffnen der Pause kommt (sonst geht die Pause sofort wieder zu)
 			if Time.get_ticks_msec() / 1000.0 - back_t >= 0.25:
 				back_t = Time.get_ticks_msec() / 1000.0
-				_pause(false)
+				if set_in_pause:
+					_pause_settings(false)   # aus den Einstellungen erst zurück in die Pause
+				else:
+					_pause(false)
 			return
 		_go_back()
 	elif what == NOTIFICATION_APPLICATION_FOCUS_IN or what == NOTIFICATION_APPLICATION_RESUMED:
@@ -23500,8 +23522,12 @@ func _go_back() -> void:
 		return
 	if true:
 		if state == "menu":
-			if ui.setp.visible:
+			if ui.has("devp") and is_instance_valid(ui.devp):
+				_dev_close()
+			elif ui.setp.visible:
 				_show_settings(false)
+			elif ui.has("tsel") and is_instance_valid(ui.tsel):
+				_tsel_show(false)
 			elif ui.has("recp") and is_instance_valid(ui.recp):
 				_show_records(false)
 			elif ui.has("helpp") and is_instance_valid(ui.helpp):
@@ -32464,9 +32490,9 @@ func _pause(on: bool) -> void:
 	var b1 = _btn("RESUME", true)
 	b1.pressed.connect(func(): _pause(false))
 	bx.add_child(b1)
-	if T.TUBE and state in ["race", "count"]:
+	if T.TUBE and _dev() and state in ["race", "count"]:
 		_tun_sw_ui(bx)
-	if state in ["race", "count"]:
+	if _dev() and state in ["race", "count"]:
 		var bpp = _btn("FAHRPHYSIK")
 		bpp.pressed.connect(func():
 			_pause(false)
@@ -32674,8 +32700,8 @@ func _own_song_pick(btn: Button) -> void:
 func _own_song_lbl() -> String:
 	var n = str(cfg.get("osongn", ""))
 	if str(cfg.get("osong", "")) == "":
-		return "Own race song: choose …"
-	return "Own race song: " + (n.substr(0, 22) + "…" if n.length() > 23 else n) + "  (tap to remove)"
+		return "Race song: choose …"
+	return "Race song: " + (n.substr(0, 22) + "…" if n.length() > 23 else n) + "  (tap to remove)"
 var music_st = ""
 var music_nx = false
 # Renn-Songs (John: erstmal nur die zwei „Night Race“-Songs im Wechsel; die alten vier liegen noch in sfx/, sind aber raus)
@@ -33092,7 +33118,8 @@ func _dg_tick(delta: float) -> void:
 			fxs.size(), zaps.size(), debris.size(), mines.size(), shots.size(), shield_hits.size(), not party.is_empty(), not kc.is_empty(), not cm.is_empty()])
 		_dg_flush()
 	# Bericht vom letzten Absturz anbieten, sobald das Menü steht
-	if dg_report != "" and not dg_shown and state == "menu" and warm_t < 0.0 and menu_t > 1.0:
+	# (öffentliche Version: nur im Entwicklermodus – Spieler können mit dem Bericht nichts anfangen)
+	if _dev() and dg_report != "" and not dg_shown and state == "menu" and warm_t < 0.0 and menu_t > 1.0:
 		dg_shown = true
 		_dg_popup()
 
@@ -34584,6 +34611,155 @@ func _pub() -> bool:
 	return T.TUBE and (OS.has_feature("tubetest") or _ev("TPUB") != "")
 
 
+# ---------------------------------------------------------------- versteckter Entwicklerzugang (John)
+# Öffentliche Version: im Hauptmenü 7× schnell auf die Versionszeile tippen → Code eingeben. Danach sind FX-Lab, Fahrphysik,
+# Tunnel-Test und die Entwickler-Schalter da, bis man ihn in den Einstellungen wieder verlässt.
+# Das Repository ist öffentlich: hier steht nur die Prüfsumme, nie der Code selbst. Der Code muss lang und zufällig
+# bleiben, ein kurzer ließe sich aus der Prüfsumme durch Ausprobieren finden. Neuer Code: siehe _dev_hash.
+const DEV_PATH = "user://dev.cfg"
+const DEV_SALT = "f0824af3a351b357"
+const DEV_HASH = "5e5380a2c68455d11af5816c887be2294eab5fb6a0a79cd6528aa4ee1154d4d5"
+const DEV_TRIES = 3
+const DEV_WAIT = 3600   # Sekunden Sperre nach drei falschen Codes
+var dev_on = false
+var dev_taps = 0
+var dev_tap_t = -10000
+
+
+# Entwickler-Werkzeuge sichtbar? In der Entwicklerversion immer, in der öffentlichen nur nach dem Code
+func _dev() -> bool:
+	return dev_on or not _pub()
+
+
+func _dev_cfg() -> ConfigFile:
+	var c = ConfigFile.new()
+	c.load(DEV_PATH)
+	return c
+
+
+func _dev_load() -> void:
+	dev_on = bool(_dev_cfg().get_value("dev", "on", false))
+
+
+func _dev_hash(code: String) -> String:
+	var k = code.to_upper().replace(" ", "").replace("-", "")
+	var h = (DEV_SALT + k).sha256_text()
+	for i in range(20000):
+		h = (DEV_SALT + h).sha256_text()
+	return h
+
+
+# Restliche Sperre in Sekunden (0 = frei). Überlebt den Neustart der App
+func _dev_locked() -> int:
+	var now = int(Time.get_unix_time_from_system())
+	# höchstens die volle Sperrzeit – sonst sperrte eine verstellte Uhr tagelang
+	return clampi(int(_dev_cfg().get_value("dev", "until", 0)) - now, 0, DEV_WAIT)
+
+
+# Prüft einen Code; Rückgabe: leer = richtig, sonst die Meldung
+func _dev_try(code: String) -> String:
+	var c = _dev_cfg()
+	var left = _dev_locked()
+	if left > 0:
+		return "Locked – try again in %d min" % int(ceil(left / 60.0))
+	# den Versuch zuerst speichern: App abschießen schenkt keinen weiteren
+	var n = int(c.get_value("dev", "fails", 0)) + 1
+	c.set_value("dev", "fails", 0 if n >= DEV_TRIES else n)
+	c.set_value("dev", "until", int(Time.get_unix_time_from_system()) + DEV_WAIT if n >= DEV_TRIES else 0)
+	c.save(DEV_PATH)
+	if _dev_hash(code) == DEV_HASH:
+		c.set_value("dev", "fails", 0)
+		c.set_value("dev", "until", 0)
+		c.set_value("dev", "on", true)
+		c.save(DEV_PATH)
+		return ""
+	if n >= DEV_TRIES:
+		return "Wrong code – locked for %d min" % int(DEV_WAIT / 60.0)
+	return "Wrong code – %d left" % (DEV_TRIES - n)
+
+
+# Versionszeile: einmal tippen = nach Update schauen, 7× schnell = Code-Eingabe (nur öffentliche Version)
+func _dev_tap() -> void:
+	var now = Time.get_ticks_msec()
+	dev_taps = dev_taps + 1 if now - dev_tap_t < 800 else 1
+	dev_tap_t = now
+	if dev_taps == 1:
+		_upd_recheck()
+	elif dev_taps >= 7 and _pub() and not dev_on:
+		dev_taps = 0
+		_dev_open()
+
+
+func _dev_close() -> void:
+	DisplayServer.virtual_keyboard_hide()
+	if ui.has("devp") and is_instance_valid(ui.devp):
+		ui.devp.queue_free()
+	ui.erase("devp")
+
+
+func _dev_open() -> void:
+	_dev_close()
+	var cl = CanvasLayer.new()
+	cl.layer = 14
+	add_child(cl)
+	ui.devp = cl
+	var bg = ColorRect.new()
+	bg.color = Color(0, 0, 0, 0.94)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_STOP
+	cl.add_child(bg)
+	# weit oben, damit die Tastatur nichts verdeckt
+	var vb = VBoxContainer.new()
+	vb.anchor_left = 0.08
+	vb.anchor_right = 0.92
+	vb.anchor_top = 0.08
+	vb.add_theme_constant_override("separation", 18)
+	cl.add_child(vb)
+	vb.add_child(_lbl("DEVELOPER ACCESS", 44))
+	var inf = _lbl("Enter access code", 28)
+	if _dev_locked() > 0:
+		inf.text = "Locked – try again in %d min" % int(ceil(_dev_locked() / 60.0))
+	vb.add_child(inf)
+	var le = LineEdit.new()
+	le.secret = true
+	le.max_length = 24
+	le.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	le.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_PASSWORD
+	le.add_theme_font_size_override("font_size", 40)
+	le.custom_minimum_size = Vector2(0, 100)
+	vb.add_child(le)
+	var go = func():
+		if le.text.strip_edges() == "":
+			return   # leere Eingabe zählt nicht als Versuch
+		var r = _dev_try(le.text)
+		le.text = ""
+		if r != "":
+			inf.text = r
+			return
+		_dev_close()
+		_reload()   # Menü mit den Entwickler-Knöpfen neu aufbauen
+	le.text_submitted.connect(func(_t): go.call())
+	var ok = _btn("UNLOCK", true)
+	ok.pressed.connect(go)
+	vb.add_child(ok)
+	var bc = _btn("Back")
+	bc.pressed.connect(_dev_close)
+	vb.add_child(bc)
+
+
+# Zurück zur normalen Spielerversion: auch Schalter und Tunnel, die ein Spieler gar nicht erreichen kann
+func _dev_exit() -> void:
+	var c = _dev_cfg()
+	c.set_value("dev", "on", false)
+	c.save(DEV_PATH)
+	dev_on = false
+	cfg.tmega = 0
+	cfg.live = 0
+	_save_cfg()
+	T.TUN_OVR = -1   # _load_cfg nimmt wieder den in „Tracks“ gewählten Tunnel
+	_reload()
+
+
 func _tsel_list() -> Array:
 	if _pub():
 		# öffentliche Version (John): nur das Tunnel-Oval, dafür in allen Lieblings-Tunneln (+ Noir)
@@ -34630,6 +34806,11 @@ func _tsel_show(on: bool) -> void:
 	pan.add_child(vb)
 	var tl = _lbl("TRACKS", 44)
 	vb.add_child(tl)
+	if _pub():
+		var fh = _lbl("Unlocking counts with %d+ opponents and rivals speed %d %% or more" % [FAIR_OPP, int(round(FAIR_AI * 100.0))], 22)
+		fh.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		fh.modulate = Color(1, 1, 1, 0.6)
+		vb.add_child(fh)
 	var sc = ScrollContainer.new()
 	sc.add_to_group("fscr")
 	sc.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -34724,8 +34905,15 @@ func _stats() -> Dictionary:
 	return {}
 
 
+# Freispielen zählt nur in echten Rennen – ein einzelner lahmer Gegner reicht nicht
+const FAIR_OPP = 5
+const FAIR_AI = 0.9
+func _stat_fair() -> bool:
+	return ships.size() - 1 >= FAIR_OPP and float(cfg.ai) >= FAIR_AI - 0.001
+
+
 func _stat_add(k: String, n: int) -> void:
-	if not T.TUBE or free_ride:
+	if not T.TUBE or free_ride or not _stat_fair():
 		return
 	var st = _stats()
 	st[k] = int(st.get(k, 0)) + n
@@ -34758,7 +34946,7 @@ func _unlock_rule(i: int) -> Array:
 		7:
 			return ["kos", 150, "eliminations"]
 		_:
-			return ["wins", 25 + 10 * (i - 8), "wins"]
+			return ["wins", 15 + 5 * (i - 8), "wins"]   # letzter Tunnel: 60 Siege
 
 
 func _mmap_q(z: float, area: Rect2) -> Vector2:
