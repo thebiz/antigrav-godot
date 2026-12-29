@@ -12354,7 +12354,7 @@ void fragment(){
 		em+=(mix(env,vec3(ev),.6)*alb*.38*(1.-.5*clamp(rgh,0.,1.))+env*(.02+.16*f2*f2))*lk_refl;
 	}
 	em+=lk_col*f*f*f*f*lk_rim*.16;
-	if(ex_ac.a+ex_bc.a>0.){
+	if(ex_ac.a+ex_bc.a>0.&&(CAMERA_VISIBLE_LAYERS&65536u)!=0u){
 		// Explosionslicht (eigene Explosion, tubeOut): gerechnet statt mit einer Lampe – die dem Feuer zugewandte Seite leuchtet auf
 		vec3 ex_x=(INV_VIEW_MATRIX*vec4(VERTEX,1.)).xyz;
 		vec3 ex_m=(INV_VIEW_MATRIX*vec4(n,0.)).xyz;
@@ -36473,6 +36473,63 @@ func _pip_hit(o: Dictionary) -> void:
 	pip.fl = 0.55
 
 
+# Eigene Explosion in der Zeitlupe der Raketenkamera: dieselben Feuerkugeln und Funken wie im Rennen, klein genug, dass das
+# Schiff zu erkennen bleibt. Orte und Alter werden aus der Zeit gerechnet – unabhängig von den Explosionen im Rennen
+const PIP_K = 0.54   # Größe der Explosion (im Rennen: 1,5 und mehr)
+
+
+func _pip_fire(hk: Vector3, f0: Dictionary, sd: float) -> void:
+	var tb: Dictionary = _bx_tube(float(pip.hz))
+	pip.bx = []
+	var uu: Vector3 = f0.uu
+	for i in range(7):
+		# 0 = heißer Kern, der Rest quillt drum herum auseinander: nach oben, zur Seite, nach vorn und hinten
+		var a = TAU * i / 6.0 + randf_range(-0.3, 0.3)
+		var d: Vector3 = Vector3.ZERO if i == 0 else (f0.rr * cos(a) * sd + uu * (0.35 + 0.55 * absf(sin(a * 1.5))) + f0.fw * sin(a) * 0.9).normalized()
+		var mi = _bx_quad(hk, 0.01, hk, f0, tb)
+		mi.layers = PIP_L
+		mi.set_instance_shader_parameter("fl", Vector4(uu.x, uu.y, uu.z, 0.2 - uu.dot(f0.c)))   # dicht am Boden nicht ausdünnen: man schaut hier von oben drauf
+		pip.fb.append(mi)
+		pip.bx.append({"n": mi, "p": hk + d * randf_range(0.3, 0.6) * PIP_K, "v": (d * randf_range(2.2, 4.0) + uu * 0.5) * PIP_K,
+			"sz": (3.2 if i == 0 else randf_range(1.9, 2.8)) * PIP_K, "h0": 1.7 if i == 0 else randf_range(1.35, 1.6), "hk": 1.4 if i == 0 else randf_range(1.0, 1.4),
+			"dl": 0.0 if i == 0 else randf_range(0.0, 0.05), "sd": randf(), "rot": randf() * TAU, "spin": randf_range(-0.5, 0.5), "tb": tb})
+	if float(fx.boom.get("osp", 1.0)) > 0.01:
+		var sp = _bxs_node(hk, f0, tb)
+		sp.layers = PIP_L
+		sp.set_instance_shader_parameter("se", clampf(0.25 * float(fx.boom.get("ember", 1.0)), 0.0, 0.85))
+		sp.set_instance_shader_parameter("sa", Vector4.ZERO)
+		pip.fb.append(sp)
+		pip.bxs = sp
+
+
+# e = Sekunden seit dem Knall in der Zeitlupe, dr = wie weit das Schiff seither gedrückt wurde (das Feuer hängt an ihm)
+func _pip_fire_tick(e: float, f0: Dictionary, dr: Vector3) -> void:
+	var tm = 0.16 * (1.0 - exp(-9.0 * e)) + 0.3 * e   # springt auf, dann Zeitlupe
+	var pc: Camera3D = pip_n.cam
+	for q in pip.bx:
+		var mi: MeshInstance3D = q.n
+		if not is_instance_valid(mi):
+			continue
+		var t = tm - float(q.dl)
+		mi.visible = t > 0.0
+		if t <= 0.0:
+			continue
+		var u = clampf(t / 1.6, 0.0, 1.0)
+		var sc = float(q.sz) * (0.3 + 0.7 * (1.0 - exp(-t * 10.0))) * (1.0 + 0.35 * u)
+		var p: Vector3 = _bx_fit((q.p as Vector3) + (q.v as Vector3) * (1.0 - exp(-3.4 * t)) / 3.4 + (f0.uu as Vector3) * 0.25 * t * t + dr, sc * 0.37, q.tb)
+		mi.global_position = p
+		mi.scale = Vector3.ONE * sc * BX_Q
+		# der Shader blendet dicht vor der Kamera aus (fürs Durchfliegen) – die Drohne ist immer so nah, hier ausgleichen
+		var dz = (p - pc.global_position).dot(-pc.global_transform.basis.z)
+		var nf = clampf((dz - 0.7) / (0.9 + sc * BX_Q * 0.44), 0.0, 1.0)
+		var al = minf(clampf((1.0 - u) * 2.8, 0.0, 1.0) / maxf(nf, 0.3), 3.0)
+		var heat = float(q.h0) * (0.7 * exp(-t * float(q.hk)) + 0.3 * exp(-t * 14.0))
+		mi.set_instance_shader_parameter("pa", Vector4(u, al, float(q.rot) + float(q.spin) * t, heat))
+		mi.set_instance_shader_parameter("pb", Vector4(q.sd, 1.5 * exp(-t * 2.2), t * 1.6, 0.14))
+	if pip.has("bxs") and is_instance_valid(pip.bxs):
+		(pip.bxs as MeshInstance3D).set_instance_shader_parameter("sa", Vector4(tm, 0.4, PIP_K, 0.8 * float(fx.boom.get("osp", 1.0))))
+
+
 # Zeitlupe weiterdrehen; t = Sekunden seit dem echten Treffer
 func _pip_scene(t: float) -> void:
 	var e = maxf(0.0, t - PIP_IN)          # seit dem Knall in der Zeitlupe
@@ -36511,11 +36568,13 @@ func _pip_scene(t: float) -> void:
 	if e <= 0.0:
 		return
 	if not pip.has("fb"):
-		# Knall: Feuerball aus denselben Bildfolgen, aber in passender Größe
+		# Knall: derselbe Feuerball wie im Rennen (eigene Explosion oder alte Bildfolgen), aber in passender Größe
 		pip.fb = []
 		pip.fl = 1.0
 		var hk: Vector3 = C - f0.fw * 0.45 + f0.uu * 0.12
-		for q in [["boom0", hk, 2.6, 0.0], ["boom2", hk + f0.rr * 0.2 * sd + f0.uu * 0.2 + f0.fw * 0.2, 2.0, 0.04], ["boom1", hk + f0.fw * 0.6 - f0.rr * 0.2 * sd + f0.uu * 0.1, 1.6, 0.16]]:
+		if _bx_on():
+			_pip_fire(hk, f0, sd)
+		for q in [] if _bx_on() else [["boom0", hk, 2.6, 0.0], ["boom2", hk + f0.rr * 0.2 * sd + f0.uu * 0.2 + f0.fw * 0.2, 2.0, 0.04], ["boom1", hk + f0.fw * 0.6 - f0.rr * 0.2 * sd + f0.uu * 0.1, 1.6, 0.16]]:
 			var m = _fb_quad(q[0], q[1], 0.01)
 			m.layers = PIP_L
 			m.set_instance_shader_parameter("em", 0.9)
@@ -36524,13 +36583,16 @@ func _pip_scene(t: float) -> void:
 			m.set_meta("t", q[3])
 			pip.fb.append(m)
 		(pip_n.spk as Node3D).global_position = hk
-		(pip_n.spk as GPUParticles3D).restart()
+		if not pip.has("bxs"):
+			(pip_n.spk as GPUParticles3D).restart()
 		for q in pip_n.shd:
 			(q as Node3D).visible = true
 		(pip_n.px as Node3D).visible = pip.ko
+	if pip.has("bx"):
+		_pip_fire_tick(e, f0, f0.fw * (0.12 * k + 0.02 * e))   # bleibt etwas zurück, damit das Schiff aus dem Feuer herauskommt
 	for m in pip.fb:
-		if not is_instance_valid(m):
-			continue
+		if not is_instance_valid(m) or not m.has_meta("t"):
+			continue   # eigene Explosion: siehe _pip_fire_tick
 		var em = e - float(m.get_meta("t"))
 		m.visible = em > 0.0
 		m.set_instance_shader_parameter("fr", 2.6 * (1.0 - exp(-9.0 * maxf(0.0, em))) + 2.7 * maxf(0.0, em))   # springt auf, dann Zeitlupe

@@ -155,7 +155,7 @@ void fragment(){
 		em+=lk_col*ry*ry*exp(-length(q)*1.7)*smoothstep(3.,26.,wd)*lk_rays*.3;
 	}
 	// Explosionslicht (FX Lab → Boom): solange nichts explodiert, kostet das nur diesen einen Vergleich
-	if(ex_ac.a+ex_bc.a+ex_w.y+ex_w.w>0.)em+=exg((INV_VIEW_MATRIX*vec4(VERTEX,1.)).xyz);
+	if(ex_ac.a+ex_bc.a+ex_w.y+ex_w.w>0.&&(CAMERA_VISIBLE_LAYERS&65536u)!=0u)em+=exg((INV_VIEW_MATRIX*vec4(VERTEX,1.)).xyz);
 	ALBEDO=alb;ROUGHNESS=rg;METALLIC=mt;EMISSION=em;
 }
 @LIGHT@"""
@@ -165,6 +165,7 @@ void fragment(){
 # Handvoll Rechenschritte – und solange nichts explodiert, nur ein einziger Vergleich.
 # ex_a/ex_b = Ort der zwei stärksten Explosionen (w = 1/Reichweite²), ex_ac/ex_bc = Farbe und Stärke,
 # ex_w = (Abstand der Lichtwelle, ihre Stärke) für beide. Das Spiel setzt sie jedes Bild (_bx_lights in main.gd).
+# Die Raketenkamera (sieht Ebene PIP_NOT = 65536 nicht) lässt ihn weg: sie hat ihren eigenen Knall in Zeitlupe mit eigener Lampe.
 # exg(): Schein + Lichtwelle für Wände und Bauteile · exs(): Schein für Schiffe (die dem Feuer zugewandte Seite leuchtet)
 const EXL = """
 global uniform vec4 ex_a;global uniform vec4 ex_ac;global uniform vec4 ex_b;global uniform vec4 ex_bc;global uniform vec4 ex_w;
@@ -186,7 +187,7 @@ vec3 exs(vec3 ex_x,vec3 ex_m,vec4 ex_p,vec4 ex_c){
 }
 """
 # Zeile für fragment(): Schein und Lichtwelle auf die Fläche
-const EXF = "	if(ex_ac.a+ex_bc.a+ex_w.y+ex_w.w>0.)EMISSION+=exg((INV_VIEW_MATRIX*vec4(VERTEX,1.)).xyz);\n"
+const EXF = "	if(ex_ac.a+ex_bc.a+ex_w.y+ex_w.w>0.&&(CAMERA_VISIBLE_LAYERS&65536u)!=0u)EMISSION+=exg((INV_VIEW_MATRIX*vec4(VERTEX,1.)).xyz);\n"
 
 # eigenes Licht (auch für die 3D-Teile in den Tunneln): Farbe bleibt Farbe – nah an der Lampe begrenzt statt weiß ausgebrannt
 const LIGHT = """
