@@ -154,9 +154,39 @@ void fragment(){
 		float ry=(.5+.5*sin(an*7.+TIME*.21))*(.5+.5*sin(an*12.-TIME*.33+1.3));
 		em+=lk_col*ry*ry*exp(-length(q)*1.7)*smoothstep(3.,26.,wd)*lk_rays*.3;
 	}
+	// Explosionslicht (FX Lab → Boom): solange nichts explodiert, kostet das nur diesen einen Vergleich
+	if(ex_ac.a+ex_bc.a+ex_w.y+ex_w.w>0.)em+=exg((INV_VIEW_MATRIX*vec4(VERTEX,1.)).xyz);
 	ALBEDO=alb;ROUGHNESS=rg;METALLIC=mt;EMISSION=em;
 }
 @LIGHT@"""
+
+# Explosionslicht der eigenen Explosion (tubeOut): gerechnet statt mit einer Lampe beleuchtet. Eine echte Lampe lässt die
+# Engine für jeden Pixel in ihrer Reichweite das volle Licht rechnen (und brannte nah dran weiß aus); hier ist es eine
+# Handvoll Rechenschritte – und solange nichts explodiert, nur ein einziger Vergleich.
+# ex_a/ex_b = Ort der zwei stärksten Explosionen (w = 1/Reichweite²), ex_ac/ex_bc = Farbe und Stärke,
+# ex_w = (Abstand der Lichtwelle, ihre Stärke) für beide. Das Spiel setzt sie jedes Bild (_bx_lights in main.gd).
+# exg(): Schein + Lichtwelle für Wände und Bauteile · exs(): Schein für Schiffe (die dem Feuer zugewandte Seite leuchtet)
+const EXL = """
+global uniform vec4 ex_a;global uniform vec4 ex_ac;global uniform vec4 ex_b;global uniform vec4 ex_bc;global uniform vec4 ex_w;
+vec3 exl(vec3 ex_d,vec4 ex_p,vec4 ex_c,vec2 ex_v){
+	float ex_q=dot(ex_d,ex_d);float ex_g=1./(1.+ex_q*ex_p.w);ex_g*=ex_g*ex_c.a;ex_g=ex_g/(1.+ex_g*1.6);   // nah dran begrenzt: die Wand wird nie weiß
+	float ex_r=sqrt(ex_q)-ex_v.x;float ex_n=max(0.,1.-ex_r*ex_r*3.);
+	return ex_c.rgb*ex_g+(ex_c.rgb+.3)*(ex_v.y*ex_n*ex_n);
+}
+vec3 exg(vec3 ex_x){
+	vec3 ex_s=vec3(0.);
+	if(ex_ac.a+ex_w.y>0.)ex_s+=exl(ex_x-ex_a.xyz,ex_a,ex_ac,ex_w.xy);
+	if(ex_bc.a+ex_w.w>0.)ex_s+=exl(ex_x-ex_b.xyz,ex_b,ex_bc,ex_w.zw);
+	return ex_s;
+}
+vec3 exs(vec3 ex_x,vec3 ex_m,vec4 ex_p,vec4 ex_c){
+	vec3 ex_d=ex_p.xyz-ex_x;float ex_q=dot(ex_d,ex_d);
+	float ex_g=1./(1.+ex_q*ex_p.w);ex_g*=ex_g*ex_c.a;
+	return ex_c.rgb*(ex_g*max(dot(ex_m,ex_d)*inversesqrt(ex_q+.01)*.6+.4,0.));
+}
+"""
+# Zeile für fragment(): Schein und Lichtwelle auf die Fläche
+const EXF = "	if(ex_ac.a+ex_bc.a+ex_w.y+ex_w.w>0.)EMISSION+=exg((INV_VIEW_MATRIX*vec4(VERTEX,1.)).xyz);\n"
 
 # eigenes Licht (auch für die 3D-Teile in den Tunneln): Farbe bleibt Farbe – nah an der Lampe begrenzt statt weiß ausgebrannt
 const LIGHT = """
@@ -230,7 +260,17 @@ static func code(k: int, cru := false) -> String:
 		t += "uniform float %s = %s;" % [p, "1." if p in ["place", "gapf"] else "0."]
 	if cru:
 		t += "uniform float cru = 0.;uniform sampler2D led_t : filter_nearest;"
-	return t + hd + fr
+	return t + hd + EXL + fr
+
+
+# Bauteile im Tunnel (Säulen, Spanten, Platten, Metall, Fahrbahn): Tunnel-Licht (LIGHT) und dasselbe gerechnete
+# Explosionslicht wie die Wand. c = Shader, dessen letzte Funktion fragment() ist
+static func lit(c: String) -> String:
+	var i = c.find("void fragment()")
+	var j = c.rfind("}")
+	if i < 0 or j < i:
+		return c + LIGHT
+	return c.substr(0, i) + EXL + c.substr(i, j - i) + EXF + "}\n" + LIGHT
 
 
 # welche der ständig wechselnden Werte kommen im Text vor?

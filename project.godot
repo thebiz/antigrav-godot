@@ -41,6 +41,26 @@ enabled=PackedStringArray("res://addons/antigrav_track_editor/plugin.cfg")
 
 [shader_globals]
 
+ex_a={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+ex_ac={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+ex_b={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+ex_bc={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+ex_w={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
 lk_col={
 "type": "vec3",
 "value": Vector3(0.35, 0.6, 1)
