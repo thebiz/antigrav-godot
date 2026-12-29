@@ -2984,7 +2984,9 @@ const FXS = {
 		["hue", "Color", -0.5, 0.5, 0.0],
 		# tubeOut, eigene Explosion (_bx_boom): an/aus, Lichtwelle an den Tunnelwänden, Rauch von der Tunnelfarbe angeleuchtet, Ruß-Dunkelheit
 		["own", "Own explosion (0 = old image sequences, 1 = own)", 0.0, 1.0, 1.0], ["wave", "Own: light wave on the walls", 0.0, 4.0, 1.0],
-		["tint", "Own: tunnel colour on the smoke", 0.0, 1.5, 0.6], ["dark", "Own: smoke darkness", 0.0, 1.0, 1.0]],
+		["tint", "Own: tunnel colour on the smoke", 0.0, 1.5, 0.6], ["dark", "Own: smoke darkness", 0.0, 1.0, 1.0],
+		# eigene Funken (_bx_sparks): Helligkeit (0 = die alten Funken), Anteil Glutflocken, die im Rauch aufsteigen
+		["osp", "Own: sparks (0 = old sparks)", 0.0, 4.0, 1.0], ["ember", "Own: glowing embers in the smoke", 0.0, 4.0, 1.0]],
 	"mine": [["size", "Size", 0.2, 8.0, 1.0], ["glow", "Glow", 0.0, 10.0, 1.0], ["blink", "Blink speed", 0.1, 8.0, 1.0], ["life", "Lifetime", 3.0, 120.0, 25.0],
 		["boom", "Explosion size", 0.2, 6.0, 1.0], ["hue", "Color", -0.5, 0.5, 0.0]],
 	"quake": [["height", "Wave height", 0.1, 6.0, 1.0], ["speed", "Speed", 0.2, 6.0, 1.0], ["dur", "Range", 0.1, 5.0, 1.0], ["glow", "Glow", 0.0, 8.0, 1.0],
@@ -13076,8 +13078,8 @@ func _pixel_burst(o: Dictionary) -> void:
 	for e in smk:
 		if (e.p as Vector3).distance_to(xf.origin) < 9.0:
 			e.life = minf(float(e.life), maxf(float(e.t), 0.0) + 0.25)
-	for e in fbs:   # auch Feuerbälle des Treffers schnell verglühen lassen
-		if is_instance_valid(e.n) and (e.n as Node3D).global_position.distance_to(xf.origin) < 9.0:
+	for e in fbs:   # auch Feuerbälle des Treffers schnell verglühen lassen (die eigenen Funken nicht: sie verdecken nichts)
+		if is_instance_valid(e.n) and not e.has("sp") and (e.n as Node3D).global_position.distance_to(xf.origin) < 9.0:
 			e.dur = minf(float(e.dur), maxf(float(e.t), 0.0) + (0.15 if e.get("smk", false) else 0.4))
 	if _ev("PIXTEST") != "":
 		print("PIXBURST n=", N, " at ", xf.origin, " cam ", cam.global_position)
@@ -15668,6 +15670,16 @@ shader_type spatial;
 render_mode cull_disabled;
 void fragment(){ALBEDO=vec3(.09,.09,.1);METALLIC=.9;ROUGHNESS=.3;EMISSION=COLOR.rgb;}"""))
 	fxr.debris = shard
+	# tubeOut, eigene Explosion: dieselben Splitter, aber nach Feuer und Rauch gezeichnet – der große, dichte Feuerball
+	# verdeckte sie sonst fast alle (John vermisste die Funken und Splitter der alten Explosion)
+	var shard2: ArrayMesh = shard.duplicate()
+	var shm2 = _shader_mat("""
+shader_type spatial;
+render_mode unshaded,cull_disabled,depth_draw_always,shadows_disabled;
+void fragment(){ALBEDO=vec3(.035,.035,.04)+COLOR.rgb;ALPHA=1.;}""")
+	shm2.render_priority = 1
+	shard2.surface_set_material(0, shm2)
+	fxr.debris2 = shard2
 	var hg = GradientTexture2D.new()
 	hg.fill = GradientTexture2D.FILL_RADIAL
 	hg.fill_from = Vector2(0.5, 0.5)
@@ -16420,6 +16432,198 @@ func _bx_smoke_tick(e: Dictionary, mi: MeshInstance3D, age: float, dt: float) ->
 	mi.set_instance_shader_parameter("pb", Vector4(e.sd, 1.5 * exp(-float(e.te) * 1.1), e.t * 0.5, 0.45))
 
 
+# ---------------------------------------------------------------- Eigene Funken zur eigenen Explosion (tubeOut)
+# John: „Was ist mit Explosionspartikeln? Bei der ersten Explosion gab es ja auch Funken.“ Die alten Funken (Partikelsystem,
+# dünne Stäbchen) gab es weiter, aber der große, dichte Feuerball verdeckte die meisten.
+# Die eigenen Funken sind ein einziges Netz aus kleinen Leuchtstrichen. Wo jeder gerade ist, rechnet der Grafikchip aus der
+# Zeit seit dem Knall – kein Partikelsystem, das Spiel verfolgt nichts. Sie prallen vom Boden ab, laufen an der Röhrenwand
+# entlang statt durch sie hindurch und werden nach Feuer und Rauch gezeichnet: man sieht sie davor. Jeder Strich ist
+# mindestens gut einen Bildpunkt breit (flimmert nicht bei kleiner 3D-Auflösung). Ein Teil sind Glutflocken, die langsam
+# im Rauch aufsteigen. Regler: FX Lab → Boom („Sparks“ = Menge, „Own: sparks“, „Own: glowing embers in the smoke“).
+const BXS_N = 360   # Funken im Netz; gezeichnet wird je nach Regler und Grafikstufe nur ein Teil
+const BXS_SH = """
+shader_type spatial;
+render_mode unshaded,blend_add,depth_draw_never,cull_disabled,shadows_disabled,fog_disabled,skip_vertex_transform;
+uniform vec3 hot=vec3(1.,.78,.42);
+uniform vec3 mid=vec3(1.,.34,.05);
+uniform float pxk=1.2;                          // Mindestbreite in Bildpunkten des vollen Bilds (gesetzt: 1,2 ÷ 3D-Auflösung)
+instance uniform vec4 sa=vec4(0.,1.,1.,1.);     // Zeit seit dem Knall, Anteil der Funken 0…1, Größe der Explosion, Helligkeit
+instance uniform float se=.2;                   // Anteil Glutflocken
+instance uniform vec4 fl=vec4(0.,1.,0.,1e4);    // Boden unter der Explosion: Normale und Abstand
+instance uniform vec4 ax=vec4(0.,0.,0.,1e3);    // Röhre: Punkt auf der Achse, w = Radius
+instance uniform vec3 ad=vec3(0.,0.,1.);        // Richtung der Achse
+varying vec3 col;
+varying float ln;                               // Länge des Strichs in Breiten (2 = runder Punkt)
+// Ort eines Funkens nach t Sekunden: Schwung d*v0, Luftwiderstand c, Schwere g (zum Boden hin), rs = wie hoch er abprallt
+vec3 bxp(vec3 o,vec3 d,float t,float v0,float c,float g,float rs){
+	float e=(1.-exp(-c*t))/c;
+	vec3 p=o+d*(v0*e)-fl.xyz*(g/c*(t-e));
+	float h=dot(p,fl.xyz)+fl.w;
+	if(h<.05){float dp=.05-h;p+=fl.xyz*(dp+dp*rs*exp(-dp*.9));}   // Boden: einmal abprallen, dann liegen bleiben
+	vec3 dd=p-ax.xyz;vec3 rv=dd-ad*dot(dd,ad);float r=length(rv);float rw=ax.w-.15;
+	if(r>rw)p-=rv*(1.-rw/r);                                       // Röhre: an der Wand entlang
+	return p;
+}
+void vertex(){
+	float r1=UV2.x;float r2=UV2.y;float r3=COLOR.r;float r4=COLOR.g;
+	bool em=COLOR.b<se;                                            // Glutflocke statt Funke
+	float dl=em?.05+r4*.5:r3*r3*.5;                                // nicht alle auf einmal: es sprüht noch nach
+	float t=sa.x-dl;
+	float life=em?mix(1.5,3.4,r2):mix(.45,1.7,r2);
+	float u=t/life;
+	col=vec3(0.);ln=2.;
+	if(COLOR.a>sa.y||u<=0.||u>=1.){
+		VERTEX=vec3(0.);
+	}else{
+		float k=sa.z;
+		vec3 d=VERTEX;
+		// die meisten nach oben: nur ein Teil spritzt über den Boden
+		float du=dot(d,fl.xyz);
+		d=normalize(d+fl.xyz*(.3-min(du,0.)*1.3*step(.3,r3)));
+		// spätere starten weiter außen – der Feuerball ist bis dahin gewachsen
+		vec3 o=MODEL_MATRIX[3].xyz+d*(k*mix(.1,1.,r4)*min(dl*5.,1.));
+		float v0=k*(em?mix(.8,3.6,r1):mix(5.,24.,r1*sqrt(r1)));
+		float c=em?1.6:mix(1.3,3.2,r3);
+		float g=em?-mix(.4,1.3,r3):11.;
+		float tau=em?.02:mix(.03,.055,r4);
+		float rs=.35+r4*.7;
+		vec3 ph=bxp(o,d,t,v0,c,g,rs);
+		vec3 pt=bxp(o,d,max(t-tau,0.),v0,c,g,rs);
+		if(em){
+			// Glutflocken trudeln
+			vec3 wb=cross(fl.xyz,d)*(sin(t*2.7+r1*40.)*.14*min(t,1.));
+			ph+=wb;pt+=wb;
+		}
+		vec3 a=(VIEW_MATRIX*vec4(pt,1.)).xyz;
+		vec3 b=(VIEW_MATRIX*vec4(ph,1.)).xyz;
+		vec3 dv=b-a;float dl2=length(dv);
+		vec3 dn=dl2>1e-4?dv/dl2:vec3(0.,1.,0.);
+		float w0=(em?mix(.022,.04,r4):mix(.013,.028,r4))*(.8+.2*k);
+		// mindestens gut einen Bildpunkt breit – sonst flimmern ferne Funken (dafür entsprechend dunkler)
+		float w=max(w0,-b.z*2.*pxk/(PROJECTION_MATRIX[1][1]*VIEWPORT_SIZE.y));
+		vec3 sd=cross(dn,normalize(b));
+		float sl=length(sd);
+		sd=sl>1e-3?sd/sl:vec3(1.,0.,0.);
+		VERTEX=mix(a-dn*w,b+dn*w,UV.x)+sd*(w*UV.y);
+		ln=dl2/w+2.;
+		// Farbe: weißgelb → orange → rot, am Ende verglimmt
+		float heat=1.-u;
+		float br=em?(.25+2.6*heat)*(.6+.4*sin(sa.x*(9.+r1*14.)+r2*50.)):(.35+4.8*heat*sqrt(heat))*(.8+.2*sin(sa.x*47.+r1*90.));
+		// dicht vor der Kamera ausblenden: beim Durchfliegen keine fetten Leuchtstriche quer durchs Bild
+		col=mix(mid,hot,smoothstep(.3,.85,em?heat*.62:heat))*(sa.w*br*smoothstep(0.,.15,heat)*smoothstep(0.,.05,u)*clamp(w0/w*1.5,.3,1.)*clamp((-b.z-.6)/1.6,0.,1.));
+	}
+}
+void fragment(){
+	// Strich mit runden Enden, zum Schweif hin dunkler
+	float x=UV.x*ln;
+	float dx=max(max(1.-x,x-ln+1.),0.);
+	float m=max(1.-dx*dx-UV.y*UV.y,0.);
+	ALBEDO=col*(m*m*mix(.15,1.,UV.x));
+}
+"""
+static var bxs_q: ArrayMesh = null
+static var bxs_m: ShaderMaterial = null
+static var bxs_key = ""
+
+
+# Netz für die Funken: je Funke ein Viereck. Statt eines Orts stehen darin eine Zufallsrichtung (VERTEX) und Zufallszahlen
+# (UV2, COLOR) – den Ort rechnet das Grafikprogramm. UV = Ecke (x: Schweif 0 … Kopf 1, y: Seite −1/+1)
+func _bxs_mesh() -> ArrayMesh:
+	if bxs_q == null:
+		var rng = RandomNumberGenerator.new()
+		rng.seed = 20261229
+		var vs = PackedVector3Array()
+		var uv = PackedVector2Array()
+		var u2 = PackedVector2Array()
+		var cl = PackedColorArray()
+		var ix = PackedInt32Array()
+		for i in range(BXS_N):
+			var zc = rng.randf_range(-1.0, 1.0)
+			var an = rng.randf() * TAU
+			var rr = sqrt(maxf(0.0, 1.0 - zc * zc))
+			var d = Vector3(rr * cos(an), zc, rr * sin(an))
+			var r = Vector2(rng.randf(), rng.randf())
+			var c = Color(rng.randf(), rng.randf(), rng.randf(), (i + 0.5) / BXS_N)
+			for j in range(4):
+				vs.append(d)
+				uv.append(Vector2(float(j >> 1), float(j & 1) * 2.0 - 1.0))
+				u2.append(r)
+				cl.append(c)
+			ix.append_array(PackedInt32Array([i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 2, i * 4 + 1, i * 4 + 3]))
+		var arr = []
+		arr.resize(Mesh.ARRAY_MAX)
+		arr[Mesh.ARRAY_VERTEX] = vs
+		arr[Mesh.ARRAY_TEX_UV] = uv
+		arr[Mesh.ARRAY_TEX_UV2] = u2
+		arr[Mesh.ARRAY_COLOR] = cl
+		arr[Mesh.ARRAY_INDEX] = ix
+		bxs_q = ArrayMesh.new()
+		bxs_q.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+		# die Funken fliegen erst im Grafikprogramm auseinander: als großen Würfel anmelden, sonst verschwinden sie am Bildrand
+		bxs_q.custom_aabb = AABB(Vector3(-16, -16, -16), Vector3(32, 32, 32))
+	return bxs_q
+
+
+func _bxs_mat() -> ShaderMaterial:
+	if bxs_m == null:
+		bxs_m = _shader_mat(BXS_SH)
+		bxs_m.render_priority = 1   # nach Feuer und Rauch: Funken sieht man davor
+		bxs_key = ""
+	var s3 = get_viewport().scaling_3d_scale
+	var key = "%.3f %.2f" % [float(fx.boom.hue), s3]
+	if key != bxs_key:
+		bxs_key = key
+		bxs_m.set_shader_parameter("hot", _v3(_hs(Color(1.0, 0.78, 0.42), float(fx.boom.hue))))
+		bxs_m.set_shader_parameter("mid", _v3(_hs(Color(1.0, 0.34, 0.05), float(fx.boom.hue))))
+		# gut ein Bildpunkt der (oft verkleinerten) 3D-Auflösung – VIEWPORT_SIZE im Grafikprogramm meint das volle Bild
+		bxs_m.set_shader_parameter("pxk", 1.2 / clampf(s3, 0.25, 1.0))
+	return bxs_m
+
+
+# ein Funkenregen an der Stelle pos (sf = Fläche darunter, tb = Röhre oder leer)
+func _bxs_node(pos: Vector3, sf: Dictionary, tb: Dictionary) -> MeshInstance3D:
+	var mi = MeshInstance3D.new()
+	mi.mesh = _bxs_mesh()
+	mi.material_override = _bxs_mat()
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if _pip_near(pos):
+		mi.layers = PIP_NOT
+	add_child(mi)
+	mi.global_position = pos
+	if sf.has("uu") and sf.has("c"):
+		var u: Vector3 = sf.uu
+		mi.set_instance_shader_parameter("fl", Vector4(u.x, u.y, u.z, -u.dot(sf.c)))
+	if not tb.is_empty():
+		var c: Vector3 = tb.c
+		mi.set_instance_shader_parameter("ax", Vector4(c.x, c.y, c.z, float(tb.R)))
+		mi.set_instance_shader_parameter("ad", tb.d)
+	return mi
+
+
+# Metallsplitter: zur eigenen Explosion mit eigenen Funken die Sorte, die nach Feuer und Rauch gezeichnet wird (bleibt sichtbar)
+func _bx_shard() -> Mesh:
+	return fxr.debris2 if (_bx_on() and float(fx.boom.get("osp", 1.0)) > 0.01) else fxr.debris
+
+
+# Funken zur eigenen Explosion. k = Größe der Explosion, z = Stelle auf der Strecke
+func _bx_sparks(pos: Vector3, k: float, sf: Dictionary, z: float) -> void:
+	var X: Dictionary = fx.boom
+	var em = clampf(0.25 * float(X.get("ember", 1.0)), 0.0, 0.85)
+	var dur = 4.0 if em > 0.001 else 2.25
+	var t0 = fx_age
+	if t0 >= dur:
+		return
+	var lod = _fx_lod(pos, 8.0 * k)
+	if lod <= 0.0:
+		return
+	var n = 110.0 * k * float(X.sparks) * lod * [0.45, 0.7, 1.0][clampi(int(cfg.gfx), 0, 2)]
+	var mi = _bxs_node(pos, sf, _bx_tube(z))
+	mi.set_instance_shader_parameter("se", em)
+	var sp = Vector3(clampf(n / BXS_N, 0.03, 1.0), k, float(X.get("osp", 1.0)))
+	mi.set_instance_shader_parameter("sa", Vector4(maxf(t0, 0.0), sp.x, sp.y, sp.z))
+	fbs.append({"n": mi, "bx": true, "sp": sp, "t": t0, "dur": dur})
+
+
 # Explosionslicht für die Wand-Shader und den Schiffslack: die zwei kräftigsten laufenden Explosionen. Läuft jedes Bild in
 # jedem Zustand – sind keine mehr da (auch nach dem Aufräumen), geht das Licht aus
 var bx_lv = {}
@@ -16494,7 +16698,11 @@ func _fb_update(dt: float) -> void:
 		mi.visible = e.t >= 0.0 and not (state == "kill" and e.get("kch", false))   # Live-Explosion/Rauch nicht in die Wiederholung mogeln
 		var uu = clampf(u, 0.0, 1.0)
 		if e.get("bx", false):
-			if e.t >= 0.0:
+			if e.has("sp"):
+				# eigene Funken: nur die Zeit weiterreichen – die Flugbahnen rechnet der Grafikchip
+				var sp: Vector3 = e.sp
+				mi.set_instance_shader_parameter("sa", Vector4(maxf(e.t, 0.0), sp.x, sp.y, sp.z))
+			elif e.t >= 0.0:
 				_bx_fire_tick(e, mi, uu, dt)
 			continue
 		mi.set_instance_shader_parameter("fr", uu * (float(e.n0) - 1.001))
@@ -16924,7 +17132,7 @@ func _gb_update(e: Dictionary, dt: float) -> bool:
 		if sp > 0.01:
 			_burst(e.pos, fxr.spark, int(60 * sp), 1.0, 10.0 * sqrt(gz), 22.0 * sqrt(gz), 180.0, Vector3(0, -6, 0), 0.8, 0.8, 1.6,
 				_ramp(_rh([[0.0, Color(5, 4, 9, 1)], [0.6, Color(1.6, 1.0, 4.0, 1)], [1.0, Color(0.4, 0.2, 1.0, 0)]], hu)), null, true, false, 0.3)
-			_burst(e.pos - f.uu * 0.4, fxr.debris, int(12 * sp), 1.8, 5.0, 12.0, 60.0, Vector3(0, -15, 0), 0.2, 0.8, 2.4, _deb_ramp(float(fx.boom.dglow), hu), null, false, true, 0.3)
+			_burst(e.pos - f.uu * 0.4, _bx_shard(), int(12 * sp), 1.8, 5.0, 12.0, 60.0, Vector3(0, -15, 0), 0.2, 0.8, 2.4, _deb_ramp(float(fx.boom.dglow), hu), null, false, true, 0.3)
 		fx_age = old_age
 		# echter Feuerball beim Zurückschnappen, Rauch bleibt hängen, Brandfleck auf der Fahrbahn
 		var sfg = T.sframe(float(e.get("z", 0.0)), float(e.get("lat", 0.0))) if e.has("z") else {"c": e.pos - f.uu * 0.6, "uu": f.uu, "rr": f.rr, "fw": f.fw}
@@ -17062,11 +17270,14 @@ func _explode(z: float, lat: float, big := false, sc := 1.0) -> void:
 	_scorch(sf0, k)
 	# Funkenregen
 	if float(X.sparks) > 0.01:
-		_burst(pos, fxr.spark, int(45 * k * float(X.sparks)), 1.3, 7.0 * k, 18.0 * k, 180.0, Vector3(0, -10, 0), 0.6, 0.7, 1.4,
-			_ramp(_rh([[0.0, Color(9, 6, 2.5, 1)], [0.6, Color(4, 1.2, 0.2, 1)], [1.0, Color(1, 0.2, 0.05, 0)]], hu)), null, true, false, 0.2)
+		if _bx_on() and float(X.get("osp", 1.0)) > 0.01:
+			_bx_sparks(pos, k, sf0, z)   # eigene Funken: bleiben vor Feuer und Rauch sichtbar
+		else:
+			_burst(pos, fxr.spark, int(45 * k * float(X.sparks)), 1.3, 7.0 * k, 18.0 * k, 180.0, Vector3(0, -10, 0), 0.6, 0.7, 1.4,
+				_ramp(_rh([[0.0, Color(9, 6, 2.5, 1)], [0.6, Color(4, 1.2, 0.2, 1)], [1.0, Color(1, 0.2, 0.05, 0)]], hu)), null, true, false, 0.2)
 	# Trümmer: Stücke der Fahrbahn fliegen weg
 	if float(X.debris) > 0.01:
-		_burst(pos - f.uu * 0.2, fxr.debris, int(12 * k * float(X.debris)), 2.0, 5.0 * k, 12.0 * k, 60.0, Vector3(0, -15, 0), 0.2, 0.8, 2.6, _deb_ramp(float(X.dglow), hu), null, false, true, 0.3)
+		_burst(pos - f.uu * 0.2, _bx_shard(), int(12 * k * float(X.debris)), 2.0, 5.0 * k, 12.0 * k, 60.0, Vector3(0, -15, 0), 0.2, 0.8, 2.6, _deb_ramp(float(X.dglow), hu), null, false, true, 0.3)
 	# Druckwelle auf der Fahrbahn
 	var ring = null
 	var rm = null
@@ -19200,6 +19411,8 @@ const FX_INFO = {
 	"boom.wave": "Eigene Explosion: Lichtwelle, die an Boden und Wänden entlangläuft. 0 = aus (dann wieder der Ring am Boden).",
 	"boom.tint": "Eigene Explosion: wie stark die Tunnelfarbe den Rauch anleuchtet. 0 = neutral grau.",
 	"boom.dark": "Eigene Explosion: wie dunkel der frische Ruß ist (nach ein paar Sekunden wird er zu grauem Rauch). 0 = von Anfang an heller, grauer Rauch.",
+	"boom.osp": "Eigene Explosion: Helligkeit der eigenen Funken. Sie bleiben vor Feuer und Rauch sichtbar (die Metallsplitter dann auch), prallen vom Boden ab und laufen an der Tunnelwand entlang. 0 = die alten Funken, Splitter wieder hinter dem Feuer. Die Menge stellt „Sparks“ ein.",
+	"boom.ember": "Eigene Explosion: Glutflocken, die noch ein paar Sekunden im Rauch aufsteigen und flackern. 0 = keine.",
 	"mine.size": "Größe der Minen auf der Strecke.",
 	"mine.glow": "Wie hell die Minen leuchten. Höher = besser sichtbar.",
 	"mine.blink": "Wie schnell die Minen blinken.",
@@ -22051,6 +22264,8 @@ func _warm_step(delta: float) -> void:
 			# eigene Explosion: Rauschbild bauen und das Grafikprogramm einmal zeichnen – auch wenn sie gerade abgeschaltet ist
 			var q5 = _bx_quad(wf.c + wf.uu * 0.6, 0.5, wf.c, wf, {})
 			q5.set_instance_shader_parameter("pa", Vector4(0.3, 1.0, 0.0, 1.0))
+			var q6 = _bxs_node(wf.c + wf.uu * 0.6, wf, {})   # ebenso die eigenen Funken
+			q6.set_instance_shader_parameter("sa", Vector4(0.2, 1.0, 1.0, 1.0))
 		if T.TUBE:
 			# tubeOut (John: kurzer Ruckler am Start, z. B. bei Platine): alle Tunnel-Shader und die neuen Effekte
 			# (Waffenwürfel, Filmlook der Raketenkamera, Pixel-Zerfall) einmal unter dem Ladebild mitzeichnen
@@ -24333,15 +24548,13 @@ func _bench_next() -> void:
 				var ssh = Shader.new()
 				ssh.code = "shader_type spatial;\nrender_mode unshaded,cull_disabled,blend_mix,depth_draw_opaque;\nvoid fragment(){ALBEDO=vec3(.0,.03,.06);ALPHA=1.;}" if k == "water" else "shader_type spatial;\nrender_mode unshaded;\nvoid fragment(){discard;}"
 				(mats[k] as ShaderMaterial).shader = ssh
-	# Explosions-Vergleich: in der Messung davor (eigene Explosion) und im Test (alte) knallt es an derselben Stelle –
-	# beide ohne Funken und Trümmer, die sind gleich geblieben
+	# Explosions-Vergleich: in der Messung davor (eigene Explosion mit eigenen Funken) und im Test (alte Bildfolgen, Lampe,
+	# alte Funken) knallt es an derselben Stelle – beide vollständig, mit Funken und Splittern wie eingestellt
 	bench.boom = k == "boomold" or (k == "base" and bench.i + 1 < bench.seq.size() and str(bench.seq[bench.i + 1][0]) == "boomold") \
 		or (k == "warm" and bench.seq.any(func(r): return str(r[0]) == "boomold"))
 	bench.bt = 0.0
 	if bench.boom:
 		fx.boom.own = 0.0 if k == "boomold" else 1.0
-		fx.boom.sparks = 0.0
-		fx.boom.debris = 0.0
 	hud.mid.add_theme_font_size_override("font_size", 40)
 	# Zähler: nur die echten Tests (ohne Aufwärmen und ohne die Vergleichsmessung davor)
 	var tn = 0
