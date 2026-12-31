@@ -53,7 +53,8 @@ const YAW_P = 1.4
 const YAW_AI = 1.5
 const INTRO_T = 3.2
 const BASE_DEF = 12.0  # Grundtempo (Einheiten/s) bei Tempo 100 %
-const NAMES = ["You", "Vega", "Kato", "Mira", "Nova", "Rex", "Juno", "Axel", "Lyra", "Zed", "Orion", "Kira", "Ivo", "Sol", "Tess", "Bram"]   # ab 5: tubeOut mit mehr Gegnern
+const NAMES = ["You", "Vega", "Kato", "Mira", "Nova", "Rex", "Juno", "Axel", "Lyra", "Zed", "Orion", "Kira", "Ivo", "Sol", "Tess", "Bram",
+	"Finn", "Skye", "Dax", "Yuki", "Odin", "Faye", "Kai", "Ravi", "Noa", "Milo"]   # ab 5: tubeOut mit mehr Gegnern
 
 var laps: Array[Node3D] = []
 var lap_meshes = []
@@ -77,8 +78,10 @@ var last_c = 99
 # Waffen und Energie (wie im alten Spiel)
 const WP = [["rak", 0.18], ["lenk", 0.18], ["mine", 0.13], ["schild", 0.10], ["turbo", 0.12], ["beben", 0.09], ["wand", 0.07], ["blk", 0.036], ["orbs", 0.07]]   # Autopilot entfernt (John)
 const WP_AI = [["lenk", 0.33], ["rak", 0.23], ["mine", 0.19], ["schild", 0.1], ["turbo", 0.1], ["blk", 0.03]]
-# tubeOut (John): Gegner setzen auch Kraftfelder und ORBS; QUAKE, MEGA, FLARE und der zweite Platz bleiben beim Spieler
+# tubeOut (John): Gegner setzen auch Kraftfelder und ORBS; QUAKE, MEGA, FLARE (jede Runde eine neue) und der zweite Platz bleiben beim Spieler
 const WP_AI_T = [["lenk", 0.28], ["rak", 0.2], ["mine", 0.16], ["schild", 0.1], ["turbo", 0.1], ["wand", 0.08], ["orbs", 0.08]]
+const OPP_MAX = 25   # so viele Gegner lassen sich höchstens einstellen (John sucht seinen Sweet Spot)
+const AI_FF = 0.4    # Schaden der Gegner untereinander: sonst schnappen sie sich gegenseitig die Abschüsse weg, bevor du da bist
 const AI_ORBS = 3    # so viele Gegner dürfen gleichzeitig ORBS haben
 const AI_WALLS = 2   # so viele gegnerische Kraftfelder stehen höchstens
 # eigene Farbe je Waffe, damit man sie im Augenwinkel unterscheiden kann
@@ -1164,6 +1167,7 @@ var led_game = 0
 var led_t = 0.0
 var led_st = {}
 var my_kos = 0
+var kos_fl = 0.0   # Kill-Zahl im Rahmen blitzt nach einem Abschuss auf (1 → 0)
 var chill_cru = 0.0
 
 
@@ -3025,7 +3029,7 @@ const FXS = {
 		["alignAir", "Nase folgt der Strecke in der Luft (Tempo)", 0.2, 15.0, 2.0], ["airPitch", "Nase in der Luft nach Flugbahn (0 = flach)", 0.0, 1.5, 0.7],
 		["maxPitch", "Max. Nasenwinkel (°) – gilt für alles zusammen", 0.0, 40.0, 26.0], ["gasNose", "Nase hoch beim Gasgeben (°)", 0.0, 10.0, 1.0],
 		["bank", "Kurvenneigung (1 = 45° bei vollem Einschlag)", 0.0, 3.0, 0.7], ["yawNose", "Nase dreht in Kurve (1 = wie gefahren, 0 = längs der Strecke)", 0.0, 1.5, 1.0], ["bob", "Wippen beim Schweben (m)", 0.0, 0.3, 0.0],
-		["hmSpeed", "tubeOut: Tempo der Lenkrakete (1 = wie bisher)", 0.5, 3.0, 1.0], ["opp", "tubeOut: Zahl der Gegner (ab nächstem Rennen)", 1.0, 15.0, 3.0],
+		["hmSpeed", "tubeOut: Tempo der Lenkrakete (1 = wie bisher)", 0.5, 3.0, 1.0], ["opp", "tubeOut: Zahl der Gegner (ab nächstem Rennen)", 1.0, float(OPP_MAX), 3.0],
 		["dmg", "tubeOut: Schaden insgesamt (1 = wie bisher)", 0.2, 2.0, 1.0]],
 	"ship": [["height", "Hover height", 0.2, 8.0, 1.0], ["bob", "Hover bob", 0.0, 10.0, 1.0], ["pitch", "Nose pitch", 0.0, 8.0, 1.0],
 		["wobble", "Spring wobble", 0.0, 8.0, 0.0], ["stiff", "Spring stiffness", 0.2, 5.0, 1.0],
@@ -13175,10 +13179,15 @@ func _racer_tint(i: int) -> Color:
 	return SCOLS[pool[(i - 1) % pool.size()]][1]
 
 
+# eingestellte Gegnerzahl (Settings → Race → Opponents)
+func _opp_n() -> int:
+	return clampi(int(_ev("TOPP")) if _ev("TOPP") != "" else int(round(float(fx.phys.get("opp", 3.0)))), 1, OPP_MAX)
+
+
 func _spawn_ships() -> void:
 	var z0 = T.ZST
 	var starts = [[z0, 0.0], [z0 + 3.2, -0.5], [z0 + 6.4, 0.5], [z0 + 9.6, 0.0]]
-	for k in range(4, 16):   # tubeOut mit mehr Gegnern: weiter nach vorn gestaffelt, versetzt
+	for k in range(4, OPP_MAX + 1):   # tubeOut mit mehr Gegnern: weiter nach vorn gestaffelt, versetzt
 		starts.append([z0 + 3.2 * k, [-0.7, 0.7, 0.0][k % 3]])
 	var others = []
 	for i in range(SHIPS.size()):
@@ -13188,9 +13197,7 @@ func _spawn_ships() -> void:
 	# tubeOut: Gegnerzahl im Fahrphysik-Panel (1–3); AntiGrav fährt immer mit drei
 	var nsh = 4
 	if T.TUBE and rpf.is_empty():
-		nsh = 1 + clampi(int(round(float(fx.phys.get("opp", 3.0)))), 1, 15)
-		if _ev("TOPP") != "":
-			nsh = 1 + clampi(int(_ev("TOPP")), 1, 15)
+		nsh = 1 + _opp_n()
 	for i in range(nsh):
 		var sm = int(cfg.ship) if i == 0 else others[(i - 1) % others.size()]
 		if T.TUBE:
@@ -13202,7 +13209,7 @@ func _spawn_ships() -> void:
 		var s = {"z": starts[i][0], "lat": starts[i][1], "psi": 0.0, "vpsi": 0.0, "u": 0.0, "spd": 0.0, "boost": 0.0, "slow": 1.0,
 			"h": 0.0, "vy": 0.0, "air": false, "padK": -1, "hitT": -9.0, "sk": (1.0 + ((i - 1) % 4) * 0.035) * float(cfg.ai) if i > 0 else 1.0, "sk0": 0.0, "lane": randf_range(-0.7, 0.7), "tl": 0.0, "wT": 0.0, "orbs": 0.0,
 			"ai": randf() * 100.0, "node": _ship_node(sm, _racer_tint(i)), "sm": sm, "fin": 0.0, "roll": 0.0,
-			"en": 1.0, "out": false, "dealt": 0.0, "outT": 0.0, "wpn": "", "wpK": -1, "shield": 0.0, "auto": 0.0, "turbo": 0.0, "slowT": 0.0, "enL": 0, "idx": i, "sup": false, "sorb": false, "sauto": false, "flare": 1}
+			"en": 1.0, "out": false, "dealt": 0.0, "kos": 0, "outT": 0.0, "wpn": "", "wpK": -1, "shield": 0.0, "auto": 0.0, "turbo": 0.0, "slowT": 0.0, "enL": 0, "idx": i, "sup": false, "sorb": false, "sauto": false, "flare": 1}
 		if _ev("SHIPDBG") != "":
 			var mis = (s.node as Node3D).find_children("*", "MeshInstance3D", true, false)
 			var col = "-"
@@ -13822,6 +13829,19 @@ void fragment(){
 	bt.reparent(bd)
 	bt.modulate = Color(1, 0.75, 0.4)
 	hud.boardt = bt
+	# Spaltenköpfe und der Top Killer (nur auf der Ergebnisseite, siehe _board_update)
+	var hr = HBoxContainer.new()
+	hr.visible = false
+	bd.add_child(hr)
+	for c in range(4):
+		var hl = mk.call(20, [HORIZONTAL_ALIGNMENT_LEFT, HORIZONTAL_ALIGNMENT_LEFT, HORIZONTAL_ALIGNMENT_CENTER, HORIZONTAL_ALIGNMENT_RIGHT][c])
+		hl.reparent(hr)
+		hl.text = ["POS", "PILOT", "KILLS", "TIME"][c]
+		hl.custom_minimum_size = Vector2(BCOL[c], 0)
+		hl.modulate = Color(1, 1, 1, 0.55)
+		if c == 1:
+			hl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hud.boardh = hr
 	hud.rows = []
 	# Ergebnisliste: höchstens 5 Zeilen sichtbar, der Rest per Finger scrollbar (tubeOut mit bis zu 11 Fahrern, John)
 	var bsc = ScrollContainer.new()
@@ -13833,7 +13853,7 @@ void fragment(){
 	bdr.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bsc.add_child(bdr)
 	hud.bscroll = bsc
-	for i in range(16 if T.TUBE else 11):   # tubeOut fährt mit bis zu 16 – vorher fehlten die Plätze 12 bis 16
+	for i in range(OPP_MAX + 1 if T.TUBE else 11):
 		var row = HBoxContainer.new()
 		row.visible = i < 4
 		bdr.add_child(row)
@@ -13845,8 +13865,34 @@ void fragment(){
 			if c > 0:
 				l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			cols.append(l)
+		if T.TUBE:
+			# Abschüsse zwischen Name und Zeit, davor Platz für die Krone des Top Killers
+			var kl = mk.call(32, HORIZONTAL_ALIGNMENT_CENTER)
+			kl.reparent(row)
+			row.move_child(kl, 2)
+			kl.custom_minimum_size = Vector2(BCOL[2], 0)
+			kl.visible = false
+			cols.append(kl)
+			kl.draw.connect(func():
+				if kl.has_meta("crown"):
+					_crown(kl, Vector2(16, kl.size.y * 0.5), 13.0))
 		hud.rows.append(cols)
 		hud["rowbox%d" % i] = row
+	var tk = HBoxContainer.new()
+	tk.alignment = BoxContainer.ALIGNMENT_CENTER
+	tk.add_theme_constant_override("separation", 10)
+	tk.visible = false
+	bd.add_child(tk)
+	bd.move_child(tk, bt.get_index() + 1)   # steht anstelle der Überschrift
+	var tki = Control.new()
+	tki.custom_minimum_size = Vector2(36, 36)
+	tki.draw.connect(func(): _crown(tki, Vector2(18, 20), 14.0))
+	tk.add_child(tki)
+	var tkl = mk.call(26, HORIZONTAL_ALIGNMENT_LEFT)
+	tkl.reparent(tk)
+	tkl.modulate = Color(1.0, 0.8, 0.3)
+	tk.set_meta("l", tkl)
+	hud.boardk = tk
 	var rb = _solid(_btn("EXIT REPLAY"))
 	rb.anchor_left = 0.5
 	rb.anchor_right = 0.5
@@ -14428,7 +14474,7 @@ func _menu() -> void:
 	if T.TUBE:
 		# tubeOut (John): Rennen-Einstellungen gehören hierher, nicht in die Fahrphysik
 		sp.add_child(_lbl("Race", 32))
-		for it in [["opp", "Opponents", 1.0, 15.0, 1.0, 3.0], ["dmg", "Damage", 0.2, 2.0, 0.05, 1.0], ["hmSpeed", "Homing missile speed", 0.5, 3.0, 0.05, 1.0]]:
+		for it in [["opp", "Opponents", 1.0, float(OPP_MAX), 1.0, 3.0], ["dmg", "Damage", 0.2, 2.0, 0.05, 1.0], ["hmSpeed", "Homing missile speed", 0.5, 3.0, 0.05, 1.0]]:
 			var k2: String = it[0]
 			var nm2: String = it[1]
 			var lb2 = _lbl("", 30)
@@ -14983,12 +15029,17 @@ func _pick_ship(d: int) -> void:
 	else:
 		cfg.ship = (int(cfg.ship) + d + SHIPS.size()) % SHIPS.size()
 	_save_cfg()
+	_ships_new()
+	_refresh_ui()
+
+
+# Feld neu aufstellen (andere Farbe, andere Gegnerzahl)
+func _ships_new() -> void:
 	for s in ships:
 		s.node.queue_free()
 	ships.clear()
 	_spawn_ships()
 	_ship_sounds()
-	_refresh_ui()
 	if not race0.is_empty():
 		ships0 = []
 		for o in ships:
@@ -15017,6 +15068,10 @@ func _start() -> void:
 	_skip_clear()
 	_bc("start race")
 	_menu_near(false)
+	# Gegnerzahl in den Settings geändert: gilt ab jetzt, ohne die App neu zu starten
+	if T.TUBE and not free_ride and rpf.is_empty() and ships.size() != 1 + _opp_n():
+		_ships_new()
+	my_kos = 0
 	if _moon() or T.C:
 		_met_clear()
 	_dg_flush()
@@ -15028,7 +15083,7 @@ func _start() -> void:
 			ships[i].z = -9999.0
 		hud.plbox.visible = false
 	for i in range(1, ships.size()):
-		ships[i].sk = (1.0 + (i - 1) * 0.035) * float(cfg.ai)
+		ships[i].sk = (1.0 + ((i - 1) % 15) * 0.035) * float(cfg.ai)   # ab dem 16. Gegner wieder von vorn, sonst wären die letzten uneinholbar schnell
 		ships[i].sk0 = ships[i].sk
 	state = "intro"
 	t_state = 0.0
@@ -17385,6 +17440,8 @@ func _dmg(o: Dictionary, a: float, src := -1, kind := "", sup := false) -> void:
 	if o.out or state != "race":
 		return
 	if T.TUBE:
+		if src > 0 and int(o.idx) > 0:
+			a *= AI_FF
 		a *= float(fx.phys.get("dmg", 1.0))   # tubeOut: Schaden insgesamt einstellbar (John: mit vielen Gegnern ist man sonst ruckzuck raus)
 	if int(o.idx) == 0 and src > 0:
 		_radio(src, "taunt", 0.6)    # ein Gegner hat dich erwischt: er lacht dich aus
@@ -17425,6 +17482,8 @@ func _dmg(o: Dictionary, a: float, src := -1, kind := "", sup := false) -> void:
 			kc_pending = {"idx": o.idx, "t0": rec_clk, "kind": kind}
 		o.out = true
 		o.outT = race_t
+		if src >= 0 and src < ships.size() and src != int(o.idx):
+			ships[src].kos = int(ships[src].get("kos", 0)) + 1
 		_explode(o.z, o.lat, not T.TUBE, 0.6 if T.TUBE else 1.0)   # tubeOut: kleiner Knall, damit man den Pixel-Zerfall sieht
 		if T.TUBE:
 			_pixel_burst(o)   # tubeOut (John): kein Schleudersitz in der Röhre – das Schiff zerfällt in leuchtende Pixel
@@ -17438,6 +17497,7 @@ func _dmg(o: Dictionary, a: float, src := -1, kind := "", sup := false) -> void:
 			_tsty_kill(nm)
 		if T.TUBE and o.idx != 0 and src == 0:
 			my_kos += 1
+			kos_fl = 1.0
 			_stat_add("kos", 1)
 			_big("YOU ELIMINATED\n" + nm.to_upper(), Color(0.35, 1.0, 0.5))   # tubeOut (John): klar sehen, dass du es warst
 		else:
@@ -18343,7 +18403,7 @@ func _orbs_ai(dt: float, live: bool) -> void:
 					x.orbT = race_t
 					if x.idx != 0 and not _prot(x):
 						x.slow = minf(x.slow, 0.55)
-					_dmg(x, (0.2 if so else 0.1) * (1.0 if x.idx == 0 else 0.4), o.idx, "orbs", so)   # Gegner untereinander schwächer, sonst ist das Feld nach einer Runde leer
+					_dmg(x, 0.2 if so else 0.1, o.idx, "orbs", so)
 					_burst(mi.global_position, fxr.spark, 50, 0.6, 5.0, 11.0, 180.0, Vector3(0, -6, 0), 0.6, 0.6, 1.2,
 						_ramp([[0.0, Color(6, 6, 8, 1)], [1.0, Color(1, 0.5, 0.2, 0)]]), null, true, false, 0.1)
 					_snd("zap", 2.0, 1.4, op)
@@ -19325,7 +19385,7 @@ func _show_help(on: bool) -> void:
 			["wcube", "Weapon cubes", "Fly through a floating cube to grab the weapon it shows. Every further cube makes the weapon you hold stronger."],
 			["fire", "Fire", "Tap FIRE – the weapon goes off when you lift your finger. Swipe down on FIRE to throw it away and take a new one from the next cube."],
 			["store", "Store", "Tap STORE to put your weapon aside, tap again to swap it back. Cubes only upgrade the weapon on FIRE."],
-			["flare", "Flare", "A homing missile is after you? Tap FLARE and it chases the decoy instead. You carry one per race."],
+			["flare", "Flare", "A homing missile is after you? Tap FLARE and it chases the decoy instead. You get a fresh one every lap."],
 			["energy", "Energy", "Hits cost energy – at 0 % you are out. Damage you deal refills yours, every new lap adds 25 %."],
 			["map", "Map", "The big dot is you, rivals have their paint colour, the gold ring marks the leader. Arrows are rockets, diamonds are mines, bars are force fields and quakes."]]
 		if _pub():
@@ -21112,7 +21172,7 @@ func _wall_cross(w: Dictionary, dt: float) -> void:
 		if o.idx == 0 and not _prot(o):
 			_msg("FORCE FIELD", Color(1.0, 0.35, 0.3))
 			shake = maxf(shake, 0.6)
-		_dmg(o, 0.05 if o.idx != 0 and int(w.own) != 0 else 0.2 if dbl else (0.25 if ws else (0.1 if int(w.own) == 0 else 0.15)), int(w.own), "wall", ws and int(w.own) == 0)
+		_dmg(o, 0.2 if dbl else (0.25 if ws else (0.1 if int(w.own) == 0 else 0.15)), int(w.own), "wall", ws and int(w.own) == 0)
 		_zap_ship(o)
 		_snd("zap", 2.0, 1.0, (o.node as Node3D).global_position if o.idx != 0 else null)
 
@@ -23349,6 +23409,18 @@ func _emb_draw(c: Control) -> void:
 						c.draw_circle(o + q + Vector2(0, -s * 0.14), s * 0.11, col)
 
 
+# kleine goldene Krone (Top Killer)
+func _crown(c: Control, o: Vector2, s: float) -> void:
+	var col = Color(1.0, 0.8, 0.3)
+	c.draw_colored_polygon(PackedVector2Array([o + Vector2(-s * 0.8, s * 0.5), o + Vector2(-s, -s * 0.45), o + Vector2(-s * 0.45, s * 0.02), o + Vector2(0, -s * 0.8),
+		o + Vector2(s * 0.45, s * 0.02), o + Vector2(s, -s * 0.45), o + Vector2(s * 0.8, s * 0.5)]), col)
+	c.draw_line(o + Vector2(-s * 0.8, s * 0.78), o + Vector2(s * 0.8, s * 0.78), col, s * 0.2, true)
+
+
+# Breite der Spalten Platz, Name, Abschüsse, Zeit
+const BCOL = [90, 0, 110, 216]
+
+
 func _board_page() -> int:
 	if _ev("BOARDPG") != "":   # Test: Seite fest einstellen
 		return int(_ev("BOARDPG"))
@@ -23387,6 +23459,15 @@ func _board_update(dt: float) -> void:
 		if int(em.get_meta("pg")) != ek:
 			em.set_meta("pg", ek)
 			em.queue_redraw()
+	if hud.has("boardh"):
+		(hud.boardh as Control).visible = T.TUBE and pg == 0
+		(hud.boardk as Control).visible = false
+		(hud.boardt as Control).visible = true
+	for r0 in hud.rows:
+		if r0.size() > 3:
+			(r0[3] as Control).visible = pg == 0
+			(r0[2] as Control).size_flags_horizontal = Control.SIZE_FILL if pg == 0 else Control.SIZE_EXPAND_FILL
+			(r0[2] as Control).custom_minimum_size.x = BCOL[3] if pg == 0 else 0
 	if pg >= 2:
 		if board_pg != pg:
 			var c = ConfigFile.new()
@@ -23438,6 +23519,16 @@ func _board_update(dt: float) -> void:
 		if int(list[i].idx) == 0:
 			my_i = i
 	_board_fit(list.size(), my_i)
+	# Top Killer: die meisten Abschüsse im Rennen, bei Gleichstand der besser Platzierte – unabhängig davon, wer gewonnen hat
+	var tk = -1
+	if T.TUBE and pg == 0:
+		for i in range(list.size()):
+			if int(list[i].get("kos", 0)) > (int(list[tk].kos) if tk >= 0 else 0):
+				tk = i
+		(hud.boardk as Control).visible = tk >= 0
+		(hud.boardt as Control).visible = tk < 0
+		if tk >= 0:
+			(hud.boardk.get_meta("l") as Label).text = "TOP KILLER  %s  ·  %d" % ["YOU" if int(list[tk].idx) == 0 else NAMES[int(list[tk].idx)].to_upper(), int(list[tk].kos)]
 	for i in range(list.size()):
 		var o: Dictionary = list[i]
 		var cols: Array = hud.rows[i]
@@ -23448,9 +23539,17 @@ func _board_update(dt: float) -> void:
 		elif o.fin > 0.0:
 			cols[2].text = _fmt(o.fin)
 		elif o.out:
-			cols[2].text = "ELIMINATED"
+			cols[2].text = ("OUT " + _fmt(o.outT)) if cols.size() > 3 else "ELIMINATED"   # danach richtet sich der Platz: wer später ausscheidet, steht weiter oben
 		else:
 			cols[2].text = "racing …"
+		if cols.size() > 3:
+			cols[3].text = str(int(o.get("kos", 0)))
+			if (i == tk) != cols[3].has_meta("crown"):
+				if i == tk:
+					cols[3].set_meta("crown", true)
+				else:
+					cols[3].remove_meta("crown")
+				cols[3].queue_redraw()
 		var c = Color(1, 0.85, 0.4) if o.idx == 0 else (Color(1, 0.45, 0.4) if o.out and not dmg_mode else Color(1, 1, 1))
 		for l in cols:
 			l.modulate = c
@@ -23463,7 +23562,7 @@ func _board_fit(n: int, mine: int) -> void:
 		return
 	var sc: ScrollContainer = hud.bscroll
 	var rh = (hud["rowbox0"] as Control).get_combined_minimum_size().y
-	var k = mini(n, 5)
+	var k = mini(n, 4 if T.TUBE and int(board_pg) == 0 else 5)   # Ergebnisseite: Spaltenköpfe brauchen Platz, sonst ragt die Tafel über REPLAY
 	var h = k * rh + maxi(0, k - 1) * 10.0
 	if absf(sc.custom_minimum_size.y - h) > 0.5:
 		sc.custom_minimum_size = Vector2(0, h)
@@ -23471,8 +23570,8 @@ func _board_fit(n: int, mine: int) -> void:
 	if sc.get_meta("pg", -99) != pg:
 		sc.set_meta("pg", pg)
 		var want = 0
-		if mine >= 5:
-			want = int((mine - 4) * (rh + 10.0))
+		if mine >= k:
+			want = int((mine - k + 1) * (rh + 10.0))
 		sc.set_deferred("scroll_vertical", want)
 
 
@@ -25149,6 +25248,7 @@ func _process(delta: float) -> void:
 	if state == "intro" and t_state > INTRO_T:
 		state = "count"
 		my_kos = 0
+		kos_fl = 0.0
 		lms_t = -1.0
 		t_state = 0.0
 	elif state == "count":
@@ -25301,6 +25401,10 @@ func _process(delta: float) -> void:
 				g.bestlap = lt
 			if lk < T.LAPS:
 				_snd("lap", -3.0)
+				if T.TUBE and int(g.get("flare", 1)) < 1:
+					g.flare = 1   # John: jede Runde eine neue FLARE
+					_msg("FLARE READY", Color(0.55, 0.9, 1.0))
+					_snd("flare_charge", -2.0)
 				if lk == T.LAPS - 1:
 					_stadium("an_final", 0.0)
 					get_tree().create_timer(2.0).timeout.connect(func(): _snd("vo_final", 3.0))
@@ -32964,6 +33068,7 @@ func _ga_frame(g: Dictionary, dt: float) -> void:
 		if ga_rl.t > 0.6:
 			ga_rl = {}
 	hud.gs = lerpf(float(hud.gs), g.spd, 1.0 - exp(-dt / 0.15))
+	kos_fl = maxf(0.0, kos_fl - dt / 1.2)
 	(hud.ga as Control).queue_redraw()
 
 
@@ -33009,6 +33114,13 @@ func _ga_draw(c: Control) -> void:
 		var pl = str(int(str(hud.pl.text).to_int()))   # ganze Zahl (11th → 11; vorher nur erste Ziffer: 11. Platz stand als 1)
 		_ga_txt(c, Vector2(156, 215), pl if pl != "0" else "-", 62, Color(1, 1, 1), 2, 6)
 		_ga_txt(c, Vector2(162, 215), str(hud.pln.text), 34, TXT, 0, 5)
+		if T.TUBE:
+			# deine Abschüsse gleich neben dem Platz; nach einem Treffer springt die Zahl kurz groß und grün auf
+			var kf = kos_fl * kos_fl
+			if kos_fl > 0.0:
+				c.draw_circle(Vector2(290, 193), 30.0 + 26.0 * (1.0 - kos_fl), Color(0.35, 1.0, 0.5, 0.45 * kf))
+			_ga_txt(c, Vector2(290, 163), "KILLS", 22, OR2.lerp(Color(0.35, 1.0, 0.5), kf), 1)
+			_ga_txt(c, Vector2(290, 215 + 8.0 * kf), str(my_kos), 50 + int(26.0 * kf), Color(1, 1, 1).lerp(Color(0.35, 1.0, 0.5), minf(1.0, kos_fl * 2.0)), 1, 6)
 	var lap = clampi(int(floor((g.z - T.ZST) / T.LAP)) + 1, 1, 99)
 	_ga_txt(c, Vector2(636, 165), "LAP", 22, OR2)
 	_ga_txt(c, Vector2(866, 175), ("%d" % lap) if free_ride else ("%d/%d" % [mini(lap, T.LAPS), T.LAPS]), 44, Color(1, 1, 1), 2, 6)
